@@ -168,7 +168,8 @@ prerequisites remain explicit blockers; do not treat missing evidence as a pass.
    dependencies with no manifest. Any other gate that cannot measure is
    BLOCKED. Missing evidence for an enabled gate is a blocker.
 8. **Commit green features, not micro-edits.** Keep incremental runs focused on
-   new work. Empty scope proves nothing. Never push, amend, or rewrite history
+   new work. Empty scope proves nothing. Each commit message says why, what
+   changed, and how it was proved. Never push, amend, or rewrite history
    unless the user asks.
 9. **Fan out by ownership; measure once.** For more than 12 items across more
    than 3 files, or independent directories, use at most four sub-agents, each
@@ -184,20 +185,123 @@ See [runner setup](references/quality-loop.md#first-use-setup) and
 [repository setup](references/repository-setup.md) for installation and adapters.
 Audit or certification alone is read-only.
 
+## Work in three passes
+
+These practices are adapted from Robert C. Martin's
+[ub-mode](https://github.com/unclebob/ub-mode) (MIT). Follow the passes in
+order for every change. Where a practice and the quality loop above disagree,
+the quality loop decides.
+
+**1. Make it work.**
+
+- Decide once. One decision lives in one place. Ship the smallest edit that
+  solves the problem.
+- Shape the data before the logic. Do first the step that helps every later
+  step.
+- Write the failing test before the code. Watch it fail for the reason you
+  expect, then make the smallest change that passes. When an honest test is
+  impractical, say so; never write a hollow one.
+- Remove before you add. Take out the complexity the change makes
+  unnecessary before adding code.
+- Redesign for a new requirement; do not bolt it onto the old design. Ask
+  what you would have built if the requirement had been there from the start,
+  then deliver that design in small pieces.
+- Aim at an end state you can check. A break in the middle is acceptable only
+  when you planned it and can undo it.
+- Build the tool when the work is not obvious at a glance. Do one unit by
+  hand, then make the tool reproduce that unit.
+- Question the premise after two failures. When two fixes built on the same
+  assumption fail the same gate, write that assumption in one sentence and
+  test it. Do not start a third fix until you have.
+
+**2. Make it right.**
+
+- Reproduce the problem and fix its cause. A guard that only hides the crash
+  is not a fix.
+- Finish one small unit and check it before starting the next.
+- Measure with the gates: Complexity for CRAP, Duplication for copies,
+  Coverage and Dead code for unexercised and unused code. Lower a function's
+  CRAP by splitting it, testing it, or both.
+- Probe the tests. A test that would still pass if the code returned nothing
+  proves nothing; replace it. When the project has a mutation-testing tool,
+  run it on the changed code, cover what is uncovered, and kill the surviving
+  mutants.
+- Refactor in three steps: pin what the code does, change the structure,
+  prove the behavior did not change.
+
+**3. Keep the work tidy.**
+
+- Keep a short log of each action and its reason. Report it at handoff.
+- Keep the main thread small. Send bulk reading and searching to a sub-agent
+  and keep its summary.
+- Remove worktrees and temporary files you created once nothing in use needs
+  them. Uncommitted work waits for the user's decision.
+
 ## Readable design and architecture
 
-- Use honest names and established idioms. Comments explain why. Functions do
-  one thing at one abstraction level; prefer guard clauses and a flat happy
-  path. Prefer few arguments, group related values, and name operations instead
-  of using boolean modes.
+- Use honest names and established idioms. Functions do one thing at one
+  abstraction level; prefer guard clauses and a flat happy path. Prefer few
+  arguments, group related values, and name operations instead of using
+  boolean modes.
+- Model the domain so that illegal states cannot be written. Keep a glossary
+  of domain terms and use those terms in names. Leave code that is already
+  clear and local.
+- Check and parse outside data once, where it enters; trust it inside. Keep
+  business rules in pure functions.
 - Separate commands from queries. Make I/O, mutation, and complex conditions
-  explicit. Keep shared mutable state rare, owned, guarded, and isolated.
+  explicit. Make operations idempotent: a second run, or a rerun after a
+  crash halfway through, ends in the same state.
+- Keep shared mutable state rare, owned, guarded, and isolated. Give each
+  part its own state when the parts need not share. When they must share,
+  allow one writer and enforce that in the structure.
 - Share abstractions only for genuinely shared domain rules; the third
   occurrence is the default signal. Avoid coupling unrelated ideas.
 - Give each module one reason to change. Point dependencies toward stable
   policy; keep frameworks, storage, networks, and external code behind small,
   tested interfaces. Avoid object chains; add layers for a second caller or
   implementation.
+
+## Comments point to decisions
+
+Do not explain code with comment blocks. Write the reason in a decision record
+(ADR) and leave one comment line that gives its path. Code that honest names
+already make clear gets no comment.
+
+Before:
+
+```js
+// Retry three times because the billing API drops about 1% of calls.
+// Wait longer after each attempt so a slow provider can recover.
+// Never retry a 4xx response: the request itself is wrong.
+const receipt = await retry(charge, RETRY_POLICY);
+```
+
+After:
+
+```js
+// Why: docs/adr/0007-billing-retry-policy.md
+const receipt = await retry(charge, RETRY_POLICY);
+```
+
+- Write at most one comment line per place. Use `Why: <path>` for a decision
+  record, or `Example: <path>` for a runnable example or a test that shows
+  the usage. Give the path from the repository root.
+- The path must exist. Create or update the record in the same change.
+- Use the project's decision-record folder. When the project has none, create
+  `docs/adr/` and name each file `NNNN-short-title.md`. Keep a record short:
+  the context, the decision, and what was rejected and why.
+- One decision, one record. Point every place that depends on the decision
+  to the same record. When the decision changes, update the record; do not
+  add comments.
+- Write a record only for a choice a competent reader could not infer: a
+  trade-off, a workaround, or a constraint from outside the code. Never
+  write one to restate what the code does.
+- Apply the rule to lines you add or touch. Leave comments in untouched code.
+  When you edit code under an old comment block, move its reasons into a
+  record and replace the block with the one-line pointer.
+- Text that a tool or the language requires is outside this rule: a shebang,
+  a licence header, a directive, or API documentation such as a docstring.
+  Keep API documentation to what the caller needs.
 
 ## Explicit failures
 
@@ -215,8 +319,10 @@ Audit or certification alone is read-only.
 
 - Observe the regression test fail before fixing a bug. Match the reported
   symptom, magnitude, and realistic inputs; a nearby defect is not proof of cause.
-- Test public behavior and the boundary beyond the fix. Use production-like
-  values and fast, independent, deterministic tests wired into CI.
+- Test public behavior and the boundary beyond the fix. Call the code the
+  way its user does and check the result that user would see. Use
+  production-like values and fast, independent, deterministic tests wired
+  into CI.
 - Refactor structure only: preserve signatures, defaults, argument flow,
   statement order, and failure behavior. Ship behavior changes separately.
 - Deliver the smallest complete fix. In reviews, report defects, then design,

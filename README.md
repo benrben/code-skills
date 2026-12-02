@@ -59,6 +59,20 @@ The nine rules of [SKILL.md](skills/code-discipline/SKILL.md), one line each:
 8. Commit each green step locally; push or rewrite history only when asked.
 9. Fan out sub-agents by file, at most four, and measure once (below).
 
+SKILL.md also sets a working method in three passes, adapted from Robert C.
+Martin's [ub-mode](https://github.com/unclebob/ub-mode) (MIT): make it work,
+make it right, keep the work tidy. The gates do the measuring that ub-mode
+gives to separate tools.
+
+It also sets one comment rule. An agent does not explain code with comment
+blocks. It writes the reason in a decision record and leaves one line with
+the path:
+
+```js
+// Why: docs/adr/0007-billing-retry-policy.md
+const receipt = await retry(charge, RETRY_POLICY);
+```
+
 ## Fanning out repair work
 
 When a report lists items in many files, the parent delegates disjoint files
