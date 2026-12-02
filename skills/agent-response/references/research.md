@@ -85,7 +85,7 @@ page in a browser.
 ## 4. Bespoke explainer videos
 
 [3Blue1Brown's account of its work](https://www.3blue1brown.com/about/)
-demonstrates visual mathematical explanation and identifies Manim as its
+shows visual mathematical explanation and identifies Manim as its
 animation engine. [ElevenLabs' TTS documentation](https://elevenlabs.io/docs/overview/capabilities/text-to-speech)
 documents speech generation; its
 [timing endpoint](https://elevenlabs.io/docs/api-reference/text-to-speech/convert-with-timestamps)
@@ -107,7 +107,7 @@ production or verification procedure.
 ## Overall conclusion for skill design
 
 The four approaches are useful output options. The reviewed evidence does not
-establish a universal text-to-diagram-to-HTML-to-video ranking. `agent-response`
-therefore chooses by the reader's task and respects explicit format requests.
+establish a universal text-to-diagram-to-HTML-to-video ranking. So `agent-response`
+chooses by the reader's task and respects explicit format requests.
 Its format selector and workflows are practical design recommendations inferred
 from the sources above.

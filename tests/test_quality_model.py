@@ -80,14 +80,14 @@ class StateTests(unittest.TestCase):
         state = fx.state(fx.analysis(fx.with_gate(broken)), "/repo/r.html")
         self.assertIsInstance(json.dumps(state), str)
         self.assertEqual(state["issues"][0]["gate"], "coverage")
-        coverage = state["gates"][5]
+        coverage = state["gates"][6]
         self.assertEqual(coverage["measurements"]["files"], ["a", "b"])
         self.assertEqual(coverage["measurements"]["path"], "x")
         self.assertEqual(coverage["measurements"]["n"], [1, None])
         restored = quality_model.analysis_from_state(state)
         self.assertEqual(restored.status, "fail")
-        self.assertEqual(restored.gates[5].items, broken.items)
-        self.assertEqual(restored.gates[5].seconds, 0.5)
+        self.assertEqual(restored.gates[6].items, broken.items)
+        self.assertEqual(restored.gates[6].seconds, 0.5)
         self.assertEqual(restored.rerun_command, state["rerun_command"])
 
     def test_older_state_is_refused(self):

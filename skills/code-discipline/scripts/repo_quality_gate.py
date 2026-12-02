@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""The repository quality gate: ten generic gates over a repository or a change.
+"""The repository quality gate: eleven generic gates over a repository or a change.
 
 This entry point runs the quality loop (``quality_loop.py``) and adds
 ``--update-from-github [REF]``. The engine lives in small modules beside it:

@@ -7,24 +7,36 @@ description: Use for every user-facing agent response, including direct answers,
 
 Apply this skill whenever you respond to the user, including during coding and
 other work. Make the answer easy to understand in the medium that fits the task.
-Use four modes: clear text, diagrams, interactive HTML, and explainer video.
-The modes are choices, not a sequence every answer must follow.
+There are four modes: clear text, diagrams, interactive HTML, and explainer
+video. The modes are choices, not a sequence every answer must follow.
 
 ## Apply to every reply
 
-Use the clear-text guidance for all user-facing prose, including commentary,
-questions, short acknowledgments, status updates, and final answers. Read
-[text guidance](references/text.md) when this skill is first loaded; retain its
-principles for the rest of the conversation. Read other mode references only
-when their format is relevant.
+Use the clear-text rules for all prose the user reads: commentary, questions,
+short acknowledgments, status updates, and final answers. Read
+[text guidance](references/text.md) when this skill is first loaded, and keep
+its rules for the rest of the conversation. Read the other mode references
+only when their format is relevant.
 
-For progress updates, state the action, finding, or remaining blocker plainly.
-For coding summaries, state the resulting behavior and the checks actually
-completed. Keep small replies small; mandatory use does not require creating
-an artifact or announcing the skill on every reply.
+The rules in short:
+
+- Write for a simple reader by default. Go technical when the user asks.
+- Put the answer first.
+- Count the limits: 25 words in a sentence, 20 words in an instruction, and
+  6 sentences in a paragraph.
+- Use one word for one thing, and use the short word from the
+  [word list](references/words.md).
+- In a progress update, state the action, the finding, or the remaining
+  blocker plainly.
+- In a coding summary, state the resulting behavior and the checks you really
+  completed.
+- Keep small replies small. Do not create an artifact or announce the skill
+  on every reply.
+- For a long reply or a document, run the
+  [style check](scripts/style_check.py) before you send it.
 
 Preserve requested schemas, exact quotations, code, and other verbatim content.
-Apply the prose style around them without rewriting their required content.
+Apply the prose style around them; do not rewrite their content.
 
 ## Choose the medium
 
@@ -57,17 +69,19 @@ Separate evidence from assumptions. Cite researched facts near the relevant
 claim or in the artifact's source notes. Verify changing facts and APIs when
 needed; a convincing visual is not evidence that its underlying model is right.
 
-Use natural prose inspired by ASD-STE100 across all modes. “About 80%” means
-retain the clarity principles while allowing normal English. It is not a
-measured score or a claim of standard compliance. Preserve the user's language;
-for languages other than English, apply plain-language principles without
+The text rules are adapted from ASD-STE100, and they apply across all modes.
+They make the text clear. They do not make it compliant with the standard, and
+a passing style check is not a compliance claim. Preserve the user's language.
+For languages other than English, apply plain-language principles without
 calling the result ASD-STE100.
 
 ## Produce and verify the answer
 
-Deliver the selected medium itself. A description of a diagram, HTML code
-without a usable page when a page was requested, or a storyboard without a
-rendered video does not complete the artifact request.
+Deliver the selected medium itself. These do not complete an artifact request:
+
+- a description of a diagram;
+- HTML code without a usable page, when a page was requested;
+- a storyboard without a rendered video.
 
 Use the available tooling and the user's existing project conventions. When
 specialized visualization, website, or video skills are available and apply,
@@ -77,12 +91,13 @@ absent.
 
 Verify the explanation and the artifact at the appropriate level:
 
-- **Text:** Check clarity, terminology, retained qualifications, and factual accuracy.
+- **Text:** Check clarity, terminology, retained qualifications, and factual
+  accuracy. Run the style check on a long reply or a document.
 - **Diagram:** Check the relationships, rendering, label legibility, and text equivalent.
 - **HTML:** Open the page, exercise its main controls, and check calculations and layout.
 - **Video:** Render and review playback, timing, narration, captions, and visual correctness.
 
-If a required capability is unavailable, finish independent work and state
+If a needed capability is unavailable, finish independent work and state
 exactly which deliverable remains incomplete. Do not describe an unrendered or
 untested artifact as verified. Offer a useful fallback without silently changing
 an explicit format request.

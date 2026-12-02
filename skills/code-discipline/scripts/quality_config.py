@@ -18,7 +18,7 @@ from gate_tests_command import infer_test_command
 from quality_model import GATE_ORDER, write_json_atomic
 from source_files import DEFAULT_TEST_PATTERNS
 
-VERSION = "7.0.0"
+VERSION = "7.1.0"
 QUALITY_DIRECTORY = ".quality"
 CONFIG_NAME = f"{QUALITY_DIRECTORY}/quality-gate.json"
 THRESHOLDS_NAME = f"{QUALITY_DIRECTORY}/quality-thresholds.json"
@@ -34,6 +34,7 @@ THRESHOLD_RULES: dict[str, dict[str, str | int]] = {
     "shortcuts": {"max_findings": ZERO},
     "secrets": {"max_findings": ZERO},
     "file_loc": {"max_lines": 1},
+    "comments": {"max_block_lines": 1},
     "project_checks": {"max_failures": ZERO},
     "tests": {"min_executed": 1, "max_skipped": ZERO, "max_failures": ZERO},
     "coverage": {"line_coverage_limit": PERCENT, "branch_coverage_limit": PERCENT},
@@ -260,7 +261,7 @@ def _is_one_command(value: Any) -> bool:
 
 
 def gate_choices(config: Mapping[str, Any]) -> tuple[dict[str, bool], list[str]]:
-    """Which of the ten gates are on, plus notes about ignored legacy keys.
+    """Which of the eleven gates are on, plus notes about ignored legacy keys.
 
     Legacy keys choose the gates they became; when several legacy keys choose
     one gate, it stays on if any of them is on. A new key set explicitly wins

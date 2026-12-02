@@ -68,7 +68,7 @@ def analysis(
         scope="local changes",
         mode=mode,
         gates=passing_gates() if gates is None else gates,
-        version="7.0.0",
+        version="7.1.0",
         notes=list(notes or []),
         rerun_command="python3 quality_loop.py --root . --local-changes --fast",
         full_rerun_command="python3 quality_loop.py --root .",
@@ -76,7 +76,7 @@ def analysis(
 
 
 def with_gate(replacement: quality_model.GateRun) -> list[quality_model.GateRun]:
-    """All ten gates passing except ``replacement``."""
+    """All eleven gates passing except ``replacement``."""
     return [
         replacement if run.key == replacement.key else run for run in passing_gates()
     ]

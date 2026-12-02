@@ -43,7 +43,7 @@ def git(root: Path, *arguments: str) -> None:
 
 
 def make_python_repository(root: Path) -> Path:
-    """A committed repository whose ten gates pass."""
+    """A committed repository whose eleven gates pass."""
     (root / "tests").mkdir(parents=True)
     (root / "calc.py").write_text(CALC, encoding="utf-8")
     (root / "tests" / "__init__.py").write_text("", encoding="utf-8")

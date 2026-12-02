@@ -1,4 +1,4 @@
-"""Run the ten generic gates once and collect an ``Analysis``.
+"""Run the eleven generic gates once and collect an ``Analysis``.
 
 Gates run in report order. Shared measurements are made once and only when a
 gate that runs needs them: the test command (tests, coverage, complexity)
@@ -15,6 +15,7 @@ from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
+import gate_comments
 import gate_complexity
 import gate_complexity_lizard
 import gate_coverage
@@ -53,6 +54,7 @@ CHECK_FLAGS: tuple[tuple[str, str, str], ...] = (
     ("silent-errors", "shortcuts", "alias of --shortcuts"),
     ("secrets", "secrets", "credentials in text files"),
     ("loc", "file_loc", "file size"),
+    ("comments", "comments", "comment blocks and decision-record pointers"),
     ("checks", "project_checks", "the project's lint, type, format and build checks"),
     ("lint", "project_checks", "alias of --checks"),
     ("types", "project_checks", "alias of --checks"),
@@ -224,6 +226,11 @@ def _file_loc(run: _Run) -> GateOutcome:
     )
 
 
+def _comments(run: _Run) -> GateOutcome:
+    limit = int(run.thresholds["comments"]["max_block_lines"])
+    return gate_comments.evaluate_comments(run.root, run.changes, limit)
+
+
 def _project_checks(run: _Run) -> GateOutcome:
     section = gate_project_checks_inference.project_checks_section(run.config)
     specs = gate_project_checks_inference.project_check_specs(run.root, section)
@@ -293,6 +300,7 @@ GATE_EVALUATORS: dict[str, Callable[[_Run], GateOutcome]] = {
     "shortcuts": _shortcuts,
     "secrets": _secrets,
     "file_loc": _file_loc,
+    "comments": _comments,
     "project_checks": _project_checks,
     "tests": _tests,
     "coverage": _coverage,

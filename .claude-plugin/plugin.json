@@ -3,7 +3,7 @@
   "name": "code-skills",
   "displayName": "Code Discipline",
   "version": "3.0.0",
-  "description": "Engineering discipline with ten generic quality gates for any language: no shortcuts, secrets, file size, project checks, tests, coverage, complexity, duplication, dead code, and vulnerable dependencies.",
+  "description": "Engineering discipline with eleven generic quality gates for any language: no shortcuts, secrets, file size, comments, project checks, tests, coverage, complexity, duplication, dead code, and vulnerable dependencies.",
   "author": {
     "name": "Ben Reich",
     "url": "https://github.com/benrben"

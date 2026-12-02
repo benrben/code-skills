@@ -3,6 +3,7 @@
   "shortcuts": {"max_findings": 0},
   "secrets": {"max_findings": 0},
   "file_loc": {"max_lines": 600},
+  "comments": {"max_block_lines": 1},
   "project_checks": {"max_failures": 0},
   "tests": {"min_executed": 1, "max_skipped": 0, "max_failures": 0},
   "coverage": {"line_coverage_limit": 90, "branch_coverage_limit": 90},

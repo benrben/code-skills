@@ -9,10 +9,12 @@ asks no questions, so never send the user to a terminal wizard.
 The user can start with one plain request: "Install code-discipline here."
 That request includes project setup. Read this guide before installation and
 continue with the first setup question as soon as the installed copy is verified.
-Do not stop with "Installed", ask "Want me to do setup next?", or require the
-user to invoke the skill again. When installation is requested, handle its supported project-local steps; do not
-make the normal user flow a list of terminal commands, symlink paths, JSON edits,
-or metric names. Keep those implementation details in the agent's work. Report
+Do not stop with "Installed", ask "Want me to do setup next?", or make the
+user invoke the skill again.
+
+When installation is requested, handle its supported project-local steps. Do
+not make the normal user flow a list of terminal commands, symlink paths, JSON
+edits, or metric names. Keep those implementation details in the agent's work. Report
 an actual prerequisite or required session reload plainly if the environment
 needs one. Do not claim installation or readiness before verifying it.
 
@@ -44,7 +46,7 @@ If settings do not exist, say:
 > I'll suggest checks and limits for this project. You can keep them or change
 > them. I'll save your choices so we only need to do this once.
 
-Every gate is generic: it works for any language without project setup and
+Every gate is generic. It works for any language without project setup and
 judges the agent's change. Do not run a product or risk questionnaire. Ask a
 project question only when the answer changes a recommendation and the
 repository cannot show it, such as whether advisory network access is allowed.
@@ -57,11 +59,12 @@ gate table below. Keep the user's experience short:
 1. Show a short overview of the recommended checks, including any material
    tooling, network, or runtime cost. Use everyday names such as "honesty
    checks", "code checks", "tests", and "security checks", with a brief reason
-   for each group. Ask: **"Use these checks, or customize them?"**
+   for each group. Name the comment rule on its own line, because it is a
+   style choice that not every team wants. Ask: **"Use these checks, or customize them?"**
 2. After the checks are chosen, show the suggested limits for them with plain
    explanations and units. For example, "90% line coverage means tests run at
    least 9 out of 10 executable lines that the change adds or edits." State that
-   errors must be fixed for enabled checks that require zero findings. Offer the
+   errors must be fixed for enabled checks that allow zero findings. Offer the
    full numeric summary as details, rather than making the user answer a long
    list of metric questions. Ask: **"Keep these limits, or adjust them?"**
 
@@ -88,22 +91,25 @@ starting recommendation.
 Use this detailed path when the user chooses customization. For each topic,
 explain what the checks catch in the agent's change, what tools they need, and
 the main time cost. Recommend choices for this project, then ask which checks
-to enable or disable. Offer a custom answer. Use one short question at a time,
+to enable or disable. Offer a custom answer.
+
+Use one short question at a time,
 or at most three closely related questions; do not present the entire table
 as a form. Wait for each answer before moving to dependent choices. Silence, a
 preselected option, and detection do not accept a policy.
 
-Start with honesty checks, then code checks, tests, maintainability, and
-security. Every gate can be enabled or disabled for this project. Offer
+Start with honesty checks, then code checks, tests, maintainability, the
+comment rule, and security. Every gate can be enabled or disabled for this project. Offer
 individual choices within a group.
 
 | Topic | Saved gate keys | Explain in plain language |
 | --- | --- | --- |
-| Honesty | `shortcuts` | Catches ways an agent can make checks pass without doing the work: new suppression, skip, or focus markers (such as `# type: ignore`, `eslint-disable`, `.skip(`, `.only(`), error handlers that silently swallow failures, production files hidden from the checks, and edits to the saved policy. Needs no tools. |
+| Honesty | `shortcuts` | Catches ways an agent can make checks pass without doing the work. It finds new suppression, skip, or focus markers, such as `# type: ignore`, `eslint-disable`, `.skip(`, and `.only(`. It also finds error handlers that silently swallow failures, production files hidden from the checks, and edits to the saved policy. Needs no tools. |
 | Code checks | `project_checks` | Runs the lint, type, format, and build commands the repository already declares. Uses only the repository's own tools and never installs any. A repository with no such commands has nothing to run here. |
 | Tests | `tests`, `coverage` | `tests` runs the project's test command once and fails on failures, skipped or filtered tests, or a test count that drops. `coverage` reads that same run and checks that tests reach the lines the change added or edited. Coverage uses the language's own tooling or pinned tools the skill installs into its cache. C/C++ projects built with CMake or Meson are measured with gcov. PHP needs pcov or Xdebug, and .NET needs `coverlet.collector`; until then coverage reports BLOCKED. |
-| Maintainability | `complexity`, `duplication`, `file_loc`, `dead_code` | Functions the change makes too branchy, deeply nested, or risky for their coverage (CRAP); new copies of existing code; files that grow past the size limit; and functions the change leaves unused. Complexity, duplication, and dead code use pinned analyzers the skill installs into its cache; file size needs no tools. |
-| Security | `secrets`, `vulnerabilities` | Known credential formats in any changed text file, and known vulnerable versions of dependencies the change adds or upgrades. Secrets needs no tools. Vulnerability checks query an advisory database, so explain that network need before enabling them; a manifest without a lockfile fails because its versions cannot be checked. |
+| Maintainability | `complexity`, `duplication`, `file_loc`, `dead_code` | Functions the change makes too branchy, deeply nested, or risky for their coverage (CRAP). New copies of existing code. Files that grow past the size limit. Functions the change leaves unused. Complexity, duplication, and dead code use pinned analyzers the skill installs into its cache; file size needs no tools. |
+| Comment rule | `comments` | New comment blocks in code, and `Why:` or `Example:` pointer comments whose file does not exist. The rule moves reasons out of the code into short decision records, with one comment line that gives the path. Needs no tools. It is a style choice: a team that wants explanations inside the code turns it off. A project with many old comment blocks keeps it on for changes only, because whole-repository runs judge every block. |
+| Security | `secrets`, `vulnerabilities` | Known credential formats in any changed text file, and known vulnerable versions of dependencies the change adds or upgrades. Secrets needs no tools. Vulnerability checks query an advisory database, so explain that network need before enabling them. A manifest without a lockfile fails because its versions cannot be checked. |
 
 Example question:
 
@@ -120,19 +126,21 @@ threshold file. For example, after the user chooses these values:
 {"gates": {"tests": true, "coverage": true, "vulnerabilities": false}}
 ```
 
-Unspecified gates retain existing behavior. To make a first-time policy complete,
+An unspecified gate stays on. To make a first-time policy complete,
 record a boolean for every key in the table, including choices accepted as a
-group. An enabled gate requires real evidence; a missing tool is not a reason
-to silently turn it off. `tests`, `coverage`, and `complexity` are separate
-switches, but coverage and the CRAP score come from the one test run, so
-enabling either still runs the test command. CLI check flags select a run; they
+group. An enabled gate needs real evidence; a missing tool is not a reason
+to silently turn it off.
+
+`tests`, `coverage`, and `complexity` are separate switches. Coverage and the
+CRAP score come from the one test run, so enabling either still runs the test
+command. CLI check flags select a run; they
 do not enable a gate saved as OFF. To re-enable it, change the project's saved
 choice.
 
 An older policy may use previous gate keys. The runner maps them to the new
-ones (for example `quality` to `tests`, `coverage`, and `complexity`, and
-`format_lint` or `types` to `project_checks`) and ignores removed gates with a
-visible note. When reviewing such a policy, propose the new keys and save them.
+ones. For example, `quality` becomes `tests`, `coverage`, and `complexity`, and
+`format_lint` or `types` becomes `project_checks`. The runner ignores removed
+gates with a visible note. When reviewing such a policy, propose the new keys and save them.
 
 ## Set limits for enabled gates
 
@@ -141,6 +149,7 @@ keep-or-adjust question. For customization, explain each relevant limit before
 asking for a value. Name the unit, whether
 higher or lower is stricter, and what a failure means. Offer a project-specific
 recommendation, the bundled value as a reference, and a custom value.
+
 Bundled values are proposals, not accepted requirements. Let the user accept a
 related group of recommendations in one answer after explaining its values.
 Skip threshold questions for disabled gates.
@@ -151,6 +160,7 @@ Skip threshold questions for disabled gates.
 | `complexity.cyclomatic_limit`, `complexity.cognitive_limit`, `complexity.nesting_limit` | Maximum per changed function: independent paths, how hard the control flow is to follow, and nested control levels. Lower is stricter. | 10, 15, and 4 |
 | `complexity.crap_limit` | Maximum per changed function. CRAP combines cyclomatic complexity with missing line coverage: `complexity^2 * (1 - coverage)^3 + complexity`. A fully covered function scores its complexity. Lower is stricter. | 10 |
 | `file_loc.max_lines` | Maximum physical lines per production file. A change fails when it pushes a file over the limit or grows a file that is already over it. Lower is stricter. | 600 lines |
+| `comments.max_block_lines` | Maximum consecutive full-line comments in one place (at least 1). A longer block fails; the reason belongs in a decision record. Lower is stricter. | 1 line |
 | `duplication.min_tokens`, `duplication.min_lines` | Smallest repeated stretch that counts as a copy, in code tokens (at least 10) and lines (at least 2). Lower is stricter. | 50 tokens and 5 lines |
 | `tests.min_executed` | Minimum tests that actually run (at least 1). An empty suite provides no test evidence. | 1 |
 | `shortcuts.max_findings`, `secrets.max_findings`, `project_checks.max_failures`, `tests.max_skipped`, `tests.max_failures`, `duplication.max_new_clones`, `dead_code.max_findings`, `vulnerabilities.max_findings` | Fixed at 0 when these gates are enabled; commands must also exit 0. Explain this rule rather than offering unsupported custom allowances. Users choose whether to enable each gate. | 0 each |
@@ -179,8 +189,8 @@ Save only in the target project's `.quality/` folder. Preserve existing commands
 and unrelated settings. Mark the completed conversation with
 `setup.completed: true` in `quality-gate.json`; the agent uses this marker to
 avoid repeating onboarding. Existing configurations without the marker remain
-valid for coding tasks, but an install-and-setup request must finish the choices
-and save the marker while preserving unrelated settings.
+valid for coding tasks. An install-and-setup request must still finish the
+choices and save the marker while preserving unrelated settings.
 
 The `shortcuts` gate treats any change to `.quality/quality-gate.json` or
 `.quality/quality-thresholds.json` in the agent's work as a policy change that
@@ -192,5 +202,5 @@ Run the enabled checks and explain any missing tools or evidence. Keep disabled
 checks visibly OFF. If the user disables every gate, save that choice, explain
 that there is no verification evidence, and do not claim certification. On later
 tasks, reuse the project policy. Reopen only the affected setup topic when the
-user requests a change or a new gate needs a decision; never tighten or loosen
+user requests a change or a new gate needs a decision. Never tighten or loosen
 policy automatically during repair.

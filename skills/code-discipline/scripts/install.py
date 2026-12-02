@@ -31,7 +31,8 @@ REGISTRY_ENV = "CODE_DISCIPLINE_INSTALL_REGISTRY"
 THRESHOLDS_SCHEMA = 3
 # Every packaged file. A test compares this list with the skill directory.
 SCRIPT_MODULES = """
-diff_scope gate_complexity gate_complexity_indent gate_complexity_lizard
+diff_scope gate_comments gate_complexity gate_complexity_indent
+gate_complexity_lizard
 gate_complexity_python gate_coverage
 gate_coverage_data gate_coverage_gcov gate_coverage_gcov_collect gate_coverage_paths
 gate_coverage_programs gate_coverage_python gate_coverage_readers gate_coverage_recipes

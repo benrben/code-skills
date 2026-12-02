@@ -8,234 +8,264 @@ description: Install and set up code-discipline for a project in Codex and Claud
 ## Installation includes setup
 
 A request to install code-discipline for a project includes first-time setup
-in the same conversation. Read [guided project setup](references/project-setup-chat.md)
-before installing. Install and verify the requested copy, then start the first
-setup question directly; do not end with an installation summary or ask whether
-to do setup next. A restart for future skill discovery does not prevent the
-current agent from reading the installed instructions and continuing now.
+in the same conversation. Do these steps in order:
 
-Use the supported local command when a checkout is provided; do not download
-GitHub instead or improvise with installer internals. Complete the two user
-choices, save the policy, and verify the enabled checks before handoff. If the
-project has settings but no `setup.completed: true`, preserve those settings as
-the starting recommendation and finish the conversation. If that marker is
-already true, reuse the completed policy. Pending user choices remain pending;
-installation alone is not "ready". Report real verification blockers separately
-and continue the setup choices when they do not depend on the blocker.
+1. Read [guided project setup](references/project-setup-chat.md) before you
+   install.
+2. Install the requested copy and verify it. When the user gives a checkout,
+   use the supported local command. Do not download from GitHub instead, and
+   do not improvise with installer internals.
+3. Start the first setup question directly. Do not end with an installation
+   summary. Do not ask whether to do setup next. A restart is only for future
+   skill discovery, so read the installed instructions and continue now.
+4. Complete the two user choices, save the policy, and verify the enabled
+   checks before handoff.
+
+Treat existing settings this way:
+
+- Settings without `setup.completed: true`: keep them as the starting
+  recommendation and finish the conversation.
+- Settings with that marker: reuse the completed policy.
+
+Pending user choices remain pending; installation alone is not "ready". Report
+real verification blockers separately. Continue the setup choices that do not
+depend on the blocker.
 
 ## Engineering discipline
 
-Treat the configured gates as acceptance criteria before writing code. Design
-the implementation and tests together to pass on the first run. Measure early;
-first-pass green is a design target, never a reason to delay checks. Own the
-complete result until every required gate passes. Prefer code a competent
-stranger understands quickly.
+Read the configured gates before you write code; they are the acceptance
+criteria. Design the code and its tests together so that they pass on the
+first run. Run the checks early. A first-run pass is a design target; it is
+never a reason to delay checks. Own the complete result until every required
+gate passes. Prefer code that a competent stranger understands quickly.
 
-## The ten gates
+## The eleven gates
 
-The gates run when you finish a piece of work and judge your change. With
-`--local-changes` or `--commit`, only the lines and functions you added or
-touched count; whole-repository scope judges everything. They need no project
-setup for common languages: they use the commands the repository already
-declares, plus pinned tools the skill installs into its own cache (lizard,
-Pygments, coverage.py, c8, cargo-llvm-cov, JaCoCo). They never install project
-dependencies. They run in this order:
+The gates run when you finish a piece of work, and they judge your change.
+With `--local-changes` or `--commit`, only the lines and functions you added
+or touched count. Whole-repository scope judges everything.
 
-1. **No shortcuts** (`--shortcuts`). New suppression, ignore, skip, or focus
-   markers on added lines of any file (`# type: ignore`, `eslint-disable`,
-   `pragma: no cover`, `it.skip`, `.only`, `#[ignore]`, and similar); new
-   silent error handlers in production code; production files hidden by
-   `source.exclude`; and edits to `.quality/` policy files. These are the
-   quickest ways to turn a red report green without fixing anything. Policy
-   edits pass only with `--allow-policy-change` after the user approves.
-   Changed lint, type, or test configuration is listed for review, not failed.
-   Needs no tools; it matches text, so it cannot judge whether a marker is
-   justified.
-2. **Secrets** (`--secrets`). Private keys and well-known token formats (AWS,
-   GitHub, GitLab, Slack, Stripe, Anthropic, OpenAI, Google, npm, PyPI, and
-   others) in every text file of the change, including `.env`, config, tests,
-   and docs. A touched file with an old secret still fails. Needs no tools;
-   it finds known formats only, not arbitrary passwords.
+The gates need no project setup for common languages. They use the commands
+the repository already declares, plus pinned tools the skill installs into its
+own cache: lizard, Pygments, coverage.py, c8, cargo-llvm-cov, and JaCoCo. They
+never install project dependencies. They run in this order:
+
+1. **No shortcuts** (`--shortcuts`). The quickest ways to turn a red report
+   green without a fix:
+
+   - new suppression, ignore, skip, or focus markers on added lines of any
+     file, such as `# type: ignore`, `eslint-disable`, `pragma: no cover`,
+     `it.skip`, `.only`, and `#[ignore]`;
+   - new silent error handlers in production code;
+   - production files hidden by `source.exclude`;
+   - edits to `.quality/` policy files.
+
+   Policy edits pass only with `--allow-policy-change` after the user
+   approves. Changed lint, type, or test configuration is listed for review,
+   not failed. The gate needs no tools. It matches text, so it cannot judge
+   whether a marker is justified.
+2. **Secrets** (`--secrets`). Private keys and well-known token formats in
+   every text file of the change, including `.env`, config, tests, and docs.
+   The formats cover AWS, GitHub, GitLab, Slack, Stripe, Anthropic, OpenAI,
+   Google, npm, PyPI, and others. A touched file with an old secret still
+   fails. The gate needs no tools. It finds known formats only, not arbitrary
+   passwords.
 3. **File size** (`--loc`). A changed production file that crosses the line
-   limit, or that was already over and grew. Stops one file from absorbing
-   every new feature. Needs no tools.
-4. **Project checks** (`--checks`). The repository's own lint, type, format,
-   and build commands: `package.json` scripts, configured ruff and mypy,
-   `go vet` and `gofmt`, `cargo check` and `cargo fmt`, `dotnet build`,
-   `swift build`, or Makefile targets. Each must exit 0. A command that fixes
-   files or cannot fail (`--fix`, `--write`, `|| true`) is rejected. Uses only
-   what the repository declares; with nothing declared the gate is N/A.
-5. **Tests** (`--tests`). Runs the test suite once and reads the runner's
-   summary. Fails on failed, skipped, or filtered-out tests, on zero executed
-   tests, and when the test count drops below the last full run. Removing
-   tests needs user approval and `--allow-test-removal`. Uses the repository's
-   own test command; output with no recognizable summary is BLOCKED.
-6. **Coverage** (`--coverage`). Line and branch coverage of the changed
+   limit, or that was already over the limit and grew. This stops one file
+   from absorbing every new feature. The gate needs no tools.
+4. **Comments** (`--comments`). A comment block on added lines of production
+   or test files: more consecutive full-line comments than the limit of 1.
+   Also a `Why:` or `Example:` pointer comment whose path does not exist. A
+   shebang, a tool directive, a doc comment, and the
+   header block at the top of a file are not judged. The gate needs no tools;
+   it matches text. See [Comments point to decisions](#comments-point-to-decisions).
+5. **Project checks** (`--checks`). The repository's own lint, type, format,
+   and build commands. The gate reads `package.json` scripts, configured ruff
+   and mypy, `go vet` and `gofmt`, `cargo check` and `cargo fmt`,
+   `dotnet build`, `swift build`, and Makefile targets. Each command must exit
+   0. A command that fixes files or cannot fail (`--fix`, `--write`,
+   `|| true`) is rejected. With nothing declared the gate is N/A.
+6. **Tests** (`--tests`). The gate runs the test suite once and reads the
+   runner's summary. It fails on failed, skipped, or filtered-out tests, on
+   zero executed tests, and on a test count below the last full run.
+   Removing tests needs user approval and
+   `--allow-test-removal`. The gate uses the repository's own test command.
+   Output with no recognizable summary is BLOCKED.
+7. **Coverage** (`--coverage`). Line and branch coverage of the changed
    executable lines, measured from that same test run. A changed file the
-   tests never load counts as uncovered. Proves new code is exercised, not
-   merely compiled. The skill wraps the test command for Python, JavaScript
-   and TypeScript, Go, Rust, JVM, Ruby, Swift, and C/C++ (CMake or Meson,
-   built with `--coverage` and read with gcov); .NET needs the
-   `coverlet.collector` package in its test projects and PHP needs pcov or
-   Xdebug. Until coverage can be measured the gate reports BLOCKED, never
-   PASS.
-7. **Complexity** (`--complexity`). Cyclomatic complexity, cognitive
-   complexity, nesting depth, and CRAP of each touched function, so new logic
-   stays readable and tested in proportion to its branching. Uses lizard;
-   `lizard forgive` comments cannot hide a function. CRAP needs coverage data.
-8. **Duplication** (`--duplication`). Copied code that touches your change,
-   compared against every production file, including copies with renamed
-   variables or inserted comments. Uses Pygments tokens; import blocks are
-   ignored.
-9. **Dead code** (`--dead-code`). Functions you added that nothing calls, and
-   functions whose callers you removed. Uses lizard's function list and a
-   name search across production files (a call from a test does not count); exported, decorated, and method names
-   are reported for review rather than failed, because they may be called
-   from outside or registered dynamically.
-10. **Vulnerable dependencies** (`--vulnerabilities`). Known advisories (OSV)
-    for packages your change adds or upgrades in a lockfile (every locked
-    package in whole-repository scope). A manifest with
-    dependencies but no lockfile fails. Needs network access; offline it is
-    BLOCKED. `--fast` defers only this gate. N/A when the repository has no
-    dependency manifest.
+   tests never load counts as uncovered. This proves that new code is
+   exercised, not merely compiled.
+
+   The skill wraps the test command for Python, JavaScript and TypeScript, Go,
+   Rust, JVM, Ruby, Swift, and C/C++. C/C++ needs CMake or Meson; it is built
+   with `--coverage` and read with gcov. .NET needs the `coverlet.collector`
+   package in its test projects. PHP needs pcov or Xdebug. Until coverage can
+   be measured the gate reports BLOCKED, never PASS.
+8. **Complexity** (`--complexity`). Cyclomatic complexity, cognitive
+   complexity, nesting depth, and CRAP of each touched function. New logic
+   stays readable, and it is tested in proportion to its branching. The gate
+   uses lizard; `lizard forgive` comments cannot hide a function. CRAP needs
+   coverage data.
+9. **Duplication** (`--duplication`). Copied code that touches your change,
+   compared against every production file. Copies with renamed variables or
+   inserted comments still match. The gate uses Pygments tokens; import blocks
+   are ignored.
+10. **Dead code** (`--dead-code`). Functions you added that nothing calls, and
+    functions whose callers you removed. The gate uses lizard's function list
+    and a name search across production files; a call from a test does not
+    count. Exported, decorated, and method names are reported for review, not
+    failed. They may be called from outside or registered dynamically.
+11. **Vulnerable dependencies** (`--vulnerabilities`). Known advisories (OSV)
+    for packages your change adds or upgrades in a lockfile. Whole-repository
+    scope checks every locked package. A manifest with dependencies but no
+    lockfile fails. The gate needs network access; offline it is BLOCKED.
+    `--fast` defers only this gate, and the gate is N/A when the repository
+    has no dependency manifest.
 
 Read the [quality loop reference](references/quality-loop.md) for the exact
 rules and [repository setup](references/repository-setup.md) for adapters.
 
-## Repository quality loop
+## Project policy
 
-Quality settings belong only to the target project. Read its existing
-`.quality/quality-gate.json` and `.quality/quality-thresholds.json` before coding.
-Reuse saved choices without asking again. Never change the skill's bundled
-defaults, global settings, or another project's policy to configure this project.
-For first-time setup, read [guided project setup](references/project-setup-chat.md)
-and offer a simple user flow: recommended checks or customization, then suggested
-limits or adjustments. Explain the recommendations briefly; show individual
-gate keys and detailed metrics only when requested. Discuss choices in chat
-before initializing or running the baseline. Installation or invocation of the skill does not accept strict
-defaults. Existing projects without a gate use focused checks unless the user
-asks to set up project gates. Existing configuration is already a project policy;
-offer the guided setup when the user asks to review it.
+Quality settings belong only to the target project.
 
-Once configured, know the commands, scope, coverage, and complexity requirements.
-Use `scripts/quality` and the
+- Read its `.quality/quality-gate.json` and `.quality/quality-thresholds.json`
+  before coding. Reuse saved choices; do not ask again.
+- Never change the skill's bundled defaults, global settings, or another
+  project's policy to configure this project.
+- Installing or invoking the skill does not accept strict defaults.
+- A project without a gate uses focused checks, unless the user asks to set
+  up project gates.
+- Existing configuration is already a project policy. Offer the guided setup
+  when the user asks to review it.
+- An audit or a certification run alone is read-only.
+
+For first use, follow [guided setup](references/project-setup-chat.md). Offer
+two short choices: recommended checks or customization, then suggested limits
+or adjustments. Explain the recommendations briefly. Show individual gate keys
+and detailed metrics only when the user asks or chooses customization. Discuss
+the choices in chat before you initialize or run the baseline. Then initialize,
+and save the choices in the target project's `.quality/` files before you run
+checks.
+
+Once the project is configured, know its commands, scope, coverage limits, and
+complexity limits. Use `scripts/quality` and the
 [repair procedure](references/quality-loop.md#results-and-the-repair-loop).
-Read additional reference sections when configuring or diagnosing their checks.
-The runner may install quality tools, never project dependencies. Missing
-prerequisites remain explicit blockers; do not treat missing evidence as a pass.
+Read the other reference sections when you configure or diagnose their checks.
+The runner may install quality tools, never project dependencies. A missing
+prerequisite stays an explicit blocker; missing evidence is never a pass. See
+[runner setup](references/quality-loop.md#first-use-setup) and
+[repository setup](references/repository-setup.md) for installation and
+adapters.
+
+## The work order
+
+Follow these thirteen steps in order for every change. The three stages are
+adapted from Robert C. Martin's [ub-mode](https://github.com/unclebob/ub-mode)
+(MIT).
+
+### Make it work
 
 1. **Bootstrap before features.** Map requested behavior to tests and gate
-   evidence. New projects need a manifest, a test command, and a real passing
-   test before the first feature. Complete guided setup, initialize
-   configuration without running checks, save the chosen policy, then make
-   the skeleton's `--fast` run green. Verify coverage and analyzer support
-   now; add a coverage adapter where the language needs one before adding
+   evidence. A new project needs a manifest, a test command, and a real
+   passing test before the first feature. Complete guided setup, initialize
+   configuration without running checks, and save the chosen policy. Then
+   make the skeleton's `--fast` run green. Verify coverage and analyzer
+   support now; where the language needs a coverage adapter, add it before
    features. Use whole-repository scope for new projects.
-2. **Take no shortcuts.** Never add suppression, skip, or focus markers, empty
-   error handlers, or `source.exclude` entries for production files to get
-   past a gate. Fix the cause instead. Edit `.quality/` policy or delete tests
-   only when the user explicitly approves, then rerun with
+2. **Plan the smallest change.**
+
+   - Decide once. One decision lives in one place. Ship the smallest edit
+     that solves the problem.
+   - Shape the data before the logic. Do first the step that helps every
+     later step.
+   - Remove before you add. Take out the complexity the change makes
+     unnecessary before you add code.
+   - Redesign for a new requirement; do not bolt it onto the old design. Ask
+     what you would have built if the requirement had been there from the
+     start. Then deliver that design in small pieces.
+   - Aim at an end state you can check. A break in the middle is acceptable
+     only when you planned it and can undo it.
+   - Build the tool when the work is not obvious at a glance. Do one unit by
+     hand, then make the tool reproduce that unit.
+3. **Write the failing test first.** Watch it fail for the reason you expect.
+   Then make the smallest change that passes. When an honest test is
+   impractical, say so; never write a hollow one.
+4. **Build complete connections.** Connect input, logic, dependencies, and
+   visible results. For web apps, drive the browser and check that the page
+   reports no errors. When state changes, prove a real write and a read-back
+   after reload. Exercise failure recovery.
+
+### Make it right
+
+5. **Take no shortcuts.** Reproduce the problem and fix its cause. A guard
+   that only hides the crash is not a fix. Never add suppression, skip, or
+   focus markers, empty error handlers, or `source.exclude` entries for
+   production files to get past a gate. Edit `.quality/` policy or delete
+   tests only when the user explicitly approves. Then rerun with
    `--allow-policy-change` or `--allow-test-removal`.
-3. **Build complete connections.** Connect input, logic, dependencies, and visible
-   results. For web apps, drive the browser and check that the page reports no
-   errors. Prove a real write and read-back after reload when state changes.
-   Exercise failure recovery.
-4. **Repair until green.** Read the terminal report and `quality_items.py --next`.
-   Fix the cause, run focused tests, then rerun the gate. Failures, missing
-   coverage, broken adapters, and unfinished features are work to complete,
-   never a successful stopping point. Do not hand back a repair list while you
-   can act. No fixed retry count. Never lower thresholds or disable enabled
-   gates merely to obtain green. The user can revise project policy explicitly;
-   explain the changed evidence, save the choice, and rerun. Never weaken
-   assertions, hide production files, or substitute no-ops.
-5. **Certify the final code.** Once fast checks pass, run the
-   [full ship report](references/quality-loop.md#the-ship-report) without check
-   flags. Use `--local-changes` for an existing change, whole-repository scope
-   for a new project or audit, or `--commit [REF]` for a requested commit.
-   Repair and repeat until it exits `0` with `QUALITY_LOOP=PASS`.
-   Run in the foreground and capture that command's actual exit code; a pipe
-   to `tee` can hide failure. Any subsequent edit invalidates the handoff check.
-6. **Stop only on evidence.** Deliver the complete requested result plus the
+6. **Repair until green.** Read the terminal report and
+   `quality_items.py --next`. Fix the cause, run focused tests, then rerun the
+   gate. Finish one small unit and check it before you start the next.
+
+   Failures, missing coverage, broken adapters, and unfinished features are
+   work to complete. They are never a successful stopping point. Do not hand
+   back a repair list while you can act. There is no fixed retry count.
+
+   Never lower thresholds or disable enabled gates merely to get green. The
+   user can revise project policy explicitly; explain the changed evidence,
+   save the choice, and rerun. Never weaken assertions, hide production files,
+   or substitute no-ops.
+
+   Question the premise after two failures. When two fixes built on the same
+   assumption fail the same gate, write that assumption in one sentence and
+   test it. Do not start a third fix until you have. Lower a function's CRAP
+   by splitting it, testing it, or both.
+7. **Probe the tests, then refactor.** A test that would still pass if the
+   code returned nothing proves nothing; replace it. When the project has a
+   mutation-testing tool, run it on the changed code. Cover what is uncovered
+   and kill the surviving mutants. Refactor in three steps: pin what the code
+   does, change the structure, prove the behavior did not change.
+
+### Certify and hand off
+
+8. **Certify the final code.** Once fast checks pass, run the
+   [full ship report](references/quality-loop.md#the-ship-report) without
+   check flags. Use `--local-changes` for an existing change,
+   whole-repository scope for a new project or audit, or `--commit [REF]` for
+   a requested commit. Repair and repeat until it exits `0` with
+   `QUALITY_LOOP=PASS`. Run in the foreground and capture that command's
+   actual exit code; a pipe to `tee` can hide failure. Any later edit
+   invalidates the handoff check.
+9. **Stop only on evidence.** Deliver the complete requested result plus the
    fresh full-run status, scope, and disabled gates. A PASS certifies only the
-   project's enabled checks. All gates OFF provides no certification.
-   Fast/selected passes do not certify.
-   A supervising agent must independently rerun certification and return
-   failures for repair. Honor cancellation; if an external prerequisite truly
-   prevents progress, report BLOCKED, evidence, and the exact dependency needed.
-   Do not describe incomplete work as done.
-7. **Keep gate choices honest.** Disabled checks remain OFF, never PASS or N/A.
-   N/A counts only for Project checks with no declared commands and Vulnerable
-   dependencies with no manifest. Any other gate that cannot measure is
-   BLOCKED. Missing evidence for an enabled gate is a blocker.
-8. **Commit green features, not micro-edits.** Keep incremental runs focused on
-   new work. Empty scope proves nothing. Each commit message says why, what
-   changed, and how it was proved. Never push, amend, or rewrite history
-   unless the user asks.
-9. **Fan out by ownership; measure once.** For more than 12 items across more
-   than 3 files, or independent directories, use at most four sub-agents, each
-   owning one production file and its tests. The parent owns shared contracts,
-   configuration, measurement, and commits. Sub-agents never run `--init`, edit
-   `.quality/`, or commit. Wait for all, then run one parent fast gate.
+   project's enabled checks. All gates OFF gives no certification. Fast and
+   selected passes do not certify. A supervising agent must rerun
+   certification independently and return failures for repair.
 
-For first use, follow [guided setup](references/project-setup-chat.md): explain
-the recommended checks and limits in two short choices. Walk through individual
-settings only when the user chooses customization. Then initialize
-and apply them in the target project's `.quality/` files before running checks.
-See [runner setup](references/quality-loop.md#first-use-setup) and
-[repository setup](references/repository-setup.md) for installation and adapters.
-Audit or certification alone is read-only.
+   Honor cancellation. If an external prerequisite truly prevents progress,
+   report BLOCKED, the evidence, and the exact dependency needed. Do not
+   describe incomplete work as done. Keep a short log of each action and its
+   reason, and report it at handoff.
+10. **Keep gate choices honest.** Disabled checks remain OFF, never PASS or
+    N/A. N/A counts only for Project checks with no declared commands and
+    Vulnerable dependencies with no manifest. Any other gate that cannot
+    measure is BLOCKED. Missing evidence for an enabled gate is a blocker.
+11. **Commit green features, not micro-edits.** Keep incremental runs focused
+    on new work. Empty scope proves nothing. Each commit message says why,
+    what changed, and how it was proved. Never push, amend, or rewrite history
+    unless the user asks.
+12. **Fan out by ownership; measure once.** For more than 12 items across
+    more than 3 files, or for independent directories, use at most four
+    sub-agents. Each sub-agent owns one production file and its tests. The
+    parent owns shared contracts, configuration, measurement, and commits.
+    Sub-agents never run `--init`, edit `.quality/`, or commit. Wait for all of
+    them, then run one parent fast gate.
 
-## Work in three passes
-
-These practices are adapted from Robert C. Martin's
-[ub-mode](https://github.com/unclebob/ub-mode) (MIT). Follow the passes in
-order for every change. Where a practice and the quality loop above disagree,
-the quality loop decides.
-
-**1. Make it work.**
-
-- Decide once. One decision lives in one place. Ship the smallest edit that
-  solves the problem.
-- Shape the data before the logic. Do first the step that helps every later
-  step.
-- Write the failing test before the code. Watch it fail for the reason you
-  expect, then make the smallest change that passes. When an honest test is
-  impractical, say so; never write a hollow one.
-- Remove before you add. Take out the complexity the change makes
-  unnecessary before adding code.
-- Redesign for a new requirement; do not bolt it onto the old design. Ask
-  what you would have built if the requirement had been there from the start,
-  then deliver that design in small pieces.
-- Aim at an end state you can check. A break in the middle is acceptable only
-  when you planned it and can undo it.
-- Build the tool when the work is not obvious at a glance. Do one unit by
-  hand, then make the tool reproduce that unit.
-- Question the premise after two failures. When two fixes built on the same
-  assumption fail the same gate, write that assumption in one sentence and
-  test it. Do not start a third fix until you have.
-
-**2. Make it right.**
-
-- Reproduce the problem and fix its cause. A guard that only hides the crash
-  is not a fix.
-- Finish one small unit and check it before starting the next.
-- Measure with the gates: Complexity for CRAP, Duplication for copies,
-  Coverage and Dead code for unexercised and unused code. Lower a function's
-  CRAP by splitting it, testing it, or both.
-- Probe the tests. A test that would still pass if the code returned nothing
-  proves nothing; replace it. When the project has a mutation-testing tool,
-  run it on the changed code, cover what is uncovered, and kill the surviving
-  mutants.
-- Refactor in three steps: pin what the code does, change the structure,
-  prove the behavior did not change.
-
-**3. Keep the work tidy.**
-
-- Keep a short log of each action and its reason. Report it at handoff.
-- Keep the main thread small. Send bulk reading and searching to a sub-agent
-  and keep its summary.
-- Remove worktrees and temporary files you created once nothing in use needs
-  them. Uncommitted work waits for the user's decision.
+    Keep the main thread small. Send bulk reading and searching to a
+    sub-agent and keep its summary.
+13. **Clean up.** Remove worktrees and temporary files you created once
+    nothing in use needs them. Uncommitted work waits for the user's decision.
 
 ## Readable design and architecture
 
@@ -257,9 +287,35 @@ the quality loop decides.
 - Share abstractions only for genuinely shared domain rules; the third
   occurrence is the default signal. Avoid coupling unrelated ideas.
 - Give each module one reason to change. Point dependencies toward stable
-  policy; keep frameworks, storage, networks, and external code behind small,
+  policy. Keep frameworks, storage, networks, and external code behind small,
   tested interfaces. Avoid object chains; add layers for a second caller or
   implementation.
+
+## Folders follow the logic
+
+Group files by what they do, so that the folder tree shows the design.
+
+- Give each folder one topic. Name it after the domain or the feature, such
+  as `billing/` or `search/`. Do not name it after a kind of file, such as
+  `utils/`, `helpers/`, `managers/`, or `misc/`.
+- Put files that change together in the same folder. Keep a feature's code
+  and its close helpers together.
+- Split a folder when it grows. More than about 10 source files in one folder
+  is the signal. Make sub-folders by sub-topic, along a real boundary in the
+  logic.
+- Keep the tree shallow: at most about 4 levels below the source root. Add a
+  level only when it names a real sub-topic.
+- Give shared code a folder named for what it provides, such as `http/` or
+  `money/`. Move code there on its third use.
+- Use another folder through its entry point. Do not reach into its inner
+  files.
+- Follow the project's existing layout and its framework's conventions first.
+  Put tests where the project already puts them.
+- Apply the rule to files you add or touch. Do not reorganize a project
+  unasked. Move files in a commit of their own, separate from behavior
+  changes.
+- When the project documents its folder tree, update that document in the
+  same change.
 
 ## Comments point to decisions
 
@@ -299,9 +355,14 @@ const receipt = await retry(charge, RETRY_POLICY);
 - Apply the rule to lines you add or touch. Leave comments in untouched code.
   When you edit code under an old comment block, move its reasons into a
   record and replace the block with the one-line pointer.
-- Text that a tool or the language requires is outside this rule: a shebang,
-  a licence header, a directive, or API documentation such as a docstring.
+- Text that a tool or the language reads is outside this rule. Examples are
+  a shebang, a licence header, a directive, and API documentation such as a
+  docstring.
   Keep API documentation to what the caller needs.
+
+The Comments gate checks this rule on the lines you add. It fails a comment
+block and a pointer whose path does not exist. In whole-repository scope it
+judges every comment block in the project.
 
 ## Explicit failures
 

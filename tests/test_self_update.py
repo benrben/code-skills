@@ -277,7 +277,7 @@ class EntryPointTests(unittest.TestCase):
             check=False,
         )
         self.assertEqual(result.stdout.strip(), repo_quality_gate.VERSION)
-        self.assertEqual(json.loads('"' + result.stdout.strip() + '"'), "7.0.0")
+        self.assertEqual(json.loads('"' + result.stdout.strip() + '"'), "7.1.0")
 
 
 if __name__ == "__main__":

@@ -52,7 +52,7 @@ sequenceDiagram
     S-->>B: Return page
 ```
 
-This overview omits cached DNS results, connection setup, and additional resource
+This overview omits cached DNS results, connection setup, and other resource
 requests. Include those only when they are part of the learning goal.
 
 ## Verify

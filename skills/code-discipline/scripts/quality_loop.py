@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Run one round of the repository quality loop: ten generic gates, one report."""
+"""Run one round of the repository quality loop: eleven generic gates, one report."""
 
 from __future__ import annotations
 

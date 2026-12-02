@@ -1,4 +1,4 @@
-"""The HTML quality report: one self-contained page for the ten generic gates.
+"""The HTML quality report: one self-contained page for the eleven generic gates.
 
 The page is for people. Agents read the terminal report and the state file.
 Every value from the run is escaped; the page loads nothing from the network.

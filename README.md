@@ -1,9 +1,9 @@
 # code-discipline
 
 A self-contained Codex and Claude Code skill for engineering discipline. When
-an agent finishes a change, ten generic quality gates judge that change and
-send every failure back into its loop, with no project setup for common
-languages. First-time [guided setup](skills/code-discipline/references/project-setup-chat.md)
+an agent finishes a change, eleven generic quality gates judge that change.
+Every failure goes back into the agent's loop. Common languages need no
+project setup. First-time [guided setup](skills/code-discipline/references/project-setup-chat.md)
 explains gates and limits in chat; saved choices are reused, and disabled gates
 stay OFF. The launcher uses Python 3.9+ or downloads a pinned runtime; it
 never installs project dependencies.
@@ -17,18 +17,19 @@ flowchart LR
     F -->|"items"| N["quality_items.py --next<br/>fix one file"] --> F
     F -->|"0 items"| K["git commit"]
     K -->|"next feature:<br/>test + code"| F
-    K -->|"all features done"| R["ship report<br/>quality_loop.py --root .<br/>all ten gates"]
+    K -->|"all features done"| R["ship report<br/>quality_loop.py --root .<br/>all eleven gates"]
     R -->|"green"| H["HAND OFF NOW"]
     R -->|"red"| N
 ```
 
-## The ten gates
+## The eleven gates
 
 | Gate | What it checks in the agent's change | Tools |
 |---|---|---|
 | No shortcuts | New suppression, skip, or focus markers; silent error handlers; hidden production files; edits to `.quality/` policy | none |
 | Secrets | Private keys and known token formats in every touched text file | none |
 | File size | A production file that crosses 600 lines, or grows while over | none |
+| Comments | New comment blocks over 1 line; `Why:` or `Example:` pointers to a path that does not exist | none |
 | Project checks | The repository's own lint, type, format, and build commands pass, and none can silently succeed | the repo's own |
 | Tests | The suite runs once; no failed, skipped, or filtered tests; the count never drops | the repo's own |
 | Coverage | Changed executable lines and branches are covered by that same test run | pinned (coverage.py, c8, cargo-llvm-cov, JaCoCo) or the runtime's own |
@@ -38,40 +39,59 @@ flowchart LR
 | Vulnerable dependencies | Known OSV advisories for added or upgraded locked packages; manifests without a lockfile | network (OSV) |
 
 Each gate closes a way an agent can hand back a green-looking but risky
-result: silencing a check, skipping or deleting tests, leaking a key, leaving
-new code unexercised, or copying instead of reusing. Shortcuts and Secrets
-match known text patterns; Dead code reports exported, decorated, and method
-names for review. C and C++ projects built with CMake or Meson get tests and
+result. Examples are silencing a check, skipping or deleting tests, leaking a
+key, leaving new code unexercised, and copying instead of reusing. Shortcuts,
+Secrets, and Comments match known text patterns; Dead code reports exported,
+decorated, and method names for review. C and C++ projects built with CMake or Meson get tests and
 gcov coverage with no setup. Coverage needs setup for PHP (pcov or Xdebug)
 and .NET (`coverlet.collector`); until then, like any
 gate that cannot measure, it reports BLOCKED, never PASS. Policy edits and test
 removal need the user's approval: `--allow-policy-change`, `--allow-test-removal`.
 
-The nine rules of [SKILL.md](skills/code-discipline/SKILL.md), one line each:
+The work order of [SKILL.md](skills/code-discipline/SKILL.md) has thirteen
+steps in three stages. The stages are adapted from Robert C. Martin's
+[ub-mode](https://github.com/unclebob/ub-mode) (MIT). One line each:
+
+Make it work:
 
 1. Bootstrap first — guided setup and one real passing test before features.
-2. Take no shortcuts; fix the cause and ask the user before policy changes.
-3. Build complete connections; prove real writes and read-back.
-4. Repair until green from the report; never lower limits to get there.
-5. Certify with the full ship report, run in the foreground.
-6. Stop only on evidence; report BLOCKED with the exact missing dependency.
-7. Disabled gates stay OFF; missing evidence is never a pass.
-8. Commit each green step locally; push or rewrite history only when asked.
-9. Fan out sub-agents by file, at most four, and measure once (below).
+2. Plan the smallest change; shape the data first and remove before you add.
+3. Write the failing test first.
+4. Build complete connections; prove real writes and read-back.
 
-SKILL.md also sets a working method in three passes, adapted from Robert C.
-Martin's [ub-mode](https://github.com/unclebob/ub-mode) (MIT): make it work,
-make it right, keep the work tidy. The gates do the measuring that ub-mode
-gives to separate tools.
+Make it right:
 
-It also sets one comment rule. An agent does not explain code with comment
+5. Take no shortcuts; fix the cause and ask the user before policy changes.
+6. Repair until green from the report; never lower limits to get there.
+7. Probe the tests, then refactor without changing behavior.
+
+Certify and hand off:
+
+8. Certify with the full ship report, run in the foreground.
+9. Stop only on evidence; report BLOCKED with the exact missing dependency.
+10. Disabled gates stay OFF; missing evidence is never a pass.
+11. Commit each green step locally; push or rewrite history only when asked.
+12. Fan out sub-agents by file, at most four, and measure once (below).
+13. Clean up worktrees and temporary files.
+
+SKILL.md also sets two rules about how code is laid out.
+
+**Folders follow the logic.** Each folder has one topic and is named after a
+domain or a feature, not after a kind of file. A folder with more than about
+10 source files is split into sub-folders. The tree stays at most about 4
+levels deep.
+
+**Comments point to decisions.** An agent does not explain code with comment
 blocks. It writes the reason in a decision record and leaves one line with
-the path:
+the path. The Comments gate checks this:
 
 ```js
 // Why: docs/adr/0007-billing-retry-policy.md
 const receipt = await retry(charge, RETRY_POLICY);
 ```
+
+This repository saves the Comments gate as OFF for now, because its scripts
+predate the rule. See [the decision record](docs/adr/0001-comments-gate.md).
 
 ## Fanning out repair work
 
@@ -129,17 +149,29 @@ python3 .agents/skills/code-discipline/scripts/quality_items.py --root . --next
 .agents/skills/code-discipline/scripts/quality --root .   # ship report
 ```
 
-Targeted checks never certify: `--shortcuts`, `--secrets`, `--loc`, `--checks`,
+Targeted checks never certify: `--shortcuts`, `--secrets`, `--loc`, `--comments`, `--checks`,
 `--tests`, `--coverage`, `--complexity`, `--duplication`, `--dead-code`,
 `--vulnerabilities`; `--fast` defers only the network-bound vulnerability check.
 Every run prints each gate, a `To fix` list, the exact next command, and
 `QUALITY_LOOP=` / `ITEMS_TO_FIX=`. Every run writes `.quality/quality-gate-report.html`
-and `.quality/quality-gate-state.json`; `--html PATH` moves the HTML. Defaults:
-600 lines per file; 90% line and branch coverage of changed lines; cyclomatic 10,
-cognitive 15, nesting 4, CRAP 10; clones from 50 tokens and 5 lines; at least one
-executed test; zero for every other count. Only a full run prints
+and `.quality/quality-gate-state.json`; `--html PATH` moves the HTML. Only a full run prints
 `QUALITY_LOOP=PASS`. The [setup guide](skills/code-discipline/references/repository-setup.md)
 covers adapters; the [loop reference](skills/code-discipline/references/quality-loop.md) covers reports and repairs.
+
+Default limits:
+
+| Limit | Default |
+|---|---|
+| Lines per production file | 600 |
+| Comment lines in one place | 1 |
+| Line and branch coverage of changed lines | 90% each |
+| Cyclomatic complexity per function | 10 |
+| Cognitive complexity per function | 15 |
+| Nesting depth per function | 4 |
+| CRAP per function | 10 |
+| Smallest copy that counts as a clone | 50 tokens and 5 lines |
+| Executed tests | at least 1 |
+| Every other count | 0 |
 
 ## Prompt for an agent: install in this repository
 
@@ -154,7 +186,7 @@ configure this repository's real toolchain, verify both scripts with
 ## Verify and develop
 
 ```bash
-python3 .agents/skills/code-discipline/scripts/quality --version   # 5.0.0
+python3 .agents/skills/code-discipline/scripts/quality --version   # 7.1.0
 python3 -m venv .venv && .venv/bin/python -m pip install -r requirements-dev.txt
 .venv/bin/python -m unittest discover -s tests
 skills/code-discipline/scripts/quality --root . --no-install
@@ -163,3 +195,17 @@ skills/code-discipline/scripts/quality --root . --no-install
 The full gate uses `.venv` and `.quality/quality-thresholds.json`. In blind A/B
 rounds, v3.5 delivered 3 of 4 green hand-offs where v3.4 delivered 0 of 2;
 fan-out also cleared a previously fatal 95-item report.
+
+## The agent-response skill
+
+This repository also holds [agent-response](skills/agent-response/SKILL.md),
+the skill for how an agent writes to the user. It sets firm writing rules
+adapted from ASD-STE100, a [word list](skills/agent-response/references/words.md),
+and examples for each kind of reply. A style check counts long sentences, long
+paragraphs, and words from the word list:
+
+```bash
+python3 skills/agent-response/scripts/style_check.py --summary README.md skills/*/SKILL.md
+```
+
+The check is a count. It does not prove that a text follows ASD-STE100.

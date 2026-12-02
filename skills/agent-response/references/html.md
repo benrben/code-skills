@@ -12,7 +12,7 @@ Keep controls close to the chart, result, or mechanism they affect.
 
 Prefer a standalone HTML file with embedded CSS and JavaScript for a small
 disposable explainer. Use the existing stack for an established project. Make
-dependencies explicit; do not call a page self-contained if it requires a CDN
+dependencies explicit; do not call a page self-contained if it needs a CDN
 or remote service to function.
 
 Use native labeled inputs, readable outputs, visible focus, and keyboard
@@ -42,13 +42,13 @@ Show contributions, growth, and total balance year by year. Explain the model.â€
 An explicit illustrative model could use:
 
 - Annual effective rate `a`; monthly rate `r = (1 + a)^(1/12) - 1`.
-- A fixed contribution `c` at each month's end, with initial balance `B_0 = 0`.
+- A fixed contribution `c` at each month's end, with starting balance `B_0 = 0`.
 - Monthly recurrence `B_m = B_(m-1) * (1 + r) + c`.
 - Year-end contributions `12 * year * c`; growth is balance minus contributions.
 
 State that the assumed constant rate is a scenario, not a forecast. State whether
 fees, taxes, and inflation are included. An advertised annual nominal rate would
-require a different conversion; do not silently substitute one convention for
+need a different conversion; do not silently substitute one convention for
 another.
 
 Useful independent checks: at zero growth, 100 per month for one year gives

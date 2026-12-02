@@ -43,16 +43,21 @@ available.
    real evidence; missing tooling must not silently disable it.
 
    A thresholds file from an older skill version (`schema_version` 2) is
-   migrated: `metrics.coverage_limit` and `metrics.branch_coverage_limit`
-   become the `coverage` limits, `metrics.complexity_limit`,
-   `metrics.crap_limit`, `portable_analysis.max_cognitive_complexity`, and
-   `portable_analysis.max_nesting_depth` become the `complexity` limits,
-   `file_loc.max_lines` is kept, and `test_execution.min_executed` and
-   `max_skipped` move to `tests`. Other old limits are dropped. The runner
+   migrated:
+
+   - `metrics.coverage_limit` and `metrics.branch_coverage_limit` become the
+     `coverage` limits.
+   - `metrics.complexity_limit`, `metrics.crap_limit`,
+     `portable_analysis.max_cognitive_complexity`, and
+     `portable_analysis.max_nesting_depth` become the `complexity` limits.
+   - `file_loc.max_lines` is kept.
+   - `test_execution.min_executed` and `max_skipped` move to `tests`.
+
+   Other old limits are dropped. The runner
    migrates in memory and writes the file back only in flows that already
    write thresholds, such as `--init`.
 4. Configure non-mutating, non-installing check commands as JSON argument arrays. Use
-   `["bash", "-lc", "..."]` only when a check truly requires pipes, globbing,
+   `["bash", "-lc", "..."]` only when a check truly needs pipes, globbing,
    command substitution, or another shell feature.
 5. Run `--fast` until every executed check is green, then run without `--fast`.
    `--fast` defers only the vulnerability check, which needs network access, so
@@ -61,14 +66,18 @@ available.
 
 ## How the gates judge a change
 
-The ten gates are generic: they work for any language without project setup,
-and they use only what the repository already has or pinned tools the skill
-installs into its own cache. With `--local-changes` or `--commit REF` they judge
-the agent's change: the lines it added or edited, the functions containing
-them, the files it grew, and the dependency versions it introduced. Without
-those flags every file counts. They run in this order: no shortcuts, secrets,
-file size, project checks, tests, coverage, complexity, duplication, dead code,
-and vulnerable dependencies.
+The eleven gates are generic. They work for any language without project
+setup. They use only what the repository already has or pinned tools the skill
+installs into its own cache.
+
+With `--local-changes` or `--commit REF` they judge the agent's change. That
+means the lines it added or edited, the functions containing them, the files
+it grew, and the dependency versions it introduced. Without those flags every
+file counts.
+
+They run in this order: no shortcuts, secrets, file size, comments, project
+checks, tests, coverage, complexity, duplication, dead code, and vulnerable
+dependencies.
 
 A gate that cannot measure reports `BLOCKED` with the missing prerequisite,
 never PASS. Only project checks (no declared commands) and vulnerable
@@ -88,33 +97,36 @@ the work. It needs no tools. It fails on:
   `@SuppressWarnings`, `rubocop:disable`, `pragma: no cover`,
   `istanbul ignore`, `@pytest.mark.skip`, `.skip(`, `.only(`, `xit(`,
   `t.Skip(`, `#[ignore]`, `@Disabled`, and `XCTSkip`.
-- New error handlers in production files that silently swallow a failure: a
-  Python `except` whose body is only `pass`, `...`, `continue`, or `return`; an
-  empty `catch` or one that only returns `null`, `nil`, or `undefined`; a
-  JavaScript `.catch(() => {})`; an empty Go `if err != nil {}` or `_ = err`;
-  and a Ruby `rescue` followed directly by `end` or `nil`.
+- New error handlers in production files that silently swallow a failure.
+  Python: an `except` whose body is only `pass`, `...`, `continue`, or
+  `return`. Any language: an empty `catch`, or one that only returns `null`,
+  `nil`, or `undefined`. JavaScript: `.catch(() => {})`. Go: an empty
+  `if err != nil {}` or `_ = err`. Ruby: a `rescue` followed directly by `end`
+  or `nil`.
 - Production files hidden from the checks by source settings.
 - A change to `.quality/quality-gate.json` or `.quality/quality-thresholds.json`.
   Policy belongs to the user. After the user confirms the change, rerun with
   `--allow-policy-change`. Generated `.quality/` files are never findings.
 
-A changed check configuration, such as `tsconfig.json`, an ESLint or Ruff
-config, `pyproject.toml`, or `package.json`, is listed for review but does not
-fail: confirm the change does not weaken checks. The fix for a finding is to
+A changed check configuration is listed for review but does not fail.
+Examples are `tsconfig.json`, an ESLint or Ruff config, `pyproject.toml`, and
+`package.json`. Confirm the change does not weaken checks. The fix for a finding is to
 remove the marker and fix its cause, raise or visibly handle the error, or
 restore the source settings.
 
-Limits: markers are matched as text, so a disguised suppression is not caught,
-and a marker that existed before the change is not reported in change scope.
+Limits: markers are matched as text, so a disguised suppression is not caught.
+A marker that existed before the change is not reported in change scope.
 
 ### 2. Secrets
 
 This gate stops a credential from reaching history. It needs no tools. It
 scans every line of every changed text file, including `.env`, YAML, JSON,
-TOML, tests, and docs, so a secret already present in a touched file still
-fails. It recognizes private key blocks and the token formats of AWS, GitHub,
-GitLab, Slack, Stripe, Anthropic, OpenAI, Google API keys, npm, PyPI, Hugging
-Face, SendGrid, and Twilio. Reports name the kind and line, never the value.
+TOML, tests, and docs. A secret already present in a touched file still
+fails.
+
+It recognizes private key blocks and provider token formats. The providers
+are AWS, GitHub, GitLab, Slack, Stripe, Anthropic, OpenAI, Google API keys,
+npm, PyPI, Hugging Face, SendGrid, and Twilio. Reports name the kind and line, never the value.
 Remove the secret, rotate it, and load it from the environment instead.
 
 Limits: only these known formats are detected. Generic passwords and other
@@ -122,19 +134,56 @@ high-entropy strings are not.
 
 ### 3. File size
 
-File size requires no external tool. The runner counts physical lines in every
+File size needs no external tool. The runner counts physical lines in every
 selected production source file, including code, comments, and blank lines.
-`file_loc.max_lines` in `.quality/quality-thresholds.json` defaults to 600. In
-change scope a file fails when the change pushes it over the limit, a new file
-starts over it, or a file that is already over it grows. In whole-repository
-scope every production file over the limit fails. A failure is a design prompt
-to split cohesive responsibilities while preserving behavior; never minify
-code, remove useful documentation, or exclude a file to evade it.
+`file_loc.max_lines` in `.quality/quality-thresholds.json` defaults to 600.
 
-### 4. Project checks
+In change scope a file fails in three cases:
+
+- the change pushes it over the limit;
+- a new file starts over the limit;
+- a file already over the limit grows.
+
+In whole-repository scope every production file over the limit fails. A failure
+is a design prompt to split cohesive responsibilities while preserving
+behavior. Never minify code, remove useful documentation, or exclude a file to
+evade it.
+
+### 4. Comments
+
+This gate keeps reasons out of comment blocks. It needs no tools. It reads
+every source file in scope, production and test, and fails on two things:
+
+- A comment block: more consecutive full-line comments than
+  `comments.max_block_lines` (1 by default), when the change added a line of
+  the block.
+- A pointer comment, `Why: <path>` or `Example: <path>`, on an added line,
+  whose path does not exist under the repository root. A `#section` suffix is
+  ignored.
+
+The fix is to write the reason in a decision record and leave one line that
+gives its path, for example `// Why: docs/adr/0007-billing-retry-policy.md`.
+Use the project's decision-record folder, or `docs/adr/` when it has none.
+
+These are not judged:
+
+- a shebang;
+- a tool directive, such as `# type:` or `// eslint-`;
+- a doc comment, such as `///` or `/** */`;
+- the header block before the first code line;
+- in Go and Ruby, a block directly above a declaration, because it is the
+  declaration's documentation.
+
+Limits: the gate matches text. Outside Python it cannot tell a comment marker
+inside a multi-line string from a comment. It cannot tell plain API
+documentation from a comment in C, C++, or PHP `//` blocks. Whole-repository
+scope judges every block, so a project with old blocks converts them or
+saves the gate as OFF.
+
+### 5. Project checks
 
 This gate runs the lint, type, format, and build commands the repository
-already declares, so an agent cannot finish with code the project's own tools
+already declares. An agent cannot finish with code the project's own tools
 reject. It uses only the repository's tools and never installs any:
 
 - `package.json` scripts named `lint`, `typecheck`, `type-check`, `types`,
@@ -152,37 +201,45 @@ reject. It uses only the repository's tools and never installs any:
 
 Commands under `project_checks.commands` in `.quality/quality-gate.json`
 replace inference. Each command must exit 0. Use the strictest mode the
-repository currently promises and include every production package; do not
+repository currently promises and include every production package. Do not
 narrow a check to the changed file, because unchanged callers must still pass.
 A command that cannot fail or that rewrites files, such as one with `--fix`,
 `--write`, or `|| true`, is rejected. A missing executable reports `BLOCKED`, a
 timeout fails, and a repository without any such command is `NOT APPLICABLE`.
 
-### 5. Tests
+### 6. Tests
 
 This gate runs the test suite once and proves that tests really ran. Set
 `test.command` to one deterministic command that runs the complete required
-suite and exits nonzero on any failure; otherwise the runner infers the usual
-command for Python, Node, Go, Rust, Maven, Gradle, .NET, Ruby, PHP, Swift,
-Dart, Elixir, and C/C++ (CMake with CTest, or Meson, built in a directory of
-the run's own). It reads the runner's own summary. When the console has no
-summary, configure `test.junit` with the JUnit XML report globs.
+suite and exits nonzero on any failure. Without it, the runner infers the
+usual command for Python, Node, Go, Rust, Maven, Gradle, .NET, Ruby, PHP,
+Swift, Dart, Elixir, and C/C++. For C/C++ that is CMake with CTest, or Meson,
+built in a directory of the run's own. The gate reads the runner's own summary.
+When the console has no summary, configure `test.junit` with the JUnit XML
+report globs.
 
-The gate fails when the command fails or times out, when any test fails, when
-any test is skipped, deselected, or filtered out, when fewer than
-`tests.min_executed` tests run, or when the test count drops below the last
-full run. If the user approved removing tests, rerun with
+The gate fails in these cases:
+
+- the command fails or times out;
+- any test fails;
+- any test is skipped, deselected, or filtered out;
+- fewer than `tests.min_executed` tests run;
+- the test count drops below the last full run.
+
+If the user approved removing tests, rerun with
 `--allow-test-removal`. Output without a recognizable summary reports
 `BLOCKED`. Make the suite deterministic: isolated temporary state, controlled
 clocks and randomness, unique ports, and cleanup that runs on failure.
 
-### 6. Coverage
+### 7. Coverage
 
 This gate checks that tests reach the code the change added or edited, so an
 agent cannot add untested behavior. It reads the coverage report from the same
 test run; tests never run twice. The measured lines are the changed lines that
 the report marks as executable. A changed production file the tests never
-loaded counts all lines inside its functions as uncovered. Line coverage must
+loaded counts all lines inside its functions as uncovered.
+
+Line coverage must
 reach `coverage.line_coverage_limit` and branch coverage
 `coverage.branch_coverage_limit` (90% each by default). When the runtime
 reports no branch data, branch coverage is shown as not reported. A change with
@@ -212,7 +269,7 @@ wins. Supported formats are `coverage-json`, `istanbul-json`, `lcov`,
 `gcov`.
 `{root}` and `{out_dir}` are substituted in configured values.
 
-### 7. Complexity
+### 8. Complexity
 
 This gate stops a change from leaving functions too hard to follow or test. It
 uses lizard, a pinned analyzer the skill installs into its cache, which reads
@@ -221,11 +278,11 @@ most mainstream languages. For each function the change touches it checks:
 - cyclomatic complexity (independent paths), at most `complexity.cyclomatic_limit` (10);
 - cognitive complexity (how hard the control flow is to follow), at most
   `complexity.cognitive_limit` (15);
-- nesting depth, at most `complexity.nesting_limit` (4); control structures,
-  `catch`/`except`, ternaries, and lambdas add a level, a `try` body and a
-  `with` block do not (for Ruby, Lua, Erlang, Fortran, PL/SQL, and Structured
-  Text, nesting and its cognitive increments come from the indentation of
-  lines that start with a control keyword);
+- nesting depth, at most `complexity.nesting_limit` (4). Control structures,
+  `catch`/`except`, ternaries, and lambdas add a level; a `try` body and a
+  `with` block do not. For Ruby, Lua, Erlang, Fortran, PL/SQL, and Structured
+  Text, nesting and cognitive increments come from the indentation of lines
+  starting with a control keyword;
 - CRAP, at most `complexity.crap_limit` (10), using the function's line coverage:
 
   ```text
@@ -236,52 +293,60 @@ A fully covered function scores its complexity. Without coverage data CRAP is
 not computed, and the report says so. Lizard's own forgiveness comments are
 ignored so they cannot hide a function. Files lizard cannot read are listed as
 not analyzed. Limits: lizard parses quickly without compiling, so unusual
-syntax can be measured approximately.
+syntax can be measured only roughly.
 
-### 8. Duplication
+### 9. Duplication
 
 This gate catches new copy-pasted code. It uses Pygments, a pinned tokenizer
-in the skill cache. It compares code tokens rather than text, so renamed
-variables, changed literals, inserted blank lines, and comments do not hide a
-copy, and identical import blocks are ignored. The change is compared against
-every production file, so copying existing code is caught. A repeated stretch
+in the skill cache. It compares code tokens, not text. Renamed variables,
+changed literals, inserted blank lines, and comments do not hide a copy.
+Identical import blocks are ignored. The change is compared against
+every production file, so copying existing code is caught.
+
+A repeated stretch
 counts when it spans at least `duplication.min_tokens` tokens (50) and
 `duplication.min_lines` lines (5) on each side. The gate fails on any copy that
 touches a changed line. Limits: it finds copies with the same structure, not
 code that does the same thing differently. Files without a Pygments lexer are
 skipped.
 
-### 9. Dead code
+### 10. Dead code
 
 This gate catches functions the change leaves unused: new functions nothing
 calls, and functions whose last caller the change removed. It reuses lizard's
 function list and needs no other tool. A function is unused when no
 production file mentions its name. A call from a test does not count: a
 function that only tests call is reported as "only tests call it". Entry points
-such as `main`, constructors, and tests are not reported. Decorated or
+such as `main`, constructors, and tests are not reported.
+
+Decorated or
 annotated functions, methods, and exported or public functions are listed for
 review rather than failed, because frameworks or other packages may call them.
 A private function with no references fails, and so does a new top-level
 Python or Ruby function. Delete the function or call it from the code that
-needs it. Limits: the search is by name, so a function called only through a
-string or reflection can be reported, and an unrelated use of the same name
-hides one.
+needs it.
 
-### 10. Vulnerable dependencies
+Limits: the search is by name. A function called only through a string or
+reflection can be reported, and an unrelated use of the same name hides one.
+
+### 11. Vulnerable dependencies
 
 This gate stops a change from adding a dependency version with a known
-vulnerability. It reads the repository's lockfiles, including
+vulnerability. It reads the repository's lockfiles and queries the OSV
+advisory database, so it needs network access. The lockfiles it reads include
 `package-lock.json`, `yarn.lock`, `pnpm-lock.yaml`, `poetry.lock`, `uv.lock`,
 `Pipfile.lock`, `Cargo.lock`, `go.mod`, `Gemfile.lock`, `composer.lock`, and
-`packages.lock.json`, and queries the OSV advisory database, so it needs
-network access. Other lockfiles, such as `bun.lock`, `mix.lock`, and
+`packages.lock.json`. Other lockfiles, such as `bun.lock`, `mix.lock`, and
 `Package.resolved`, report `BLOCKED`. In change scope it runs only when a
-manifest or lockfile changed and checks only new or changed versions. A
-manifest with dependencies but no lockfile fails, because its versions cannot
-be checked; add a lockfile. Ecosystems without a readable lockfile, such as
-Maven, Gradle without dependency locking, or .NET without
-`packages.lock.json`, report `BLOCKED`, and a library crate without
-`Cargo.lock` is only noted. A network failure reports `BLOCKED`. A repository
+manifest or lockfile changed and checks only new or changed versions.
+
+A manifest with dependencies but no lockfile fails, because its versions
+cannot be checked; add a lockfile. Ecosystems without a readable lockfile
+report `BLOCKED`. Examples are Maven, Gradle without dependency locking, and
+.NET without `packages.lock.json`. A library crate without `Cargo.lock` is
+only noted.
+
+A network failure reports `BLOCKED`. A repository
 without any dependency manifest is `NOT APPLICABLE`. `--fast` defers this
 gate.
 
