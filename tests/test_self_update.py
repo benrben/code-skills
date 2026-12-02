@@ -157,6 +157,15 @@ class HelperTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "not valid Python"):
             update.local_imports("def (", "m.py")
 
+    def test_standard_modules_without_the_stdlib_name_list(self) -> None:
+        with mock.patch.object(update.sys, "stdlib_module_names", None, create=True):
+            for name in ("__future__", "sys", "json"):
+                with self.subTest(name=name):
+                    self.assertTrue(update.is_standard_module(name))
+            for name in ("quality_config", "no_such_module_anywhere"):
+                with self.subTest(name=name):
+                    self.assertFalse(update.is_standard_module(name))
+
     def test_declared_version_and_thresholds(self) -> None:
         self.assertEqual(
             update.declared_version(b'X = 1\nVERSION: str\nVERSION = "1.2"\n'), "1.2"

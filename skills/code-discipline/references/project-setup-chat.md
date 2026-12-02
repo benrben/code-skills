@@ -149,7 +149,7 @@ Skip threshold questions for disabled gates.
 | --- | --- | --- |
 | `coverage.line_coverage_limit`, `coverage.branch_coverage_limit` | Minimum percent of the change's executable lines, and of decision outcomes on those lines, that tests ran. Higher is stricter. When the runtime reports no branch data, branch coverage is shown as not reported rather than failed. | 90% each |
 | `complexity.cyclomatic_limit`, `complexity.cognitive_limit`, `complexity.nesting_limit` | Maximum per changed function: independent paths, how hard the control flow is to follow, and nested control levels. Lower is stricter. | 10, 15, and 4 |
-| `complexity.crap_limit` | Maximum per changed function. CRAP combines cyclomatic complexity with missing line coverage: `complexity^2 * (1 - coverage)^3 + complexity`. A fully covered function scores its complexity. Lower is stricter. | 30 |
+| `complexity.crap_limit` | Maximum per changed function. CRAP combines cyclomatic complexity with missing line coverage: `complexity^2 * (1 - coverage)^3 + complexity`. A fully covered function scores its complexity. Lower is stricter. | 10 |
 | `file_loc.max_lines` | Maximum physical lines per production file. A change fails when it pushes a file over the limit or grows a file that is already over it. Lower is stricter. | 600 lines |
 | `duplication.min_tokens`, `duplication.min_lines` | Smallest repeated stretch that counts as a copy, in code tokens (at least 10) and lines (at least 2). Lower is stricter. | 50 tokens and 5 lines |
 | `tests.min_executed` | Minimum tests that actually run (at least 1). An empty suite provides no test evidence. | 1 |

@@ -55,7 +55,7 @@ class ComplexityLimits:
     cyclomatic: float = 10
     cognitive: float = 15
     nesting: float = 4
-    crap: float = 30
+    crap: float = 10
 
     @classmethod
     def from_thresholds(cls, thresholds: Mapping[str, Any]) -> ComplexityLimits:

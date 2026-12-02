@@ -226,7 +226,7 @@ most mainstream languages. For each function the change touches it checks:
   `with` block do not (for Ruby, Lua, Erlang, Fortran, PL/SQL, and Structured
   Text, nesting and its cognitive increments come from the indentation of
   lines that start with a control keyword);
-- CRAP, at most `complexity.crap_limit` (30), using the function's line coverage:
+- CRAP, at most `complexity.crap_limit` (10), using the function's line coverage:
 
   ```text
   CRAP = complexity^2 * (1 - coverage)^3 + complexity

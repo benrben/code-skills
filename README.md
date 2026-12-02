@@ -136,7 +136,7 @@ Every run prints each gate, a `To fix` list, the exact next command, and
 `QUALITY_LOOP=` / `ITEMS_TO_FIX=`. Every run writes `.quality/quality-gate-report.html`
 and `.quality/quality-gate-state.json`; `--html PATH` moves the HTML. Defaults:
 600 lines per file; 90% line and branch coverage of changed lines; cyclomatic 10,
-cognitive 15, nesting 4, CRAP 30; clones from 50 tokens and 5 lines; at least one
+cognitive 15, nesting 4, CRAP 10; clones from 50 tokens and 5 lines; at least one
 executed test; zero for every other count. Only a full run prints
 `QUALITY_LOOP=PASS`. The [setup guide](skills/code-discipline/references/repository-setup.md)
 covers adapters; the [loop reference](skills/code-discipline/references/quality-loop.md) covers reports and repairs.

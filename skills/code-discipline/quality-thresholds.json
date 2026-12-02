@@ -6,7 +6,7 @@
   "project_checks": {"max_failures": 0},
   "tests": {"min_executed": 1, "max_skipped": 0, "max_failures": 0},
   "coverage": {"line_coverage_limit": 90, "branch_coverage_limit": 90},
-  "complexity": {"cyclomatic_limit": 10, "cognitive_limit": 15, "nesting_limit": 4, "crap_limit": 30},
+  "complexity": {"cyclomatic_limit": 10, "cognitive_limit": 15, "nesting_limit": 4, "crap_limit": 10},
   "duplication": {"min_tokens": 50, "min_lines": 5, "max_new_clones": 0},
   "dead_code": {"max_findings": 0},
   "vulnerabilities": {"max_findings": 0}
