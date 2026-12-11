@@ -1,0 +1,315 @@
+"""SVG graph summarization, lane layout, and reuse quadrant builder."""
+
+from __future__ import annotations
+
+from collections import defaultdict
+
+from arch_scan import GRAB_BAG_NAMES, ScanResult
+
+MAX_GRAPH_NODES = 9
+
+
+def degrees(edges: list[tuple[str, str]]) -> tuple[dict[str, int], dict[str, int]]:
+    """Compute incoming and outgoing dependency degree per module."""
+    in_deg: dict[str, int] = defaultdict(int)
+    out_deg: dict[str, int] = defaultdict(int)
+    for src, dst in edges:
+        out_deg[src] += 1
+        in_deg[dst] += 1
+    return in_deg, out_deg
+
+
+def file_count(scan: ScanResult, module: str) -> int:
+    return sum(1 for item in scan.files if item.module == module)
+
+
+def layout_current(
+    scan: ScanResult,
+    edges: list[tuple[str, str]],
+    cycle_nodes: set[str],
+    wrappers: set[str],
+    flagged: set[str],
+    git_edges: list[tuple[str, str, int]],
+) -> dict[str, object]:
+    priority = (
+        flagged
+        | wrappers
+        | {s for s, _, _ in git_edges[:2]}
+        | {d for _, d, _ in git_edges[:2]}
+    )
+    shown, shown_edges, hidden_n, hidden_f = _summarize_modules(
+        scan, scan.modules, edges, priority
+    )
+    columns = _current_columns(shown, shown_edges, wrappers, flagged)
+    nodes = _place_current_nodes(scan, columns, cycle_nodes, wrappers, flagged)
+    if hidden_n:
+        _append_grouped_node(
+            columns, 3, 494, 46, nodes, f"+{hidden_n} modules", hidden_f
+        )
+    edge_dicts = _current_edges(shown_edges, cycle_nodes, git_edges, set(shown))
+    lanes = [
+        {"label": "Entry", "x": 10, "w": 135},
+        {"label": "Wrappers", "x": 158, "w": 148},
+        {"label": "Domains", "x": 319, "w": 150},
+        {"label": "Shared / IO", "x": 482, "w": 148},
+    ]
+    return {
+        "height": _graph_height(columns),
+        "lanes": lanes,
+        "nodes": nodes,
+        "edges": edge_dicts,
+    }
+
+
+def layout_proposed(
+    scan: ScanResult,
+    edges: list[tuple[str, str]],
+    cycle_nodes: set[str],
+    wrappers: set[str],
+    bags: set[str],
+) -> dict[str, object]:
+    kept_all = tuple(m for m in scan.modules if m not in wrappers and m not in bags)
+    shown, base_edges, hidden_n, hidden_f = _summarize_modules(
+        scan, kept_all, edges, cycle_nodes
+    )
+    clean_edges = _clean_proposed_edges(list(shown), base_edges, cycle_nodes)
+    cols = _proposed_columns(list(shown), clean_edges, bool(cycle_nodes))
+    nodes = _place_proposed_nodes(scan, cols)
+    if hidden_n:
+        _append_grouped_node(cols, 1, 248, 48, nodes, f"+{hidden_n} slices", hidden_f)
+    lanes = [
+        {"label": "Shell", "x": 16, "w": 175},
+        {"label": "Feature Slices", "x": 212, "w": 200},
+        {"label": "Pure Core & Storage", "x": 434, "w": 190},
+    ]
+    edge_dicts = [{"from": s, "to": d, "kind": "import"} for s, d in clean_edges]
+    return {
+        "height": _graph_height(cols),
+        "lanes": lanes,
+        "nodes": nodes,
+        "edges": edge_dicts,
+    }
+
+
+def build_reuse_items(
+    scan: ScanResult,
+    bags: set[str],
+    wrappers: set[str],
+    cycles: list[tuple[str, ...]],
+) -> list[dict[str, object]]:
+    items: list[dict[str, object]] = []
+    if cycles:
+        items.append(
+            {"name": f"{cycles[0][0]} core", "x": 0.78, "y": 0.76, "quad": "dry"}
+        )
+    for bag in sorted(bags)[:1]:
+        items.append({"name": f"{bag}/ helpers", "x": 0.25, "y": 0.74, "quad": "aha"})
+    for wrap in sorted(wrappers)[:1]:
+        items.append({"name": f"{wrap}/ layer", "x": 0.26, "y": 0.28, "quad": "crp"})
+    if not items and scan.modules:
+        items.append({"name": scan.modules[0], "x": 0.74, "y": 0.26, "quad": "rule3"})
+    return items
+
+
+def _summarize_modules(
+    scan: ScanResult,
+    modules: tuple[str, ...],
+    edges: list[tuple[str, str]],
+    priority: set[str],
+) -> tuple[tuple[str, ...], list[tuple[str, str]], int, int]:
+    if len(modules) <= MAX_GRAPH_NODES:
+        return modules, edges, 0, 0
+    in_deg, out_deg = degrees(edges)
+    ranked = sorted(
+        modules,
+        key=lambda m: (
+            0 if m in priority else 1,
+            -(file_count(scan, m) + (in_deg[m] + out_deg[m]) * 5),
+            m,
+        ),
+    )
+    kept = tuple(sorted(ranked[: MAX_GRAPH_NODES - 1]))
+    kept_set = set(kept)
+    hidden = [m for m in modules if m not in kept_set]
+    hidden_files = sum(file_count(scan, m) for m in hidden)
+    remapped: set[tuple[str, str]] = set()
+    for src, dst in edges:
+        new_src = src if src in kept_set else "_other"
+        new_dst = dst if dst in kept_set else "_other"
+        if new_src != new_dst:
+            remapped.add((new_src, new_dst))
+    return kept, sorted(remapped), len(hidden), hidden_files
+
+
+def _current_columns(
+    modules: tuple[str, ...],
+    edges: list[tuple[str, str]],
+    wrappers: set[str],
+    flagged: set[str],
+) -> list[list[str]]:
+    in_deg, out_deg = degrees(edges)
+    columns: list[list[str]] = [[], [], [], []]
+    for mod in modules:
+        if mod in wrappers:
+            columns[1].append(mod)
+        elif mod in flagged or out_deg[mod] == 0:
+            columns[3].append(mod)
+        elif in_deg[mod] == 0:
+            columns[0].append(mod)
+        else:
+            columns[2].append(mod)
+    return columns
+
+
+def _current_edges(
+    edges: list[tuple[str, str]],
+    cycle_nodes: set[str],
+    git_edges: list[tuple[str, str, int]],
+    shown_mods: set[str],
+) -> list[dict[str, object]]:
+    edge_set = set(edges)
+    result: list[dict[str, object]] = []
+    for src, dst in edges:
+        is_cycle = (dst, src) in edge_set or (src in cycle_nodes and dst in cycle_nodes)
+        result.append(
+            {"from": src, "to": dst, "kind": "cycle" if is_cycle else "import"}
+        )
+    for left, right, pct in git_edges[:2]:
+        if left in shown_mods and right in shown_mods:
+            result.append(
+                {"from": left, "to": right, "kind": "git", "label": f"{pct}% co-change"}
+            )
+    return result
+
+
+def _append_grouped_node(
+    columns: list[list[str]],
+    col_idx: int,
+    x: int,
+    y0: int,
+    nodes: list[dict[str, object]],
+    role: str,
+    hidden_files: int,
+) -> None:
+    row = len(columns[col_idx])
+    columns[col_idx].append("_other")
+    nodes.append(_make_node("_other", role, hidden_files, "clean", x, y0 + row * 68))
+
+
+def _make_node(
+    mod: str, role: str, files: int, status: str, x: int, y: int
+) -> dict[str, object]:
+    return {
+        "id": mod,
+        "name": "other/" if mod == "_other" else f"{mod}/",
+        "role": role,
+        "files": files,
+        "status": status,
+        "x": x,
+        "y": y,
+    }
+
+
+def _graph_height(columns: list[list[str]]) -> int:
+    tallest = max((len(col) for col in columns), default=1)
+    return max(310, 48 + tallest * 68 + 34)
+
+
+def _place_current_nodes(
+    scan: ScanResult,
+    columns: list[list[str]],
+    cycle_nodes: set[str],
+    wrappers: set[str],
+    flagged: set[str],
+) -> list[dict[str, object]]:
+    x_positions = [20, 170, 332, 494]
+    nodes: list[dict[str, object]] = []
+    for col_idx, mods in enumerate(columns):
+        for row_idx, mod in enumerate(mods):
+            status = _node_status(mod, cycle_nodes, wrappers, flagged)
+            role = _node_role(mod, status, col_idx)
+            nodes.append(
+                _make_node(
+                    mod,
+                    role,
+                    file_count(scan, mod),
+                    status,
+                    x_positions[col_idx],
+                    46 + row_idx * 68,
+                )
+            )
+    return nodes
+
+
+def _node_status(
+    mod: str, cycle_nodes: set[str], wrappers: set[str], flagged: set[str]
+) -> str:
+    if mod in cycle_nodes or mod in flagged:
+        return "issue"
+    if mod in wrappers:
+        return "wrapper"
+    return "clean"
+
+
+def _node_role(mod: str, status: str, col_idx: int) -> str:
+    if status == "wrapper":
+        return "Wrapper"
+    if mod.lower() in GRAB_BAG_NAMES:
+        return "Grab-bag"
+    return ("Entry", "Layer", "Domain", "Core / IO")[col_idx]
+
+
+def _clean_proposed_edges(
+    kept: list[str], edges: list[tuple[str, str]], cycle_nodes: set[str]
+) -> list[tuple[str, str]]:
+    kept_set = set(kept)
+    clean = [
+        (s, d)
+        for s, d in edges
+        if s in kept_set
+        and d in kept_set
+        and not (s in cycle_nodes and d in cycle_nodes)
+    ]
+    for mod in sorted(cycle_nodes):
+        if mod in kept_set:
+            clean.append((mod, "core"))
+    return sorted(set(clean))
+
+
+def _proposed_columns(
+    kept: list[str], clean_edges: list[tuple[str, str]], has_core: bool
+) -> list[list[str]]:
+    in_deg, out_deg = degrees(clean_edges)
+    cols: list[list[str]] = [[], [], []]
+    for mod in kept:
+        if in_deg[mod] == 0 and out_deg[mod] > 0:
+            cols[0].append(mod)
+        elif out_deg[mod] == 0:
+            cols[2].append(mod)
+        else:
+            cols[1].append(mod)
+    if has_core:
+        cols[2].append("core")
+    return cols
+
+
+def _place_proposed_nodes(
+    scan: ScanResult, cols: list[list[str]]
+) -> list[dict[str, object]]:
+    x_positions = [40, 248, 465]
+    roles = ("Shell", "Feature Slice", "Pure Core / IO")
+    nodes: list[dict[str, object]] = []
+    for col_idx, mods in enumerate(cols):
+        for row_idx, mod in enumerate(mods):
+            files = 2 if mod == "core" else file_count(scan, mod)
+            nodes.append(
+                _make_node(
+                    mod,
+                    roles[col_idx],
+                    files,
+                    "clean",
+                    x_positions[col_idx],
+                    48 + row_idx * 68,
+                )
+            )
+    return nodes

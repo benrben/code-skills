@@ -1,0 +1,78 @@
+---
+name: architecture-simplifier
+description: Audit a codebase or review a design plan to cut accidental complexity, break import cycles, remove thin wrappers, and discipline code reuse. Produces a visual HTML report with before-and-after maps, then hands off approved refactors to code-discipline one cut at a time.
+---
+
+# Architecture simplifier
+
+Simplify software structure before you write code and after a codebase grows.
+This skill works one level above `code-discipline`. It targets modules,
+boundaries, dependencies, and reuse. It hands off approved refactors to
+`code-discipline` for safe execution.
+
+## When to use this skill
+
+Use this skill in two situations:
+
+- **Plan review (before coding):** A proposed design adds layers, services,
+  interfaces, or shared packages. Read [plan review](references/plan-review.md)
+  and cut every speculative boundary first.
+- **Codebase audit (existing code):** Modules feel tangled, small edits touch
+  many folders, or wrappers slow down work. Run the analyzer, inspect the
+  suspects, and build the visual report.
+
+## Core principles
+
+Apply six principles from Clean Code and software architecture. Read
+[principles and reuse](references/principles.md) for the full framework and
+sources.
+
+1. **Cut accidental complexity.** Keep business rules unbraided from I/O,
+   frameworks, and mutable state.
+2. **Prefer deep modules.** Hide real work behind a small interface. Delete
+   pass-through wrappers and single-use layers.
+3. **Discipline reuse.** Extract shared business rules now (knowledge DRY).
+   Wait for three uses on technical helpers. Inline flag-ridden wrong
+   abstractions (AHA).
+4. **Keep dependencies one-way.** Allow zero import cycles (ADP). Depend
+   toward stable policy (SDP).
+5. **Group by feature, keep the core pure.** Organize folders by domain or
+   feature, not by file kind (`utils/`, `helpers/`, `services/`).
+6. **Follow change history and delete safely.** Use git co-change to spot
+   hidden coupling. Check why a boundary exists before removing it
+   (Chesterton's Fence).
+
+## Audit workflow
+
+Run these five steps in order for an existing codebase:
+
+1. **Measure structure.** Run the analyzer on the target repository:
+
+   ```bash
+   python3 skills/architecture-simplifier/scripts/arch_analyze.py \
+     --root . \
+     --html .quality/architecture-report.html
+   ```
+
+   Add `--json path.json` when you also want the raw metrics. Add `--src dir`
+   to scope the scan to one source root.
+2. **Verify every lead.** Static metrics point to suspects, not proof. Read
+   the flagged modules. Check whether a wrapper is a public contract or a
+   shared helper holds a true business rule.
+3. **Refine the visual report.** Keep the report visual and light on prose.
+   Show the Before vs. After module maps, score projection, ranked cuts, and
+   reuse quadrant. Open or hand off the HTML file with a clickable link.
+4. **Pause for approval.** Ask the user which cuts to apply, unless the user
+   explicitly asked for one-step audit and simplify.
+5. **Refactor through `code-discipline`.** Apply approved cuts one at a time:
+   - Pin current behavior with tests first.
+   - Change structure only; ship behavior changes separately.
+   - Run the `code-discipline` quality gate until green.
+   - Commit each clean cut before starting the next.
+
+## Honest limits
+
+The analyzer script measures import cycles, fan-in, fan-out, instability,
+thin pass-through files, folder layout, and git change coupling. It cannot
+judge whether two similar functions share one business rule or whether a
+wrapper is a public API. Always verify those in code before cutting.

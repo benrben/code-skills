@@ -209,3 +209,20 @@ python3 skills/agent-response/scripts/style_check.py --summary README.md skills/
 ```
 
 The check is a count. It does not prove that a text follows ASD-STE100.
+
+## The architecture-simplifier skill
+
+This repository also holds
+[architecture-simplifier](skills/architecture-simplifier/SKILL.md), the skill
+for simplifying software architecture before coding and in existing
+repositories. It applies Clean Code, deep modules, reuse discipline (DRY, AHA,
+CRP, Rule of Three), and git change coupling, then hands off approved cuts to
+`code-discipline`.
+
+Run the zero-dependency analyzer to build the visual HTML report:
+
+```bash
+python3 skills/architecture-simplifier/scripts/arch_analyze.py \
+  --root . \
+  --html .quality/architecture-report.html
+```

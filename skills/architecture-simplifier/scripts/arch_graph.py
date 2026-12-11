@@ -1,0 +1,321 @@
+"""Dependency graph analysis, Clean Architecture detectors, and scoring."""
+
+from __future__ import annotations
+
+import dataclasses
+import pathlib
+import subprocess
+from collections import defaultdict
+
+from arch_cuts import build_all_cuts
+from arch_layout import (
+    MAX_GRAPH_NODES,
+    build_reuse_items,
+    degrees,
+    file_count,
+    layout_current,
+    layout_proposed,
+)
+from arch_scan import GRAB_BAG_NAMES, ScanResult
+
+MIN_SHARED_COMMITS = 3
+MIN_COUPLING_RATIO = 0.5
+WRAPPER_RATIO_THRESHOLD = 0.65
+SDP_INSTABILITY_GAP = 0.30
+PAIN_ZONE_DISTANCE = 0.75
+
+__all__ = [
+    "MAX_GRAPH_NODES",
+    "GitCoupling",
+    "build_report_data",
+    "find_cycles",
+    "find_git_coupling",
+]
+
+
+@dataclasses.dataclass(frozen=True)
+class GitCoupling:
+    left: str
+    right: str
+    shared: int
+    ratio: float
+
+
+def build_report_data(
+    root: pathlib.Path,
+    scan: ScanResult,
+    use_git: bool = True,
+) -> dict[str, object]:
+    """Compute metrics, architectural smells, cuts, and visual report JSON."""
+    weights = _edge_weights(scan)
+    edges = sorted(weights)
+    cycles = find_cycles(scan.modules, edges)
+    cycle_nodes = {node for group in cycles for node in group}
+    wrappers = _detect_wrappers(scan, edges)
+    bags = {m for m in scan.modules if m.lower() in GRAB_BAG_NAMES}
+    god_mods = _detect_god_modules(scan)
+    hubs = _detect_hub_modules(scan.modules, edges)
+    sdp = _detect_sdp_violations(scan.modules, edges)
+    pain = _detect_zone_of_pain(scan, edges)
+    git_pairs = (
+        find_git_coupling(root, scan.source_root, set(scan.modules)) if use_git else []
+    )
+    git_top = (
+        (
+            git_pairs[0].left,
+            git_pairs[0].right,
+            git_pairs[0].shared,
+            int(round(git_pairs[0].ratio * 100)),
+        )
+        if git_pairs
+        else None
+    )
+
+    cuts = build_all_cuts(
+        scan, edges, weights, cycles, wrappers, bags, god_mods, hubs, sdp, pain, git_top
+    )
+    total_gain = sum(int(str(c["scoreGain"])) for c in cuts)
+    base_score = max(10, 100 - total_gain)
+    max_coupling = max((int(round(p.ratio * 100)) for p in git_pairs), default=0)
+
+    flagged = cycle_nodes | bags | god_mods | hubs
+    git_edges = [(p.left, p.right, int(round(p.ratio * 100))) for p in git_pairs]
+    current_graph = layout_current(
+        scan, edges, cycle_nodes, wrappers, flagged, git_edges
+    )
+    proposed_graph = layout_proposed(scan, edges, cycle_nodes, wrappers, bags)
+    reuse_items = build_reuse_items(scan, bags, wrappers, cycles)
+
+    return {
+        "illustrative": False,
+        "project": root.name,
+        "mode": "Codebase Audit",
+        "scope": f"{scan.source_root}/ · {len(scan.files)} files",
+        "baseScore": base_score,
+        "metrics": {
+            "modules": {"now": len(scan.modules), "max": max(len(scan.modules), 1)},
+            "cycles": {"now": len(cycles), "max": max(len(cycles), 3)},
+            "wrappers": {"now": len(wrappers), "max": max(len(wrappers), 4)},
+            "couplingPct": {"now": max_coupling, "max": 100},
+        },
+        "graphs": {"current": current_graph, "proposed": proposed_graph},
+        "cuts": cuts,
+        "reuse": reuse_items,
+    }
+
+
+def _edge_weights(scan: ScanResult) -> dict[tuple[str, str], int]:
+    counts: dict[tuple[str, str], int] = defaultdict(int)
+    for item in scan.files:
+        for target in item.imports:
+            counts[(item.module, target)] += 1
+    return dict(counts)
+
+
+def find_cycles(
+    modules: tuple[str, ...], edges: list[tuple[str, str]]
+) -> list[tuple[str, ...]]:
+    """Find strongly connected components of size >= 2 using Tarjan's algorithm."""
+    adj: dict[str, list[str]] = defaultdict(list)
+    for src, dst in edges:
+        adj[src].append(dst)
+
+    index_map: dict[str, int] = {}
+    lowlink: dict[str, int] = {}
+    stack: list[str] = []
+    on_stack: set[str] = set()
+    result: list[tuple[str, ...]] = []
+    counter = [0]
+
+    def visit(node: str) -> None:
+        index_map[node] = counter[0]
+        lowlink[node] = counter[0]
+        counter[0] += 1
+        stack.append(node)
+        on_stack.add(node)
+        for nxt in adj.get(node, ()):
+            if nxt not in index_map:
+                visit(nxt)
+                lowlink[node] = min(lowlink[node], lowlink[nxt])
+            elif nxt in on_stack:
+                lowlink[node] = min(lowlink[node], index_map[nxt])
+        if lowlink[node] == index_map[node]:
+            scc = _pop_scc(stack, on_stack, node)
+            if len(scc) >= 2:
+                result.append(tuple(sorted(scc)))
+
+    for mod in modules:
+        if mod not in index_map:
+            visit(mod)
+    return sorted(result)
+
+
+def _pop_scc(stack: list[str], on_stack: set[str], root: str) -> list[str]:
+    group: list[str] = []
+    while stack:
+        item = stack.pop()
+        on_stack.discard(item)
+        group.append(item)
+        if item == root:
+            break
+    return group
+
+
+def _detect_wrappers(scan: ScanResult, edges: list[tuple[str, str]]) -> set[str]:
+    _, out_counts = degrees(edges)
+    totals: dict[str, list[int]] = defaultdict(lambda: [0, 0])
+    for item in scan.files:
+        totals[item.module][0] += item.code_lines
+        totals[item.module][1] += item.forward_lines
+    return {
+        mod
+        for mod, (code, fwd) in totals.items()
+        if out_counts[mod] == 1 and code > 0 and (fwd / code) >= WRAPPER_RATIO_THRESHOLD
+    }
+
+
+def _detect_god_modules(scan: ScanResult) -> set[str]:
+    total = len(scan.files)
+    if len(scan.modules) < 3 or total < 50:
+        return set()
+    return {
+        mod
+        for mod in scan.modules
+        if file_count(scan, mod) >= 50 and (file_count(scan, mod) / total) > 0.5
+    }
+
+
+def _detect_hub_modules(
+    modules: tuple[str, ...], edges: list[tuple[str, str]]
+) -> set[str]:
+    if len(modules) < 6:
+        return set()
+    in_deg, out_deg = degrees(edges)
+    return {
+        mod
+        for mod in modules
+        if out_deg[mod] >= 10 or (in_deg[mod] >= 8 and out_deg[mod] >= 8)
+    }
+
+
+def _instability_map(
+    modules: tuple[str, ...], edges: list[tuple[str, str]]
+) -> tuple[dict[str, int], dict[str, int], dict[str, float]]:
+    in_deg, out_deg = degrees(edges)
+    inst = {
+        m: out_deg[m] / (in_deg[m] + out_deg[m]) if (in_deg[m] + out_deg[m]) else 0.0
+        for m in modules
+    }
+    return in_deg, out_deg, inst
+
+
+def _detect_sdp_violations(
+    modules: tuple[str, ...], edges: list[tuple[str, str]]
+) -> list[tuple[str, str, float, float]]:
+    _, _, inst = _instability_map(modules, edges)
+    return [
+        (src, dst, inst[src], inst[dst])
+        for src, dst in edges
+        if inst[dst] - inst[src] >= SDP_INSTABILITY_GAP
+    ]
+
+
+def _detect_zone_of_pain(
+    scan: ScanResult, edges: list[tuple[str, str]]
+) -> list[tuple[str, float]]:
+    in_deg, _, inst = _instability_map(scan.modules, edges)
+    cls_counts: dict[str, list[int]] = defaultdict(lambda: [0, 0])
+    for item in scan.files:
+        cls_counts[item.module][0] += item.classes
+        cls_counts[item.module][1] += item.abstracts
+
+    pain: list[tuple[str, float]] = []
+    for mod in scan.modules:
+        if in_deg[mod] < 5:
+            continue
+        instability = inst[mod]
+        total_cls, abs_cls = cls_counts[mod]
+        abstractness = abs_cls / total_cls if total_cls else 0.0
+        distance = abs(abstractness + instability - 1.0)
+        if instability <= 0.25 and distance >= PAIN_ZONE_DISTANCE:
+            pain.append((mod, distance))
+    return sorted(pain, key=lambda x: (-x[1], x[0]))
+
+
+def find_git_coupling(
+    root: pathlib.Path, source_root: str, modules: set[str]
+) -> list[GitCoupling]:
+    """Find module pairs that change together often in recent git history."""
+    commits = _read_git_commits(root)
+    if not commits:
+        return []
+    prefix = "" if source_root == "." else source_root.rstrip("/") + "/"
+    mod_hits, pair_hits = _count_commit_pairs(commits, prefix, modules)
+    return _filter_couplings(mod_hits, pair_hits)
+
+
+def _count_commit_pairs(
+    commits: list[list[str]], prefix: str, modules: set[str]
+) -> tuple[dict[str, int], dict[tuple[str, str], int]]:
+    mod_hits: dict[str, int] = defaultdict(int)
+    pair_hits: dict[tuple[str, str], int] = defaultdict(int)
+    for paths in commits:
+        touched = sorted(_modules_in_commit(paths, prefix, modules))
+        for mod in touched:
+            mod_hits[mod] += 1
+        for i, left in enumerate(touched):
+            for right in touched[i + 1 :]:
+                pair_hits[(left, right)] += 1
+    return mod_hits, pair_hits
+
+
+def _filter_couplings(
+    mod_hits: dict[str, int], pair_hits: dict[tuple[str, str], int]
+) -> list[GitCoupling]:
+    pairs: list[GitCoupling] = []
+    for (left, right), shared in sorted(pair_hits.items()):
+        if shared < MIN_SHARED_COMMITS:
+            continue
+        denom = min(mod_hits[left], mod_hits[right])
+        ratio = shared / denom if denom else 0.0
+        if ratio >= MIN_COUPLING_RATIO:
+            pairs.append(GitCoupling(left, right, shared, ratio))
+    return sorted(pairs, key=lambda p: (-p.ratio, p.left, p.right))
+
+
+def _read_git_commits(root: pathlib.Path) -> list[list[str]]:
+    try:
+        proc = subprocess.run(
+            ["git", "log", "-n", "100", "--name-only", "--pretty=format:---"],
+            cwd=str(root),
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+    except OSError:
+        return []
+    if proc.returncode != 0:
+        return []
+    commits: list[list[str]] = []
+    current: list[str] = []
+    for raw in proc.stdout.splitlines():
+        line = raw.strip()
+        if line == "---":
+            if current:
+                commits.append(current)
+                current = []
+        elif line:
+            current.append(line)
+    if current:
+        commits.append(current)
+    return commits
+
+
+def _modules_in_commit(paths: list[str], prefix: str, modules: set[str]) -> set[str]:
+    found: set[str] = set()
+    for path in paths:
+        rel = path[len(prefix) :] if prefix and path.startswith(prefix) else path
+        part = rel.split("/", 1)[0] if "/" in rel else "root"
+        if part in modules:
+            found.add(part)
+    return found

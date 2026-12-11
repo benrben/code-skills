@@ -1,0 +1,285 @@
+"""Source discovery, import parsing, abstractness, flag-arg, and folder checks."""
+
+from __future__ import annotations
+
+import dataclasses
+import pathlib
+import re
+from collections.abc import Iterable
+
+SOURCE_EXTS = frozenset({".py", ".js", ".jsx", ".ts", ".tsx", ".mjs", ".go"})
+SKIP_DIRS = frozenset(
+    ".git .venv venv node_modules __pycache__ dist build .agents .claude "
+    ".quality .mypy_cache .ruff_cache tests test spec __tests__ vendor".split()
+)
+GRAB_BAG_NAMES = frozenset(
+    {"utils", "util", "helpers", "helper", "common", "shared", "misc", "managers"}
+)
+
+_RAW_PATTERNS = {
+    "py": r"^\s*(?:from\s+([\w.]+)\s+import|import\s+([\w.,\s]+))",
+    "js": r"""(?:import\s+.*?\s+from\s+|require\s*\(\s*)['"]([^'"]+)['"]""",
+    "go": r'^\s*(?:\w+\s+)?"([^"]+)"',
+    "fwd": r"^\s*(?:return\s+[\w.]+\([^)]*\)|export\s+\*?\s*(?:\{[^}]*\})?\s*from\s+)",
+    "cls": r"^\s*(?:export\s+)?(?:abstract\s+)?(?:class|interface)\s+\w+",
+    "abs": (
+        r"^\s*(?:export\s+)?(?:abstract\s+class|interface)\s+\w+|"
+        r"^\s*class\s+\w+\([^)]*\b(?:ABC|Protocol)\b"
+    ),
+    "fn": r"^\s*(?:async\s+)?def\s+(\w+)\(([^)]*)\)|function\s+(\w+)\(([^)]*)\)",
+    "flag": r"(?::\s*bool(?:ean)?\b|=\s*(?:True|False|true|false)\b)",
+}
+RX = {k: re.compile(v) for k, v in _RAW_PATTERNS.items()}
+PY_IMPORT_RE = RX["py"]
+JS_IMPORT_RE = RX["js"]
+GO_IMPORT_RE = RX["go"]
+FORWARD_RE = RX["fwd"]
+CLASS_RE = RX["cls"]
+ABSTRACT_RE = RX["abs"]
+FUNC_DEF_RE = RX["fn"]
+BOOL_FLAG_RE = RX["flag"]
+
+
+@dataclasses.dataclass(frozen=True)
+class SourceFile:
+    rel_path: str
+    module: str
+    imports: tuple[str, ...]
+    deep_imports: int
+    code_lines: int
+    forward_lines: int
+    classes: int
+    abstracts: int
+    flag_funcs: int
+
+
+@dataclasses.dataclass(frozen=True)
+class FolderSmell:
+    path: str
+    kind: str
+    detail: str
+
+
+@dataclasses.dataclass(frozen=True)
+class ScanResult:
+    source_root: str
+    files: tuple[SourceFile, ...]
+    modules: tuple[str, ...]
+    folder_smells: tuple[FolderSmell, ...]
+
+
+def scan_repository(root: pathlib.Path, src_subdir: str = "") -> ScanResult:
+    """Scan a repository or source root and extract module-level facts."""
+    resolved_root = root.resolve()
+    base = _resolve_source_root(resolved_root, src_subdir)
+    rel_base = (
+        "." if base == resolved_root else base.relative_to(resolved_root).as_posix()
+    )
+    raw_paths = sorted(_iter_source_files(base))
+    module_names = sorted({_module_for(base, p) for p in raw_paths})
+    module_set = set(module_names)
+
+    files = tuple(_analyze_file(base, path, module_set) for path in raw_paths)
+    smells = tuple(_find_folder_smells(base, raw_paths))
+    return ScanResult(
+        source_root=rel_base,
+        files=files,
+        modules=tuple(module_names),
+        folder_smells=smells,
+    )
+
+
+def _resolve_source_root(root: pathlib.Path, src_subdir: str) -> pathlib.Path:
+    if src_subdir:
+        return (root / src_subdir).resolve()
+    candidate = root / "src"
+    base = candidate.resolve() if candidate.is_dir() else root.resolve()
+    return _unwrap_single_package(base)
+
+
+def _unwrap_single_package(base: pathlib.Path) -> pathlib.Path:
+    for _ in range(2):
+        child = _sole_package_dir(base)
+        if child is None:
+            break
+        base = child
+    return base
+
+
+def _sole_package_dir(base: pathlib.Path) -> pathlib.Path | None:
+    entries = list(base.iterdir())
+    if any(p.is_file() and p.suffix.lower() in SOURCE_EXTS for p in entries):
+        return None
+    dirs = [
+        p
+        for p in entries
+        if p.is_dir() and not p.name.startswith(".") and p.name not in SKIP_DIRS
+    ]
+    return dirs[0] if len(dirs) == 1 else None
+
+
+def _iter_source_files(base: pathlib.Path) -> Iterable[pathlib.Path]:
+    for path in base.rglob("*"):
+        if not path.is_file() or path.suffix.lower() not in SOURCE_EXTS:
+            continue
+        rel_parts = path.relative_to(base).parts
+        if any(part in SKIP_DIRS or part.startswith(".") for part in rel_parts[:-1]):
+            continue
+        if _is_test_filename(path.name):
+            continue
+        yield path
+
+
+def _is_test_filename(name: str) -> bool:
+    lower = name.lower()
+    return (
+        lower.startswith("test_")
+        or lower.endswith("_test.py")
+        or lower.endswith("_test.go")
+        or ".test." in lower
+        or ".spec." in lower
+    )
+
+
+def _module_for(base: pathlib.Path, path: pathlib.Path) -> str:
+    rel = path.relative_to(base)
+    return rel.parts[0] if len(rel.parts) > 1 else "root"
+
+
+def _analyze_file(
+    base: pathlib.Path, path: pathlib.Path, module_set: set[str]
+) -> SourceFile:
+    text = path.read_text(encoding="utf-8", errors="replace")
+    rel = path.relative_to(base).as_posix()
+    mod = _module_for(base, path)
+    imports, deep = _extract_module_imports(path.suffix.lower(), text, mod, module_set)
+    code_lines, forward_lines = _count_lines(text)
+    classes, abstracts, flag_funcs = _count_design_signals(text)
+    return SourceFile(
+        rel_path=rel,
+        module=mod,
+        imports=tuple(sorted(imports)),
+        deep_imports=deep,
+        code_lines=code_lines,
+        forward_lines=forward_lines,
+        classes=classes,
+        abstracts=abstracts,
+        flag_funcs=flag_funcs,
+    )
+
+
+def _extract_module_imports(
+    ext: str, text: str, current_module: str, module_set: set[str]
+) -> tuple[set[str], int]:
+    raw_targets = _raw_import_targets(ext, text)
+    found: set[str] = set()
+    deep = 0
+    for target in raw_targets:
+        resolved, extra_depth = _match_module(target, module_set)
+        if resolved and resolved != current_module:
+            found.add(resolved)
+            if extra_depth >= 2:
+                deep += 1
+    return found, deep
+
+
+def _raw_import_targets(ext: str, text: str) -> list[str]:
+    if ext == ".py":
+        return _python_imports(text)
+    if ext == ".go":
+        return _go_imports(text)
+    return JS_IMPORT_RE.findall(text)
+
+
+def _python_imports(text: str) -> list[str]:
+    targets: list[str] = []
+    for line in text.splitlines():
+        match = PY_IMPORT_RE.match(line)
+        if not match:
+            continue
+        if match.group(1):
+            targets.append(match.group(1))
+        elif match.group(2):
+            targets.extend(part.strip() for part in match.group(2).split(","))
+    return targets
+
+
+def _go_imports(text: str) -> list[str]:
+    return [
+        match.group(1)
+        for line in text.splitlines()
+        if (match := GO_IMPORT_RE.match(line))
+    ]
+
+
+def _match_module(target: str, module_set: set[str]) -> tuple[str | None, int]:
+    cleaned = target.lstrip("./")
+    tokens = [tok for tok in re.split(r"[/.:\s]+", cleaned) if tok]
+    for idx, token in enumerate(tokens):
+        if token in module_set:
+            return token, len(tokens) - idx - 1
+    return None, 0
+
+
+def _count_lines(text: str) -> tuple[int, int]:
+    code = 0
+    forward = 0
+    for raw in text.splitlines():
+        line = raw.strip()
+        if not line or line.startswith(("#", "//", "/*", "*")):
+            continue
+        code += 1
+        if (
+            PY_IMPORT_RE.match(line)
+            or JS_IMPORT_RE.search(line)
+            or FORWARD_RE.match(line)
+        ):
+            forward += 1
+    return code, forward
+
+
+def _count_design_signals(text: str) -> tuple[int, int, int]:
+    classes = 0
+    abstracts = 0
+    flag_funcs = 0
+    for line in text.splitlines():
+        if CLASS_RE.match(line):
+            classes += 1
+            if ABSTRACT_RE.match(line):
+                abstracts += 1
+        func_match = FUNC_DEF_RE.match(line)
+        if func_match:
+            params = func_match.group(2) or func_match.group(4) or ""
+            if len(BOOL_FLAG_RE.findall(params)) >= 2:
+                flag_funcs += 1
+    return classes, abstracts, flag_funcs
+
+
+def _find_folder_smells(
+    base: pathlib.Path, paths: list[pathlib.Path]
+) -> list[FolderSmell]:
+    counts: dict[str, int] = {}
+    smells: list[FolderSmell] = []
+    seen_bags: set[str] = set()
+    seen_deep: set[str] = set()
+
+    for path in paths:
+        rel = path.relative_to(base)
+        folder = rel.parent.as_posix()
+        counts[folder] = counts.get(folder, 0) + 1
+        depth = len(rel.parts) - 1
+        if depth > 4 and folder not in seen_deep:
+            seen_deep.add(folder)
+            smells.append(FolderSmell(folder, "deep_tree", f"depth {depth} (>4)"))
+        for idx, part in enumerate(rel.parts[:-1]):
+            bag_path = "/".join(rel.parts[: idx + 1])
+            if part.lower() in GRAB_BAG_NAMES and bag_path not in seen_bags:
+                seen_bags.add(bag_path)
+                smells.append(
+                    FolderSmell(bag_path, "grab_bag", f"grab-bag folder '{part}'")
+                )
+
+    for folder, count in sorted(counts.items()):
+        if count > 10:
+            smells.append(FolderSmell(folder, "crowded", f"{count} files (>10)"))
+    return smells

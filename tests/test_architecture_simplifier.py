@@ -1,0 +1,308 @@
+from __future__ import annotations
+
+import contextlib
+import io
+import json
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+from unittest import mock
+
+ROOT = Path(__file__).resolve().parents[1]
+SCRIPTS = ROOT / "skills" / "architecture-simplifier" / "scripts"
+if str(SCRIPTS) not in sys.path:
+    sys.path.insert(0, str(SCRIPTS))
+
+import arch_analyze  # noqa: E402
+import arch_graph  # noqa: E402
+import arch_report  # noqa: E402
+import arch_scan  # noqa: E402
+
+
+def _write(base: Path, rel: str, content: str) -> None:
+    path = base / rel
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(content, encoding="utf-8")
+
+
+class ScanTests(unittest.TestCase):
+    def test_scans_python_js_go_and_skips_tests_and_hidden_dirs(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            _write(
+                root, "src/api/routes.py", "import orders\nfrom billing import pay\n"
+            )
+            _write(root, "src/orders/core.ts", "import { x } from '../billing/calc';\n")
+            _write(
+                root,
+                "src/billing/calc.go",
+                'package billing\nimport (\n  "app/orders"\n)\n',
+            )
+            _write(root, "src/api/test_routes.py", "import orders\n")
+            _write(root, "src/.hidden/secret.py", "import api\n")
+            _write(root, "src/orders/notes.md", "not code\n")
+
+            scan = arch_scan.scan_repository(root)
+            self.assertEqual(scan.source_root, "src")
+            self.assertEqual(scan.modules, ("api", "billing", "orders"))
+            by_mod = {f.module: f.imports for f in scan.files}
+            self.assertEqual(by_mod["api"], ("billing", "orders"))
+            self.assertEqual(by_mod["orders"], ("billing",))
+            self.assertEqual(by_mod["billing"], ("orders",))
+
+    def test_detects_folder_smells_grab_bag_deep_and_crowded(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            _write(root, "utils/a.py", "x = 1\n")
+            _write(root, "a/b/c/d/e/deep.py", "x = 1\n")
+            for idx in range(11):
+                _write(root, f"big/f{idx}.py", f"v = {idx}\n")
+
+            scan = arch_scan.scan_repository(root)
+            kinds = {s.kind for s in scan.folder_smells}
+            self.assertEqual(kinds, {"grab_bag", "deep_tree", "crowded"})
+
+    def test_explicit_src_subdir_and_root_level_file(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            _write(root, "pkg/app.py", "import os\n# comment\n\nreturn helper(1)\n")
+            scan = arch_scan.scan_repository(root, src_subdir="pkg")
+            self.assertEqual(scan.source_root, "pkg")
+            self.assertEqual(scan.modules, ("root",))
+            self.assertEqual(scan.files[0].code_lines, 2)
+            self.assertEqual(scan.files[0].forward_lines, 2)
+
+    def test_unwraps_single_package_src_layout_and_flags_god_module(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            _write(root, "src/my_pkg/api/a.py", "import studio\nx = 1\ny = 2\n")
+            _write(root, "src/my_pkg/db/d.py", "x = 1\n")
+            for idx in range(52):
+                _write(root, f"src/my_pkg/studio/f{idx}.py", f"v = {idx}\n")
+
+            scan = arch_scan.scan_repository(root)
+            self.assertEqual(scan.source_root, "src/my_pkg")
+            self.assertEqual(scan.modules, ("api", "db", "studio"))
+            report = arch_graph.build_report_data(root, scan, use_git=False)
+            cuts = report["cuts"]
+            assert isinstance(cuts, list)
+            self.assertEqual(
+                [c["action"] for c in cuts], ["Split Monolith", "Split Folders"]
+            )
+
+
+class GraphAndCouplingTests(unittest.TestCase):
+    def test_tarjan_cycles_wrappers_bags_and_score(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            _write(root, "src/api/app.py", "import svc\nx = 1\ny = 2\n")
+            _write(
+                root,
+                "src/svc/wrap.py",
+                "from orders import run\ndef go():\n    return run()\n",
+            )
+            _write(
+                root, "src/orders/a.py", "import billing\nimport utils\nx = 1\ny = 2\n"
+            )
+            _write(
+                root, "src/billing/b.py", "import orders\nimport utils\nx = 1\ny = 2\n"
+            )
+            _write(root, "src/utils/u.py", "x = 1\ny = 2\n")
+            _write(root, "src/db/store.py", "x = 1\ny = 2\n")
+
+            scan = arch_scan.scan_repository(root)
+            report = arch_graph.build_report_data(root, scan, use_git=False)
+            metrics = report["metrics"]
+            assert isinstance(metrics, dict)
+            self.assertEqual(metrics["cycles"]["now"], 1)
+            self.assertEqual(metrics["wrappers"]["now"], 1)
+            self.assertLess(int(str(report["baseScore"])), 100)
+            cuts = report["cuts"]
+            assert isinstance(cuts, list)
+            actions = {c["action"] for c in cuts}
+            self.assertEqual(
+                actions, {"Delete Wrappers", "Break Cycle", "Split Grab-Bag"}
+            )
+
+    def test_clean_repo_scores_100_and_has_default_reuse_item(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            _write(root, "src/api/app.py", "import core\nx = 1\ny = 2\nz = 3\n")
+            _write(
+                root,
+                "src/core/calc.py",
+                "def add(a, b):\n    x = a + b\n    return x\n",
+            )
+            scan = arch_scan.scan_repository(root)
+            report = arch_graph.build_report_data(root, scan, use_git=False)
+            self.assertEqual(report["baseScore"], 100)
+            self.assertEqual(report["cuts"], [])
+            reuse = report["reuse"]
+            assert isinstance(reuse, list)
+            self.assertEqual(len(reuse), 1)
+
+    def test_git_change_coupling_detects_co_changed_modules(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            subprocess.run(["git", "init"], cwd=root, check=True, capture_output=True)
+            subprocess.run(
+                ["git", "config", "user.email", "test@example.com"],
+                cwd=root,
+                check=True,
+                capture_output=True,
+            )
+            subprocess.run(
+                ["git", "config", "user.name", "Test"],
+                cwd=root,
+                check=True,
+                capture_output=True,
+            )
+            for idx in range(3):
+                _write(root, "src/api/a.py", f"v = {idx}\n")
+                _write(root, "src/db/d.py", f"v = {idx}\n")
+                subprocess.run(
+                    ["git", "add", "."], cwd=root, check=True, capture_output=True
+                )
+                subprocess.run(
+                    ["git", "commit", "-m", f"c{idx}"],
+                    cwd=root,
+                    check=True,
+                    capture_output=True,
+                )
+
+            pairs = arch_graph.find_git_coupling(root, "src", {"api", "db"})
+            self.assertEqual(len(pairs), 1)
+            self.assertEqual((pairs[0].left, pairs[0].right), ("api", "db"))
+            self.assertEqual(pairs[0].ratio, 1.0)
+
+            scan = arch_scan.scan_repository(root)
+            report = arch_graph.build_report_data(root, scan, use_git=True)
+            cuts = report["cuts"]
+            assert isinstance(cuts, list)
+            self.assertTrue(any(c["action"] == "Isolate Boundary" for c in cuts))
+
+    def test_git_coupling_handles_oserror_and_non_git_dir(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            self.assertEqual(arch_graph.find_git_coupling(root, ".", {"a"}), [])
+            with mock.patch("arch_graph.subprocess.run", side_effect=OSError("no git")):
+                self.assertEqual(arch_graph.find_git_coupling(root, ".", {"a"}), [])
+
+    def test_large_repo_summarizes_graph_and_scales_cycle_score(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            names = [f"m{i:02d}" for i in range(12)]
+            for i, name in enumerate(names):
+                nxt = names[(i + 1) % 6] if i < 6 else "m11"
+                body = f"import {nxt}\nx = 1\ny = 2\n" if i < 11 else "x = 1\ny = 2\n"
+                _write(root, f"src/{name}/a.py", body)
+
+            scan = arch_scan.scan_repository(root)
+            report = arch_graph.build_report_data(root, scan, use_git=False)
+            cuts = report["cuts"]
+            assert isinstance(cuts, list)
+            cycle_cut = next(c for c in cuts if c["action"] == "Break Cycle")
+            self.assertEqual(cycle_cut["scoreGain"], 24)
+            self.assertIn("weakest:", str(cycle_cut["stat"]))
+            graphs = report["graphs"]
+            assert isinstance(graphs, dict)
+            curr_nodes = graphs["current"]["nodes"]
+            self.assertEqual(len(curr_nodes), arch_graph.MAX_GRAPH_NODES)
+            self.assertTrue(any(n["id"] == "_other" for n in curr_nodes))
+
+    def test_detects_hubs_sdp_zone_of_pain_deep_imports_and_flag_args(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            # 10 leaf/helper modules so hub has fan-out=10, and core has fan-in>=5 with A=0 (Zone of Pain)
+            _write(
+                root,
+                "src/core/base.py",
+                "class Engine:\n    pass\nclass Port(ABC):\n    pass\n",
+            )
+            _write(
+                root,
+                "src/pain/rigid.py",
+                "class RigidA:\n    pass\nclass RigidB:\n    pass\n",
+            )
+            imports_for_hub = "\n".join(
+                f"from m{i}.inner.deep import f{i}" for i in range(10)
+            )
+            flags_code = (
+                "def f1(a: bool = False, b: bool = True):\n    return a\n"
+                "def f2(a: bool = False, b: bool = True):\n    return a\n"
+                "def f3(a: bool = False, b: bool = True):\n    return a\n"
+            )
+            _write(root, "src/hub/all.py", f"{imports_for_hub}\n{flags_code}")
+            # stable caller depending on volatile hub (SDP violation: I(stable)=0.2 -> I(hub)=0.91)
+            for idx in range(10):
+                extra = "import pain\n" if idx < 6 else ""
+                stable_imp = "import stable\n" if idx < 4 else ""
+                _write(root, f"src/m{idx}/a.py", f"{extra}{stable_imp}x = 1\ny = 2\n")
+            _write(root, "src/stable/s.py", "import hub\nx = 1\ny = 2\n")
+            for idx in range(11):
+                _write(root, f"src/crowded/f{idx}.py", f"x = {idx}\ny = 2\n")
+
+            scan = arch_scan.scan_repository(root)
+            report = arch_graph.build_report_data(root, scan, use_git=False)
+            cuts = report["cuts"]
+            assert isinstance(cuts, list)
+            actions = {c["action"] for c in cuts}
+            self.assertTrue(
+                {
+                    "Decouple Hubs",
+                    "Split Folders",
+                    "Invert Dependency",
+                    "Add Ports",
+                    "Hide Internals",
+                    "Split Flag Args",
+                }.issubset(actions),
+                f"Missing actions in {actions}",
+            )
+
+
+class ReportAndCliTests(unittest.TestCase):
+    def test_render_html_escapes_script_close_and_rejects_bad_template(self) -> None:
+        html_out = arch_report.render_html_report({"project": "</script><b>x</b>"})
+        self.assertIn("<\\/script>", html_out)
+        self.assertNotIn('"</script>', html_out)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            bad = Path(tmp) / "bad.html"
+            bad.write_text("<html></html>", encoding="utf-8")
+            with self.assertRaises(ValueError):
+                arch_report.render_html_report({}, template_path=bad)
+
+    def test_cli_writes_html_and_json_and_prints_summary(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            _write(root, "src/api/a.py", "import core\nx = 1\ny = 2\n")
+            _write(root, "src/core/b.py", "x = 1\ny = 2\n")
+            html_out = root / "out" / "report.html"
+            json_out = root / "out" / "report.json"
+
+            buf = io.StringIO()
+            with contextlib.redirect_stdout(buf):
+                code = arch_analyze.main(
+                    [
+                        "--root",
+                        str(root),
+                        "--html",
+                        str(html_out),
+                        "--json",
+                        str(json_out),
+                        "--no-git",
+                    ]
+                )
+            self.assertEqual(code, 0)
+            self.assertTrue(html_out.is_file())
+            self.assertTrue(json_out.is_file())
+            data = json.loads(json_out.read_text(encoding="utf-8"))
+            self.assertEqual(data["baseScore"], 100)
+            self.assertIn("ARCH_CUTS=0", buf.getvalue())
+            self.assertIn("HTML report:", buf.getvalue())
+
+
+if __name__ == "__main__":
+    unittest.main()

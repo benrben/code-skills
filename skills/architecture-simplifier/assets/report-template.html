@@ -1,0 +1,1266 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Architecture Simplification Report</title>
+<style>
+:root {
+  --bg: #f4f7fb;
+  --surface: #ffffff;
+  --surface-alt: #edf2f8;
+  --ink: #0f172a;
+  --muted: #64748b;
+  --line: #dce4ef;
+  --line-strong: #c3d0e2;
+  --accent: #2563eb;
+  --accent-soft: #e8f0fe;
+  --good: #059669;
+  --good-soft: #e6f7f1;
+  --warn: #d97706;
+  --warn-soft: #fef4e2;
+  --bad: #dc2626;
+  --bad-soft: #feecec;
+  --purple: #7c3aed;
+  --purple-soft: #f2ebff;
+  --code-bg: #0f172a;
+  --code-ink: #e2e8f0;
+  --shadow: 0 1px 3px rgba(15, 23, 42, 0.05), 0 8px 24px rgba(15, 23, 42, 0.04);
+}
+
+:root[data-theme="dark"] {
+  --bg: #0b1017;
+  --surface: #121923;
+  --surface-alt: #182230;
+  --ink: #f1f5f9;
+  --muted: #8fa3bc;
+  --line: #233042;
+  --line-strong: #34465e;
+  --accent: #60a5fa;
+  --accent-soft: #172742;
+  --good: #34d399;
+  --good-soft: #0f2f24;
+  --warn: #fbbf24;
+  --warn-soft: #33250e;
+  --bad: #f87171;
+  --bad-soft: #38181b;
+  --purple: #a78bfa;
+  --purple-soft: #261d40;
+  --code-bg: #070b10;
+  --code-ink: #e2e8f0;
+  --shadow: 0 2px 14px rgba(0, 0, 0, 0.4);
+}
+
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bg: #0b1017;
+    --surface: #121923;
+    --surface-alt: #182230;
+    --ink: #f1f5f9;
+    --muted: #8fa3bc;
+    --line: #233042;
+    --line-strong: #34465e;
+    --accent: #60a5fa;
+    --accent-soft: #172742;
+    --good: #34d399;
+    --good-soft: #0f2f24;
+    --warn: #fbbf24;
+    --warn-soft: #33250e;
+    --bad: #f87171;
+    --bad-soft: #38181b;
+    --purple: #a78bfa;
+    --purple-soft: #261d40;
+    --code-bg: #070b10;
+    --code-ink: #e2e8f0;
+    --shadow: 0 2px 14px rgba(0, 0, 0, 0.4);
+  }
+}
+
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { transition: none !important; animation: none !important; }
+}
+
+body {
+  margin: 0;
+  background: var(--bg);
+  color: var(--ink);
+  font: 14.5px/1.45 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  -webkit-font-smoothing: antialiased;
+}
+code, pre { font-family: "SFMono-Regular", ui-monospace, Consolas, monospace; font-size: 12px; }
+
+main {
+  max-width: 1240px;
+  margin: 0 auto;
+  padding: 20px 18px 92px;
+  display: grid;
+  gap: 18px;
+}
+
+/* Top bar */
+.topbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+.brand {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-weight: 700;
+  font-size: 13px;
+  color: var(--muted);
+}
+.brand-mark {
+  width: 24px;
+  height: 24px;
+  border-radius: 7px;
+  background: var(--accent);
+  color: #fff;
+  display: grid;
+  place-items: center;
+  font-size: 13px;
+}
+.pill-tag {
+  font-size: 11px;
+  font-weight: 700;
+  padding: 3px 9px;
+  border-radius: 999px;
+  background: var(--purple-soft);
+  color: var(--purple);
+}
+.actions { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+.btn {
+  appearance: none;
+  border: 1px solid var(--line);
+  background: var(--surface);
+  color: var(--ink);
+  font: 600 12.5px/1 inherit;
+  padding: 8px 12px;
+  border-radius: 9px;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.btn:hover { border-color: var(--accent); }
+.btn:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.btn.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+.btn.primary:hover { filter: brightness(1.08); }
+
+/* Hero Dashboard Strip */
+.hero {
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 18px;
+  padding: 20px 22px;
+  box-shadow: var(--shadow);
+  display: grid;
+  grid-template-columns: minmax(220px, 1.1fr) auto minmax(280px, 1.4fr);
+  gap: 20px;
+  align-items: center;
+}
+@media (max-width: 920px) {
+  .hero { grid-template-columns: 1fr; }
+}
+.hero-id { display: grid; gap: 6px; }
+.eyebrow {
+  font-size: 11.5px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.07em;
+  color: var(--muted);
+}
+.hero h1 { margin: 0; font-size: 24px; letter-spacing: -0.02em; line-height: 1.15; }
+.hero-meta { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 2px; }
+.meta-chip {
+  font-size: 12px;
+  font-weight: 600;
+  padding: 3px 9px;
+  border-radius: 7px;
+  background: var(--surface-alt);
+  color: var(--muted);
+}
+
+/* Score Gauge */
+.gauge-box {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: 10px 16px;
+  border-radius: 14px;
+  background: var(--surface-alt);
+  border: 1px solid var(--line);
+}
+.gauge-svg { width: 86px; height: 86px; flex: none; }
+.gauge-track { fill: none; stroke: var(--line-strong); stroke-width: 8; }
+.gauge-now { fill: none; stroke: var(--warn); stroke-width: 8; stroke-linecap: round; transition: stroke-dashoffset 0.35s ease; }
+.gauge-after { fill: none; stroke: var(--good); stroke-width: 8; stroke-linecap: round; opacity: 0.9; transition: stroke-dashoffset 0.35s ease; }
+.gauge-num { font-size: 20px; font-weight: 800; fill: var(--ink); text-anchor: middle; dominant-baseline: central; }
+.gauge-legend { display: grid; gap: 4px; font-size: 12.5px; }
+.gauge-row { display: flex; align-items: center; gap: 6px; font-weight: 700; }
+.dot { width: 8px; height: 8px; border-radius: 50%; flex: none; }
+.dot.warn { background: var(--warn); }
+.dot.good { background: var(--good); }
+.dot.bad { background: var(--bad); }
+.dot.accent { background: var(--accent); }
+.gauge-delta {
+  font-size: 11.5px;
+  font-weight: 800;
+  color: var(--good);
+  background: var(--good-soft);
+  padding: 2px 7px;
+  border-radius: 6px;
+  width: fit-content;
+}
+
+/* Delta Metrics */
+.deltas {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 10px;
+}
+.delta-card {
+  background: var(--surface-alt);
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  padding: 10px 12px;
+  display: grid;
+  gap: 6px;
+}
+.delta-top { display: flex; justify-content: space-between; align-items: center; font-size: 12px; font-weight: 700; color: var(--muted); }
+.delta-nums { display: flex; align-items: baseline; gap: 6px; font-size: 18px; font-weight: 800; }
+.delta-nums .old { color: var(--muted); font-size: 14px; text-decoration: line-through; }
+.delta-nums .arrow { color: var(--muted); font-size: 13px; }
+.delta-nums .new.good { color: var(--good); }
+.delta-nums .new.warn { color: var(--warn); }
+.delta-nums .new.bad { color: var(--bad); }
+.bar-track { height: 5px; border-radius: 99px; background: var(--line); overflow: hidden; display: flex; }
+.bar-fill { height: 100%; border-radius: 99px; transition: width 0.3s ease; }
+
+/* Card Section */
+.panel {
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 18px;
+  padding: 18px 20px;
+  box-shadow: var(--shadow);
+  display: grid;
+  gap: 14px;
+}
+.panel-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+.panel-head h2 { margin: 0; font-size: 16.5px; letter-spacing: -0.01em; display: flex; align-items: center; gap: 8px; }
+.count-pill {
+  font-size: 11.5px;
+  font-weight: 800;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: var(--surface-alt);
+  color: var(--muted);
+}
+
+/* Segmented toggle */
+.segmented {
+  display: inline-flex;
+  background: var(--surface-alt);
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  padding: 3px;
+  gap: 2px;
+}
+.segmented button {
+  appearance: none;
+  border: 0;
+  background: transparent;
+  color: var(--muted);
+  font: 700 12px/1.2 inherit;
+  padding: 6px 11px;
+  border-radius: 7px;
+  cursor: pointer;
+}
+.segmented button[aria-pressed="true"] {
+  background: var(--surface);
+  color: var(--ink);
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.12);
+}
+
+/* Map Views */
+.compare-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 14px;
+}
+@media (max-width: 960px) {
+  .compare-grid { grid-template-columns: 1fr; }
+}
+.single-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 260px;
+  gap: 14px;
+  align-items: start;
+}
+@media (max-width: 860px) {
+  .single-grid { grid-template-columns: 1fr; }
+}
+.map-frame {
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  background: var(--surface-alt);
+  overflow: hidden;
+  display: grid;
+}
+.map-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 9px 14px;
+  background: var(--surface);
+  border-bottom: 1px solid var(--line);
+  font-size: 12px;
+  font-weight: 700;
+}
+.map-tag {
+  font-size: 11px;
+  font-weight: 800;
+  padding: 2px 8px;
+  border-radius: 999px;
+}
+.map-tag.bad { background: var(--bad-soft); color: var(--bad); }
+.map-tag.good { background: var(--good-soft); color: var(--good); }
+
+.legend-strip {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 14px;
+  font-size: 11.5px;
+  color: var(--muted);
+  font-weight: 600;
+}
+.lg { display: inline-flex; align-items: center; gap: 5px; }
+.lg-box { width: 10px; height: 10px; border-radius: 3px; border: 1.5px solid var(--line-strong); }
+.lg-box.clean { border-color: var(--good); background: var(--good-soft); }
+.lg-box.wrapper { border-color: var(--warn); background: var(--warn-soft); border-style: dashed; }
+.lg-box.issue { border-color: var(--bad); background: var(--bad-soft); }
+.lg-line { width: 18px; border-top: 2px solid var(--muted); }
+.lg-line.cycle { border-top: 2.5px dashed var(--bad); }
+.lg-line.git { border-top: 2.5px dotted var(--warn); }
+
+svg.arch-svg { width: 100%; height: auto; display: block; }
+.lane-bg { fill: var(--surface); opacity: 0.45; rx: 10; }
+.lane-label { font-size: 10px; font-weight: 800; text-transform: uppercase; letter-spacing: 0.08em; fill: var(--muted); }
+.node-g { cursor: pointer; transition: opacity 0.15s; }
+.node-rect { rx: 10; ry: 10; fill: var(--surface); stroke: var(--line-strong); stroke-width: 1.6; }
+.node-g.st-clean .node-rect { stroke: var(--good); fill: var(--good-soft); }
+.node-g.st-wrapper .node-rect { stroke: var(--warn); fill: var(--warn-soft); stroke-dasharray: 5 3; }
+.node-g.st-issue .node-rect { stroke: var(--bad); fill: var(--bad-soft); }
+.node-g.selected .node-rect { stroke: var(--accent); stroke-width: 2.8; }
+.node-g.dimmed { opacity: 0.25; }
+.node-name { font-size: 12.5px; font-weight: 800; fill: var(--ink); }
+.node-sub { font-size: 10.5px; font-weight: 600; fill: var(--muted); }
+.node-badge-bg { rx: 5; fill: var(--surface); opacity: 0.9; }
+.node-badge-txt { font-size: 9.5px; font-weight: 800; fill: var(--muted); }
+.edge { fill: none; stroke: var(--muted); stroke-width: 1.6; opacity: 0.65; transition: opacity 0.15s; }
+.edge.cycle { stroke: var(--bad); stroke-width: 2.3; stroke-dasharray: 6 4; opacity: 0.95; }
+.edge.git { stroke: var(--warn); stroke-width: 2.3; stroke-dasharray: 2 4; opacity: 0.9; }
+.edge.dimmed { opacity: 0.12; }
+.edge.active { opacity: 1; stroke-width: 2.6; }
+
+/* Compact Visual Inspector */
+.inspector {
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  padding: 14px;
+  background: var(--surface-alt);
+  display: grid;
+  gap: 12px;
+}
+.insp-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.insp-head code { font-size: 14px; font-weight: 800; }
+.meter-row { display: grid; gap: 4px; font-size: 11.5px; font-weight: 700; color: var(--muted); }
+.meter-scale { display: flex; justify-content: space-between; font-size: 10px; }
+.meter-bar { position: relative; height: 8px; border-radius: 99px; background: linear-gradient(90deg, var(--good), var(--warn), var(--accent)); }
+.meter-pin {
+  position: absolute;
+  top: -3px;
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  background: var(--surface);
+  border: 3px solid var(--ink);
+  transform: translateX(-50%);
+}
+.mini-stats { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; text-align: center; }
+.mini-stat { background: var(--surface); border: 1px solid var(--line); border-radius: 9px; padding: 7px 4px; }
+.mini-stat span { display: block; font-size: 10px; font-weight: 700; color: var(--muted); text-transform: uppercase; }
+.mini-stat strong { font-size: 16px; }
+.chips { display: flex; flex-wrap: wrap; gap: 5px; }
+.chip {
+  font-size: 11px;
+  font-weight: 700;
+  padding: 3px 8px;
+  border-radius: 999px;
+  background: var(--surface);
+  border: 1px solid var(--line);
+}
+
+/* Visual Cuts Grid (Unified Issues + Recommendations) */
+.cuts-grid {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 12px;
+}
+@media (max-width: 860px) {
+  .cuts-grid { grid-template-columns: 1fr; }
+}
+.cut-card {
+  border: 1.5px solid var(--line);
+  border-radius: 14px;
+  padding: 14px 16px;
+  background: var(--surface);
+  display: grid;
+  gap: 10px;
+  transition: border-color 0.15s, background 0.15s;
+}
+.cut-card.selected {
+  border-color: var(--accent);
+  background: color-mix(in srgb, var(--accent-soft) 28%, var(--surface));
+}
+.cut-top {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+}
+.cut-check { width: 18px; height: 18px; accent-color: var(--accent); cursor: pointer; flex: none; }
+.action-pill {
+  font-size: 11px;
+  font-weight: 800;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  padding: 3px 8px;
+  border-radius: 6px;
+}
+.action-pill.high { background: var(--bad-soft); color: var(--bad); }
+.action-pill.medium { background: var(--warn-soft); color: var(--warn); }
+.action-pill.low { background: var(--accent-soft); color: var(--accent); }
+.principle-tag {
+  font-size: 11px;
+  font-weight: 700;
+  padding: 3px 8px;
+  border-radius: 6px;
+  background: var(--purple-soft);
+  color: var(--purple);
+}
+.score-gain {
+  margin-left: auto;
+  font-size: 11.5px;
+  font-weight: 800;
+  color: var(--good);
+  background: var(--good-soft);
+  padding: 2px 8px;
+  border-radius: 999px;
+}
+.cut-title { margin: 0; font-size: 15px; font-weight: 800; cursor: pointer; }
+
+/* Inline Mini SVG Before->After inside each Cut Card */
+.mini-diagram {
+  background: var(--surface-alt);
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  padding: 6px;
+}
+.mini-diagram svg { width: 100%; height: auto; display: block; }
+.md-box { rx: 6; fill: var(--surface); stroke: var(--line-strong); stroke-width: 1.4; }
+.md-box.bad { stroke: var(--bad); fill: var(--bad-soft); }
+.md-box.warn { stroke: var(--warn); fill: var(--warn-soft); stroke-dasharray: 4 2; }
+.md-box.good { stroke: var(--good); fill: var(--good-soft); }
+.md-txt { font-size: 10.5px; font-weight: 800; fill: var(--ink); text-anchor: middle; dominant-baseline: central; }
+.md-arr { stroke: var(--muted); stroke-width: 1.6; fill: none; }
+.md-arr.bad { stroke: var(--bad); stroke-dasharray: 4 2; }
+.md-arr.warn { stroke: var(--warn); stroke-dasharray: 2 3; }
+.md-arr.good { stroke: var(--good); }
+.md-big-arrow { font-size: 18px; font-weight: 900; fill: var(--accent); text-anchor: middle; dominant-baseline: central; }
+
+.cut-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+  font-size: 12px;
+  color: var(--muted);
+}
+.cut-details { font-size: 12px; color: var(--muted); }
+.cut-details summary { cursor: pointer; font-weight: 700; color: var(--accent); list-style: none; }
+.cut-details summary::-webkit-details-marker { display: none; }
+.cut-details-body {
+  margin-top: 8px;
+  padding: 9px 11px;
+  border-radius: 9px;
+  background: var(--surface-alt);
+  display: grid;
+  gap: 5px;
+}
+
+/* Bottom 2-col: Reuse Quadrant + Quick Pipeline */
+.bottom-grid {
+  display: grid;
+  grid-template-columns: 1.35fr 1fr;
+  gap: 16px;
+}
+@media (max-width: 900px) {
+  .bottom-grid { grid-template-columns: 1fr; }
+}
+.quad-svg { width: 100%; height: auto; display: block; }
+.q-rect { rx: 10; opacity: 0.72; }
+.q-title { font-size: 11px; font-weight: 800; text-transform: uppercase; letter-spacing: 0.05em; }
+.q-axis { font-size: 10.5px; font-weight: 700; fill: var(--muted); }
+.q-dot { stroke: var(--surface); stroke-width: 2; }
+.q-label { font-size: 11px; font-weight: 800; fill: var(--ink); }
+
+/* Handoff visual pipeline */
+.pipe { display: grid; gap: 10px; align-content: start; }
+.pipe-step {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 11px 13px;
+  border-radius: 12px;
+  background: var(--surface-alt);
+  border: 1px solid var(--line);
+}
+.pipe-num {
+  width: 28px;
+  height: 28px;
+  border-radius: 50%;
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-weight: 800;
+  font-size: 13px;
+  display: grid;
+  place-items: center;
+  flex: none;
+}
+.pipe-step strong { display: block; font-size: 13.5px; }
+.pipe-step span { font-size: 12px; color: var(--muted); }
+
+/* Sticky Handoff Bar */
+.bar {
+  position: fixed;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  background: var(--surface);
+  border-top: 1px solid var(--line-strong);
+  box-shadow: 0 -4px 20px rgba(15, 23, 42, 0.09);
+  padding: 11px 18px;
+  z-index: 20;
+}
+.bar-inner {
+  max-width: 1240px;
+  margin: 0 auto;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+.bar-stat { display: flex; align-items: center; gap: 10px; font-size: 13px; font-weight: 700; }
+.bar-score {
+  padding: 4px 10px;
+  border-radius: 8px;
+  background: var(--good-soft);
+  color: var(--good);
+  font-weight: 800;
+}
+.prompt-box {
+  max-width: 1240px;
+  margin: 10px auto 0;
+  background: var(--code-bg);
+  color: var(--code-ink);
+  padding: 10px 12px;
+  border-radius: 9px;
+  white-space: pre-wrap;
+}
+
+@media print {
+  .bar, .actions, .segmented { display: none !important; }
+  main { padding-bottom: 20px; }
+}
+</style>
+</head>
+<body>
+<main>
+  <div class="topbar">
+    <div class="brand">
+      <span class="brand-mark" aria-hidden="true">◈</span>
+      <span>architecture-simplifier</span>
+      <span class="pill-tag" id="sample-pill">Illustrative Sample</span>
+    </div>
+    <div class="actions">
+      <button class="btn" id="theme-btn" type="button">◐ Theme</button>
+      <button class="btn" id="print-btn" type="button">⎙ Print</button>
+    </div>
+  </div>
+
+  <!-- 1. Visual Hero + Score Gauge + Live Before/After Deltas -->
+  <header class="hero" id="hero"></header>
+
+  <!-- 2. Visual Architecture Map (Side-by-Side Before vs. After by default) -->
+  <section class="panel" aria-labelledby="map-title">
+    <div class="panel-head">
+      <h2 id="map-title">Architecture Map <span class="count-pill" id="map-pill">7 → 5 modules</span></h2>
+      <div class="segmented" role="group" aria-label="Map view">
+        <button type="button" id="v-compare" aria-pressed="true">Before vs. After</button>
+        <button type="button" id="v-current" aria-pressed="false">Inspect Current</button>
+        <button type="button" id="v-proposed" aria-pressed="false">Inspect Proposed</button>
+      </div>
+    </div>
+
+    <div class="legend-strip" aria-label="Legend">
+      <span class="lg"><span class="lg-box clean"></span>Clean</span>
+      <span class="lg"><span class="lg-box wrapper"></span>Thin wrapper</span>
+      <span class="lg"><span class="lg-box issue"></span>Cycle / Hub</span>
+      <span class="lg"><span class="lg-line"></span>Import</span>
+      <span class="lg"><span class="lg-line cycle"></span>Cycle</span>
+      <span class="lg"><span class="lg-line git"></span>Git co-change</span>
+    </div>
+
+    <!-- Side-by-side mode -->
+    <div class="compare-grid" id="compare-view">
+      <div class="map-frame">
+        <div class="map-bar"><span>Current</span><span class="map-tag bad" id="before-tag"></span></div>
+        <svg class="arch-svg" id="svg-before" viewBox="0 0 640 310" role="img" aria-label="Current architecture"></svg>
+      </div>
+      <div class="map-frame">
+        <div class="map-bar"><span>After Approved Cuts</span><span class="map-tag good" id="after-tag">5 modules · 0 cycles · 0 wrappers</span></div>
+        <svg class="arch-svg" id="svg-after" viewBox="0 0 640 310" role="img" aria-label="Proposed architecture"></svg>
+      </div>
+    </div>
+
+    <!-- Interactive single inspect mode -->
+    <div class="single-grid" id="single-view" hidden>
+      <div class="map-frame">
+        <div class="map-bar"><span id="single-label">Current</span><span class="count-pill">Click a module</span></div>
+        <svg class="arch-svg" id="svg-single" viewBox="0 0 640 310" role="img" aria-label="Interactive architecture map"></svg>
+      </div>
+      <aside class="inspector" id="inspector" aria-live="polite"></aside>
+    </div>
+  </section>
+
+  <!-- 3. Unified Visual Cuts (Issues + Recommendations in one visual card grid) -->
+  <section class="panel" aria-labelledby="cuts-title">
+    <div class="panel-head">
+      <h2 id="cuts-title">Simplification Cuts <span class="count-pill" id="cuts-pill">4 cuts</span></h2>
+      <div class="actions">
+        <button class="btn" id="all-btn" type="button">Select all</button>
+        <button class="btn" id="none-btn" type="button">Clear</button>
+      </div>
+    </div>
+    <div class="cuts-grid" id="cuts-grid"></div>
+  </section>
+
+  <!-- 4. Visual Reuse Quadrant + code-discipline Handoff Pipeline -->
+  <div class="bottom-grid">
+    <section class="panel" aria-labelledby="reuse-title">
+      <div class="panel-head">
+        <h2 id="reuse-title">Reuse Quadrant</h2>
+        <span class="count-pill">DRY · AHA · CRP · Rule of 3</span>
+      </div>
+      <svg class="quad-svg" id="quad-svg" viewBox="0 0 540 275" role="img" aria-label="Reuse decision quadrant"></svg>
+    </section>
+
+    <section class="panel" aria-labelledby="pipe-title">
+      <div class="panel-head">
+        <h2 id="pipe-title">Safe Refactor Loop</h2>
+        <span class="count-pill">via code-discipline</span>
+      </div>
+      <div class="pipe">
+        <div class="pipe-step"><span class="pipe-num">1</span><div><strong>Approve cuts</strong><span>Pick the cuts you want above</span></div></div>
+        <div class="pipe-step"><span class="pipe-num">2</span><div><strong>Pin behavior</strong><span>Tests lock outputs before edits</span></div></div>
+        <div class="pipe-step"><span class="pipe-num">3</span><div><strong>Simplify one cut</strong><span>Structure only, zero feature mix</span></div></div>
+        <div class="pipe-step"><span class="pipe-num">4</span><div><strong>Pass 11 gates &amp; commit</strong><span>Green quality loop per cut</span></div></div>
+      </div>
+    </section>
+  </div>
+</main>
+
+<div class="bar" role="region" aria-label="Refactor handoff">
+  <div class="bar-inner">
+    <div class="bar-stat">
+      <span id="bar-count"></span>
+      <span class="bar-score" id="bar-score"></span>
+    </div>
+    <div class="actions">
+      <button class="btn" id="preview-btn" type="button">Preview prompt</button>
+      <button class="btn primary" id="copy-btn" type="button">Copy approved plan</button>
+    </div>
+  </div>
+  <pre class="prompt-box" id="prompt-box" hidden></pre>
+</div>
+
+<script id="report-data" type="application/json">
+{
+  "illustrative": true,
+  "project": "acme-billing-api",
+  "mode": "Codebase Audit",
+  "scope": "src/ · 42 files",
+  "baseScore": 54,
+  "metrics": {
+    "modules": { "now": 7, "max": 8 },
+    "cycles": { "now": 1, "max": 3 },
+    "wrappers": { "now": 2, "max": 4 },
+    "couplingPct": { "now": 78, "max": 100 }
+  },
+  "graphs": {
+    "current": {
+      "lanes": [
+        { "label": "Entry", "x": 10, "w": 135 },
+        { "label": "Wrappers", "x": 158, "w": 148 },
+        { "label": "Domains", "x": 319, "w": 150 },
+        { "label": "Shared / IO", "x": 482, "w": 148 }
+      ],
+      "nodes": [
+        { "id": "api", "name": "api/", "role": "HTTP", "files": 6, "status": "clean", "x": 20, "y": 115 },
+        { "id": "order-svc", "name": "order_svc/", "role": "Wrapper", "files": 3, "status": "wrapper", "x": 170, "y": 46 },
+        { "id": "bill-svc", "name": "bill_facade/", "role": "Wrapper", "files": 2, "status": "wrapper", "x": 170, "y": 184 },
+        { "id": "orders", "name": "orders/", "role": "Domain", "files": 9, "status": "issue", "x": 332, "y": 46 },
+        { "id": "billing", "name": "billing/", "role": "Domain", "files": 11, "status": "issue", "x": 332, "y": 184 },
+        { "id": "utils", "name": "utils/", "role": "Grab-bag", "files": 7, "status": "issue", "x": 494, "y": 46 },
+        { "id": "db", "name": "db/", "role": "Postgres", "files": 4, "status": "clean", "x": 494, "y": 184 }
+      ],
+      "edges": [
+        { "from": "api", "to": "order-svc", "kind": "import" },
+        { "from": "api", "to": "bill-svc", "kind": "import" },
+        { "from": "order-svc", "to": "orders", "kind": "import" },
+        { "from": "bill-svc", "to": "billing", "kind": "import" },
+        { "from": "orders", "to": "billing", "kind": "cycle" },
+        { "from": "billing", "to": "orders", "kind": "cycle" },
+        { "from": "orders", "to": "utils", "kind": "import" },
+        { "from": "billing", "to": "utils", "kind": "import" },
+        { "from": "orders", "to": "db", "kind": "import" },
+        { "from": "billing", "to": "db", "kind": "import" },
+        { "from": "api", "to": "db", "kind": "git", "label": "78% co-change" }
+      ]
+    },
+    "proposed": {
+      "lanes": [
+        { "label": "Shell", "x": 16, "w": 175 },
+        { "label": "Feature Slices", "x": 212, "w": 200 },
+        { "label": "Pure Core & Storage", "x": 434, "w": 190 }
+      ],
+      "nodes": [
+        { "id": "api", "name": "api/", "role": "HTTP Shell", "files": 6, "status": "clean", "x": 40, "y": 115 },
+        { "id": "orders", "name": "orders/", "role": "Order Slice", "files": 9, "status": "clean", "x": 248, "y": 48 },
+        { "id": "billing", "name": "billing/", "role": "Billing Slice", "files": 9, "status": "clean", "x": 248, "y": 182 },
+        { "id": "pricing", "name": "pricing/", "role": "Pure Core", "files": 4, "status": "clean", "x": 465, "y": 48 },
+        { "id": "db", "name": "db/", "role": "Postgres", "files": 4, "status": "clean", "x": 465, "y": 182 }
+      ],
+      "edges": [
+        { "from": "api", "to": "orders", "kind": "import" },
+        { "from": "api", "to": "billing", "kind": "import" },
+        { "from": "orders", "to": "pricing", "kind": "import" },
+        { "from": "billing", "to": "pricing", "kind": "import" },
+        { "from": "orders", "to": "db", "kind": "import" },
+        { "from": "billing", "to": "db", "kind": "import" }
+      ]
+    }
+  },
+  "cuts": [
+    {
+      "id": "C1",
+      "selected": true,
+      "severity": "medium",
+      "action": "Delete Wrappers",
+      "principle": "Deep Modules",
+      "scoreGain": 10,
+      "delta": { "modules": -2, "wrappers": -2 },
+      "title": "Remove pass-through service wrappers",
+      "stat": "5 files · 92% forwarding",
+      "risk": "Low risk",
+      "nodes": ["order-svc", "bill-svc"],
+      "diagram": "wrapper",
+      "fence": "Confirm no external package imports order_svc/ or bill_facade/.",
+      "handoff": "Pin route tests → delete 5 files → run code-discipline → commit."
+    },
+    {
+      "id": "C2",
+      "selected": true,
+      "severity": "high",
+      "action": "Break Cycle",
+      "principle": "ADP · Acyclic",
+      "scoreGain": 14,
+      "delta": { "cycles": -1, "modules": 1 },
+      "title": "Extract pure pricing/ core",
+      "stat": "orders/ ⇄ billing/ cycle",
+      "risk": "Low risk",
+      "nodes": ["orders", "billing"],
+      "diagram": "cycle",
+      "fence": "Check if invoices need live order state or a line-item snapshot.",
+      "handoff": "Add pure pricing/ tests → move tax & totals → verify 0 cycles → commit."
+    },
+    {
+      "id": "C3",
+      "selected": true,
+      "severity": "medium",
+      "action": "Split Grab-Bag",
+      "principle": "AHA · CRP",
+      "scoreGain": 8,
+      "delta": { "modules": -1 },
+      "title": "Inline 4-flag formatter & dissolve utils/",
+      "stat": "7 files · 4 boolean flags",
+      "risk": "Low risk",
+      "nodes": ["utils"],
+      "diagram": "bag",
+      "fence": "Check if any CLI script imports common/utils/ directly.",
+      "handoff": "Pin outputs → inline per caller → delete utils/ → quality gates → commit."
+    },
+    {
+      "id": "C4",
+      "selected": false,
+      "severity": "low",
+      "action": "Isolate Boundary",
+      "principle": "Git Coupling",
+      "scoreGain": 6,
+      "delta": { "couplingPct": -78 },
+      "title": "Return typed records from db/",
+      "stat": "78% git co-change (14/18 commits)",
+      "risk": "Med risk",
+      "nodes": ["api", "db"],
+      "diagram": "boundary",
+      "fence": "Check if an OpenAPI spec pins exact JSON field names.",
+      "handoff": "Pin API responses → map rows in db/ → full ship report → commit."
+    }
+  ],
+  "reuse": [
+    { "name": "Tax & money", "x": 0.78, "y": 0.76, "quad": "dry" },
+    { "name": "CSV vs Invoice fmt", "x": 0.24, "y": 0.74, "quad": "aha" },
+    { "name": "Pagination", "x": 0.74, "y": 0.26, "quad": "rule3" },
+    { "name": "Stripe retry", "x": 0.26, "y": 0.28, "quad": "crp" }
+  ]
+}
+</script>
+
+<script>
+(function () {
+  const data = JSON.parse(document.getElementById("report-data").textContent);
+  const $ = (id) => document.getElementById(id);
+  const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+
+  let mapMode = "compare";
+  let selectedNode = "orders";
+  let hoverNodes = null;
+
+  if (!data.illustrative) $("sample-pill").hidden = true;
+  $("theme-btn").addEventListener("click", () => {
+    const r = document.documentElement;
+    const dark = r.dataset.theme === "dark" || (!r.dataset.theme && matchMedia("(prefers-color-scheme:dark)").matches);
+    r.dataset.theme = dark ? "light" : "dark";
+  });
+  $("print-btn").addEventListener("click", () => print());
+
+  function projected() {
+    const picked = data.cuts.filter((c) => c.selected);
+    const score = Math.min(100, data.baseScore + picked.reduce((a, c) => a + c.scoreGain, 0));
+    const m = {
+      modules: data.metrics.modules.now,
+      cycles: data.metrics.cycles.now,
+      wrappers: data.metrics.wrappers.now,
+      couplingPct: data.metrics.couplingPct.now
+    };
+    picked.forEach((c) => {
+      Object.entries(c.delta || {}).forEach(([k, v]) => { m[k] = Math.max(0, m[k] + v); });
+    });
+    return { picked, score, m };
+  }
+
+  function renderHero() {
+    const { score, m } = projected();
+    const circ = 2 * Math.PI * 34;
+    const offNow = circ * (1 - data.baseScore / 100);
+    const offAfter = circ * (1 - score / 100);
+    const gain = score - data.baseScore;
+
+    const deltaCard = (label, now, after, max, unit = "") => {
+      const pct = Math.min(100, (after / max) * 100);
+      const tone = after === 0 || after < now ? "good" : (now > 0 && label !== "Modules" ? "warn" : "good");
+      const fill = tone === "good" ? "var(--good)" : "var(--warn)";
+      return `
+        <div class="delta-card">
+          <div class="delta-top"><span>${label}</span></div>
+          <div class="delta-nums">
+            <span class="old">${now}${unit}</span>
+            <span class="arrow">→</span>
+            <span class="new ${tone}">${after}${unit}</span>
+          </div>
+          <div class="bar-track"><div class="bar-fill" style="width:${Math.max(after > 0 ? 10 : 0, pct)}%;background:${fill}"></div></div>
+        </div>
+      `;
+    };
+
+    $("hero").innerHTML = `
+      <div class="hero-id">
+        <span class="eyebrow">${esc(data.mode)}</span>
+        <h1>${esc(data.project)}</h1>
+        <div class="hero-meta">
+          <span class="meta-chip">${esc(data.scope)}</span>
+          <span class="meta-chip">${m.modules} modules after cuts</span>
+        </div>
+      </div>
+      <div class="gauge-box">
+        <svg class="gauge-svg" viewBox="0 0 86 86" role="img" aria-label="Architecture score ${data.baseScore} to ${score}">
+          <g transform="rotate(-90 43 43)">
+            <circle class="gauge-track" cx="43" cy="43" r="34" />
+            <circle class="gauge-after" cx="43" cy="43" r="34" stroke-dasharray="${circ.toFixed(1)}" stroke-dashoffset="${offAfter.toFixed(1)}" />
+            <circle class="gauge-now" cx="43" cy="43" r="34" stroke-dasharray="${circ.toFixed(1)}" stroke-dashoffset="${offNow.toFixed(1)}" />
+          </g>
+          <text class="gauge-num" x="43" y="43">${score}</text>
+        </svg>
+        <div class="gauge-legend">
+          <div class="gauge-row"><span class="dot warn"></span>Now: ${data.baseScore}</div>
+          <div class="gauge-row"><span class="dot good"></span>After: ${score}</div>
+          <span class="gauge-delta">${gain > 0 ? `+${gain} pts` : "No cuts selected"}</span>
+        </div>
+      </div>
+      <div class="deltas">
+        ${deltaCard("Modules", data.metrics.modules.now, m.modules, data.metrics.modules.max)}
+        ${deltaCard("Cycles", data.metrics.cycles.now, m.cycles, data.metrics.cycles.max)}
+        ${deltaCard("Wrappers", data.metrics.wrappers.now, m.wrappers, data.metrics.wrappers.max)}
+        ${deltaCard("Git Coupling", data.metrics.couplingPct.now, m.couplingPct, 100, "%")}
+      </div>
+    `;
+    $("map-pill").textContent = `${data.metrics.modules.now} → ${m.modules} modules`;
+    $("before-tag").textContent = `${data.metrics.modules.now} modules · ${data.metrics.cycles.now} cycles · ${data.metrics.wrappers.now} wrappers`;
+    $("after-tag").textContent = `${m.modules} modules · ${m.cycles} cycles · ${m.wrappers} wrappers`;
+  }
+
+  function statsFor(graph, id) {
+    const dep = graph.edges.filter((e) => e.kind !== "git");
+    const inc = dep.filter((e) => e.to === id).map((e) => e.from);
+    const out = dep.filter((e) => e.from === id).map((e) => e.to);
+    const git = graph.edges.filter((e) => e.kind === "git" && (e.from === id || e.to === id))
+      .map((e) => (e.from === id ? e.to : e.from));
+    const inst = inc.length + out.length === 0 ? 0 : out.length / (inc.length + out.length);
+    return { inc, out, git, inst };
+  }
+
+  function drawGraph(svgEl, graph, interactive, focusSet) {
+    const W = 122, H = 56;
+    const svgH = graph.height || 310;
+    svgEl.setAttribute("viewBox", `0 0 640 ${svgH}`);
+    const byId = new Map(graph.nodes.map((n) => [n.id, n]));
+    const activeSet = focusSet || (interactive && selectedNode ? new Set([selectedNode]) : null);
+    const neighbors = new Set(activeSet || []);
+    if (activeSet) {
+      graph.edges.forEach((e) => {
+        if (activeSet.has(e.from)) neighbors.add(e.to);
+        if (activeSet.has(e.to)) neighbors.add(e.from);
+      });
+    }
+
+    const uid = svgEl.id;
+    const defs = `<defs>
+      <marker id="${uid}-m" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="5.5" markerHeight="5.5" orient="auto-start-reverse"><path d="M0 1 L10 5 L0 9 z" fill="var(--muted)"/></marker>
+      <marker id="${uid}-b" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="5.5" markerHeight="5.5" orient="auto-start-reverse"><path d="M0 1 L10 5 L0 9 z" fill="var(--bad)"/></marker>
+      <marker id="${uid}-w" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="5.5" markerHeight="5.5" orient="auto-start-reverse"><path d="M0 1 L10 5 L0 9 z" fill="var(--warn)"/></marker>
+    </defs>`;
+
+    const lanes = (graph.lanes || []).map((l) => `
+      <rect class="lane-bg" x="${l.x}" y="12" width="${l.w}" height="${svgH - 24}" />
+      <text class="lane-label" x="${l.x + 10}" y="29">${esc(l.label)}</text>
+    `).join("");
+
+    const anchor = (box, tx, ty) => {
+      const cx = box.x + W / 2, cy = box.y + H / 2;
+      const vx = tx - cx, vy = ty - cy;
+      const s = Math.min(vx ? (W / 2) / Math.abs(vx) : 1e9, vy ? (H / 2) / Math.abs(vy) : 1e9);
+      return [cx + vx * s, cy + vy * s];
+    };
+
+    const edges = graph.edges.map((e) => {
+      const a = byId.get(e.from), b = byId.get(e.to);
+      if (!a || !b) return "";
+      const isAct = activeSet && (activeSet.has(e.from) || activeSet.has(e.to));
+      const cls = `edge ${e.kind} ${activeSet ? (isAct ? "active" : "dimmed") : ""}`;
+      const mk = e.kind === "cycle" ? `url(#${uid}-b)` : (e.kind === "git" ? `url(#${uid}-w)` : `url(#${uid}-m)`);
+
+      if (e.kind === "git") {
+        const sx = a.x + W / 2, sy = a.y + H, ex = b.x + W / 2, ey = b.y + H;
+        return `<path class="${cls}" d="M ${sx} ${sy} C ${sx} ${svgH - 16}, ${ex} ${svgH - 16}, ${ex} ${ey + 3}" marker-end="${mk}" />`;
+      }
+      const ax = a.x + W / 2, ay = a.y + H / 2, bx = b.x + W / 2, by = b.y + H / 2;
+      const dx = bx - ax, dy = by - ay, len = Math.hypot(dx, dy) || 1;
+      const curve = e.kind === "cycle" ? 24 : 0;
+      const mx = (ax + bx) / 2 + (-dy / len) * curve, my = (ay + by) / 2 + (dx / len) * curve;
+      const [x1, y1] = anchor(a, mx, my);
+      const [x2, y2] = anchor(b, mx, my);
+      return `<path class="${cls}" d="M ${x1.toFixed(1)} ${y1.toFixed(1)} Q ${mx.toFixed(1)} ${my.toFixed(1)} ${x2.toFixed(1)} ${y2.toFixed(1)}" marker-end="${mk}" />`;
+    }).join("");
+
+    const nodes = graph.nodes.map((n) => {
+      const sel = activeSet && activeSet.has(n.id);
+      const dim = activeSet && !neighbors.has(n.id);
+      return `
+        <g class="node-g st-${n.status} ${sel ? "selected" : ""} ${dim ? "dimmed" : ""}" data-id="${esc(n.id)}" ${interactive ? 'tabindex="0" role="button"' : ""}>
+          <rect class="node-rect" x="${n.x}" y="${n.y}" width="${W}" height="${H}" />
+          <text class="node-name" x="${n.x + 10}" y="${n.y + 22}">${esc(n.name)}</text>
+          <text class="node-sub" x="${n.x + 10}" y="${n.y + 40}">${esc(n.role)}</text>
+          <rect class="node-badge-bg" x="${n.x + W - 34}" y="${n.y + 9}" width="26" height="16" />
+          <text class="node-badge-txt" x="${n.x + W - 21}" y="${n.y + 20}" text-anchor="middle">${n.files}f</text>
+        </g>
+      `;
+    }).join("");
+
+    svgEl.innerHTML = defs + lanes + edges + nodes;
+
+    if (interactive) {
+      svgEl.querySelectorAll(".node-g").forEach((el) => {
+        const pick = () => { selectedNode = el.dataset.id; renderMaps(); };
+        el.addEventListener("click", pick);
+        el.addEventListener("keydown", (ev) => { if (ev.key === "Enter" || ev.key === " ") { ev.preventDefault(); pick(); } });
+      });
+    }
+  }
+
+  function renderInspector(graph) {
+    const node = graph.nodes.find((n) => n.id === selectedNode) || graph.nodes[0];
+    if (!node) return;
+    selectedNode = node.id;
+    const s = statsFor(graph, node.id);
+    const pct = Math.round(s.inst * 100);
+    $("inspector").innerHTML = `
+      <div class="insp-head">
+        <code>${esc(node.name)}</code>
+        <span class="chip">${esc(node.role)}</span>
+      </div>
+      <div class="mini-stats">
+        <div class="mini-stat"><span>Files</span><strong>${node.files}</strong></div>
+        <div class="mini-stat"><span>In</span><strong>${s.inc.length}</strong></div>
+        <div class="mini-stat"><span>Out</span><strong>${s.out.length}</strong></div>
+      </div>
+      <div class="meter-row">
+        <span>Instability · ${s.inst.toFixed(2)}</span>
+        <div class="meter-bar"><div class="meter-pin" style="left:${pct}%"></div></div>
+        <div class="meter-scale"><span>0 Stable</span><span>1 Volatile</span></div>
+      </div>
+      <div class="meter-row">
+        <span>Callers</span>
+        <div class="chips">${s.inc.length ? s.inc.map((x) => `<span class="chip">${esc(x)}</span>`).join("") : '<span class="chip">Entry</span>'}</div>
+      </div>
+      <div class="meter-row">
+        <span>Imports</span>
+        <div class="chips">${s.out.length ? s.out.map((x) => `<span class="chip">${esc(x)}</span>`).join("") : '<span class="chip">Leaf</span>'}</div>
+      </div>
+      ${s.git.length ? `<div class="meter-row"><span>Git co-change</span><div class="chips">${s.git.map((x) => `<span class="chip">${esc(x)} · 78%</span>`).join("")}</div></div>` : ""}
+    `;
+  }
+
+  function renderMaps() {
+    $("v-compare").setAttribute("aria-pressed", String(mapMode === "compare"));
+    $("v-current").setAttribute("aria-pressed", String(mapMode === "current"));
+    $("v-proposed").setAttribute("aria-pressed", String(mapMode === "proposed"));
+    $("compare-view").hidden = mapMode !== "compare";
+    $("single-view").hidden = mapMode === "compare";
+
+    if (mapMode === "compare") {
+      drawGraph($("svg-before"), data.graphs.current, false, hoverNodes);
+      drawGraph($("svg-after"), data.graphs.proposed, false, null);
+    } else {
+      const g = mapMode === "proposed" ? data.graphs.proposed : data.graphs.current;
+      $("single-label").textContent = mapMode === "proposed" ? "Proposed (Interactive)" : "Current (Interactive)";
+      if (!g.nodes.some((n) => n.id === selectedNode)) selectedNode = g.nodes[0].id;
+      drawGraph($("svg-single"), g, true, null);
+      renderInspector(g);
+    }
+  }
+
+  $("v-compare").addEventListener("click", () => { mapMode = "compare"; renderMaps(); });
+  $("v-current").addEventListener("click", () => { mapMode = "current"; renderMaps(); });
+  $("v-proposed").addEventListener("click", () => { mapMode = "proposed"; renderMaps(); });
+
+  function miniDiagramSVG(cut) {
+    const kind = cut.diagram;
+    const ns = cut.nodes || [];
+    const n0 = esc((ns[0] || "modA") + "/");
+    const n1 = esc((ns[1] || "modB") + "/");
+    if (kind === "wrapper") {
+      return `<svg viewBox="0 0 420 62" aria-hidden="true">
+        <rect class="md-box" x="6" y="16" width="54" height="30"/><text class="md-txt" x="33" y="31">caller</text>
+        <line class="md-arr" x1="60" y1="31" x2="78" y2="31"/>
+        <rect class="md-box warn" x="78" y="16" width="76" height="30"/><text class="md-txt" x="116" y="31">${n0}</text>
+        <line class="md-arr" x1="154" y1="31" x2="170" y2="31"/>
+        <rect class="md-box" x="170" y="16" width="56" height="30"/><text class="md-txt" x="198" y="31">target</text>
+        <text class="md-big-arrow" x="248" y="31">→</text>
+        <rect class="md-box good" x="268" y="16" width="58" height="30"/><text class="md-txt" x="297" y="31">caller</text>
+        <line class="md-arr good" x1="326" y1="31" x2="352" y2="31"/>
+        <rect class="md-box good" x="352" y="16" width="62" height="30"/><text class="md-txt" x="383" y="31">target</text>
+      </svg>`;
+    }
+    if (kind === "cycle") {
+      return `<svg viewBox="0 0 420 62" aria-hidden="true">
+        <rect class="md-box bad" x="10" y="16" width="80" height="30"/><text class="md-txt" x="50" y="31">${n0}</text>
+        <path class="md-arr bad" d="M 90 24 Q 112 10 134 24"/>
+        <path class="md-arr bad" d="M 134 38 Q 112 52 90 38"/>
+        <rect class="md-box bad" x="134" y="16" width="80" height="30"/><text class="md-txt" x="174" y="31">${n1}</text>
+        <text class="md-big-arrow" x="236" y="31">→</text>
+        <rect class="md-box good" x="256" y="4" width="72" height="23"/><text class="md-txt" x="292" y="15.5">${n0}</text>
+        <rect class="md-box good" x="256" y="35" width="72" height="23"/><text class="md-txt" x="292" y="46.5">${n1}</text>
+        <line class="md-arr good" x1="328" y1="16" x2="348" y2="28"/>
+        <line class="md-arr good" x1="328" y1="46" x2="348" y2="34"/>
+        <rect class="md-box good" x="348" y="16" width="66" height="30"/><text class="md-txt" x="381" y="31">core/</text>
+      </svg>`;
+    }
+    if (kind === "bag") {
+      return `<svg viewBox="0 0 420 62" aria-hidden="true">
+        <rect class="md-box bad" x="24" y="12" width="170" height="38"/><text class="md-txt" x="109" y="26">${n0}</text>
+        <text x="109" y="41" text-anchor="middle" font-size="9.5" fill="var(--muted)" font-weight="700">${esc(cut.stat)}</text>
+        <text class="md-big-arrow" x="220" y="31">→</text>
+        <rect class="md-box good" x="246" y="4" width="78" height="23"/><text class="md-txt" x="285" y="15.5">slice A</text>
+        <rect class="md-box good" x="246" y="35" width="78" height="23"/><text class="md-txt" x="285" y="46.5">slice B</text>
+        <rect class="md-box good" x="334" y="16" width="78" height="30"/><text class="md-txt" x="373" y="31">owners</text>
+      </svg>`;
+    }
+    return `<svg viewBox="0 0 420 62" aria-hidden="true">
+      <rect class="md-box" x="10" y="16" width="74" height="30"/><text class="md-txt" x="47" y="31">${n0}</text>
+      <line class="md-arr warn" x1="84" y1="31" x2="144" y2="31"/>
+      <text x="114" y="23" text-anchor="middle" font-size="9.5" fill="var(--warn)" font-weight="800">git link</text>
+      <rect class="md-box" x="144" y="16" width="74" height="30"/><text class="md-txt" x="181" y="31">${n1}</text>
+      <text class="md-big-arrow" x="236" y="31">→</text>
+      <rect class="md-box good" x="252" y="16" width="54" height="30"/><text class="md-txt" x="279" y="31">${n0}</text>
+      <line class="md-arr good" x1="306" y1="31" x2="318" y2="31"/>
+      <rect class="md-box good" x="318" y="16" width="40" height="30"/><text class="md-txt" x="338" y="31">dto</text>
+      <line class="md-arr good" x1="358" y1="31" x2="370" y2="31"/>
+      <rect class="md-box good" x="370" y="16" width="44" height="30"/><text class="md-txt" x="392" y="31">${n1}</text>
+    </svg>`;
+  }
+
+  function renderCuts() {
+    $("cuts-grid").innerHTML = data.cuts.map((c) => `
+      <article class="cut-card ${c.selected ? "selected" : ""}" data-cut="${esc(c.id)}">
+        <div class="cut-top">
+          <input class="cut-check" type="checkbox" id="c-${esc(c.id)}" data-id="${esc(c.id)}" ${c.selected ? "checked" : ""}>
+          <span class="action-pill ${esc(c.severity)}">${esc(c.action)}</span>
+          <span class="principle-tag">${esc(c.principle)}</span>
+          <span class="score-gain">+${c.scoreGain} pts</span>
+        </div>
+        <label class="cut-title" for="c-${esc(c.id)}">${esc(c.title)}</label>
+        <div class="mini-diagram">${miniDiagramSVG(c)}</div>
+        <div class="cut-foot">
+          <span><code>${esc(c.stat)}</code> · ${esc(c.risk)}</span>
+          <details class="cut-details">
+            <summary>Safety &amp; steps ▾</summary>
+            <div class="cut-details-body">
+              <div><strong>Verify first:</strong> ${esc(c.fence)}</div>
+              <div><strong>code-discipline:</strong> ${esc(c.handoff)}</div>
+            </div>
+          </details>
+        </div>
+      </article>
+    `).join("");
+
+    $("cuts-grid").querySelectorAll(".cut-check").forEach((chk) => {
+      chk.addEventListener("change", () => {
+        const cut = data.cuts.find((x) => x.id === chk.dataset.id);
+        if (cut) cut.selected = chk.checked;
+        refreshAll();
+      });
+    });
+
+    $("cuts-grid").querySelectorAll(".cut-card").forEach((card) => {
+      const cut = data.cuts.find((x) => x.id === card.dataset.cut);
+      card.addEventListener("mouseenter", () => {
+        if (mapMode === "compare" && cut) { hoverNodes = new Set(cut.nodes); renderMaps(); }
+      });
+      card.addEventListener("mouseleave", () => {
+        if (hoverNodes) { hoverNodes = null; renderMaps(); }
+      });
+    });
+  }
+
+  function renderQuadrant() {
+    const svg = $("quad-svg");
+    const L = 44, T = 16, W = 476, H = 224, MX = L + W / 2, MY = T + H / 2;
+    const colors = { dry: "var(--good)", aha: "var(--bad)", rule3: "var(--accent)", crp: "var(--warn)" };
+    const dots = data.reuse.map((r) => {
+      const cx = L + r.x * W;
+      const cy = T + (1 - r.y) * H;
+      return `
+        <circle class="q-dot" cx="${cx.toFixed(1)}" cy="${cy.toFixed(1)}" r="7" fill="${colors[r.quad]}" />
+        <text class="q-label" x="${cx.toFixed(1)}" y="${(cy + 19).toFixed(1)}" text-anchor="middle">${esc(r.name)}</text>
+      `;
+    }).join("");
+
+    svg.innerHTML = `
+      <rect class="q-rect" x="${L}" y="${T}" width="${W / 2 - 4}" height="${H / 2 - 4}" fill="var(--bad-soft)" />
+      <rect class="q-rect" x="${MX + 4}" y="${T}" width="${W / 2 - 4}" height="${H / 2 - 4}" fill="var(--good-soft)" />
+      <rect class="q-rect" x="${L}" y="${MY + 4}" width="${W / 2 - 4}" height="${H / 2 - 4}" fill="var(--warn-soft)" />
+      <rect class="q-rect" x="${MX + 4}" y="${MY + 4}" width="${W / 2 - 4}" height="${H / 2 - 4}" fill="var(--accent-soft)" />
+
+      <text class="q-title" x="${L + 10}" y="${T + 18}" fill="var(--bad)">Inline / Split (AHA)</text>
+      <text class="q-title" x="${MX + 14}" y="${T + 18}" fill="var(--good)">Extract Now (DRY)</text>
+      <text class="q-title" x="${L + 10}" y="${MY + 22}" fill="var(--warn)">Move to Owner (CRP)</text>
+      <text class="q-title" x="${MX + 14}" y="${MY + 22}" fill="var(--accent)">Wait for 3rd Use</text>
+
+      <text class="q-axis" x="${L + W / 2}" y="${T + H + 22}" text-anchor="middle">Different domains ←  Shared business rule  → Same rule</text>
+      <text class="q-axis" x="15" y="${T + H / 2}" text-anchor="middle" transform="rotate(-90 15 ${T + H / 2})">Few uses ←  Reuse  → Many uses</text>
+      ${dots}
+    `;
+  }
+
+  function buildPrompt() {
+    const { picked } = projected();
+    if (!picked.length) return "Select one or more cuts above to build the refactor plan.";
+    return "Apply these approved cuts one at a time via code-discipline:\n" +
+      picked.map((c, i) => `${i + 1}. [${c.id}] ${c.title} (${c.action})`).join("\n") +
+      "\nFor each cut: pin tests, simplify structure only, pass all gates, commit.";
+  }
+
+  function renderBar() {
+    const { picked, score } = projected();
+    $("bar-count").textContent = `${picked.length} / ${data.cuts.length} cuts selected`;
+    $("bar-score").textContent = `Score ${data.baseScore} → ${score}`;
+    $("prompt-box").textContent = buildPrompt();
+  }
+
+  function refreshAll() {
+    renderHero();
+    renderCuts();
+    renderMaps();
+    renderBar();
+  }
+
+  $("all-btn").addEventListener("click", () => { data.cuts.forEach((c) => { c.selected = true; }); refreshAll(); });
+  $("none-btn").addEventListener("click", () => { data.cuts.forEach((c) => { c.selected = false; }); refreshAll(); });
+  $("preview-btn").addEventListener("click", () => {
+    const box = $("prompt-box");
+    box.hidden = !box.hidden;
+    $("preview-btn").textContent = box.hidden ? "Preview prompt" : "Hide prompt";
+  });
+  $("copy-btn").addEventListener("click", async () => {
+    try {
+      await navigator.clipboard.writeText(buildPrompt());
+      $("copy-btn").textContent = "Copied ✓";
+      setTimeout(() => { $("copy-btn").textContent = "Copy approved plan"; }, 1500);
+    } catch {
+      $("prompt-box").hidden = false;
+      $("copy-btn").textContent = "Shown below";
+      setTimeout(() => { $("copy-btn").textContent = "Copy approved plan"; }, 1500);
+    }
+  });
+
+  renderQuadrant();
+  refreshAll();
+})();
+</script>
+</body>
+</html>

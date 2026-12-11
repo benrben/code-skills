@@ -1,0 +1,326 @@
+"""Build ranked simplification cut cards from detected architectural smells."""
+
+from __future__ import annotations
+
+from collections import defaultdict
+
+from arch_layout import degrees, file_count
+from arch_scan import FolderSmell, ScanResult
+
+
+def build_all_cuts(
+    scan: ScanResult,
+    edges: list[tuple[str, str]],
+    weights: dict[tuple[str, str], int],
+    cycles: list[tuple[str, ...]],
+    wrappers: set[str],
+    bags: set[str],
+    god_mods: set[str],
+    hubs: set[str],
+    sdp: list[tuple[str, str, float, float]],
+    pain: list[tuple[str, float]],
+    git_top: tuple[str, str, int, int] | None,
+) -> list[dict[str, object]]:
+    """Build ordered simplification cuts with score gains and safety checks."""
+    cuts: list[dict[str, object]] = []
+    for group in cycles:
+        cuts.append(_cycle_cut(len(cuts) + 1, group, weights))
+    if wrappers:
+        cuts.append(_wrapper_cut(len(cuts) + 1, sorted(wrappers)))
+    for god in sorted(god_mods):
+        cuts.append(_god_cut(len(cuts) + 1, scan, god))
+    for bag in sorted(bags):
+        cuts.append(_bag_cut(len(cuts) + 1, scan, bag))
+    _append_coupling_cuts(cuts, edges, hubs, sdp, pain)
+    _append_smell_cuts(cuts, scan, git_top)
+    return cuts
+
+
+def _append_coupling_cuts(
+    cuts: list[dict[str, object]],
+    edges: list[tuple[str, str]],
+    hubs: set[str],
+    sdp: list[tuple[str, str, float, float]],
+    pain: list[tuple[str, float]],
+) -> None:
+    if hubs:
+        cuts.append(_hub_cut(len(cuts) + 1, sorted(hubs), edges))
+    if sdp:
+        cuts.append(_sdp_cut(len(cuts) + 1, sdp))
+    if pain:
+        cuts.append(_pain_cut(len(cuts) + 1, pain))
+
+
+def _append_smell_cuts(
+    cuts: list[dict[str, object]],
+    scan: ScanResult,
+    git_top: tuple[str, str, int, int] | None,
+) -> None:
+    crowded = [s for s in scan.folder_smells if s.kind == "crowded"]
+    if crowded:
+        cuts.append(_crowded_cut(len(cuts) + 1, crowded))
+    deep_total = sum(f.deep_imports for f in scan.files)
+    if deep_total >= 5:
+        cuts.append(_metric_smell_cut(len(cuts) + 1, scan, "deep_imports", deep_total))
+    flag_total = sum(f.flag_funcs for f in scan.files)
+    if flag_total >= 3:
+        cuts.append(_metric_smell_cut(len(cuts) + 1, scan, "flag_funcs", flag_total))
+    if git_top is not None:
+        cuts.append(_git_cut(len(cuts) + 1, git_top))
+
+
+def _weakest_cycle_edges(
+    group: tuple[str, ...], weights: dict[tuple[str, str], int]
+) -> list[tuple[str, str, int]]:
+    members = set(group)
+    internal = [
+        (src, dst, count)
+        for (src, dst), count in weights.items()
+        if src in members and dst in members
+    ]
+    return sorted(internal, key=lambda item: (item[2], item[0], item[1]))[:3]
+
+
+def _cycle_cut(
+    idx: int, group: tuple[str, ...], weights: dict[tuple[str, str], int]
+) -> dict[str, object]:
+    weakest = _weakest_cycle_edges(group, weights)
+    gain = min(40, 12 + len(group) * 2)
+    title = (
+        f"Break import cycle: {' <-> '.join(group)}"
+        if len(group) <= 3
+        else f"Break {len(group)}-module cycle (cut {weakest[0][0]} -> {weakest[0][1]} first)"
+    )
+    weak_text = ", ".join(f"{s}->{d} ({w}f)" for s, d, w in weakest)
+    return {
+        "id": f"C{idx}",
+        "selected": True,
+        "severity": "high",
+        "action": "Break Cycle",
+        "principle": "ADP · Acyclic",
+        "scoreGain": gain,
+        "delta": {"cycles": -1},
+        "title": title,
+        "stat": f"{len(group)} modules · weakest: {weak_text}",
+        "risk": "Low risk" if len(group) <= 3 else "Med risk",
+        "nodes": [weakest[0][0], weakest[0][1]] if weakest else list(group[:2]),
+        "diagram": "cycle",
+        "fence": f"Start with weakest edges: {weak_text}.",
+        "handoff": "Pin caller tests -> break weakest edge -> verify fewer SCCs -> commit.",
+    }
+
+
+def _wrapper_cut(idx: int, names: list[str]) -> dict[str, object]:
+    return {
+        "id": f"C{idx}",
+        "selected": True,
+        "severity": "medium",
+        "action": "Delete Wrappers",
+        "principle": "Deep Modules",
+        "scoreGain": min(14, len(names) * 7),
+        "delta": {"modules": -len(names), "wrappers": -len(names)},
+        "title": f"Remove pass-through wrapper: {', '.join(names)}",
+        "stat": f"{len(names)} wrapper module(s) >=65% forwarding",
+        "risk": "Low risk",
+        "nodes": names,
+        "diagram": "wrapper",
+        "fence": "Confirm no external package imports these wrapper modules.",
+        "handoff": "Pin caller tests -> inline wrapper -> run code-discipline -> commit.",
+    }
+
+
+def _god_cut(idx: int, scan: ScanResult, mod: str) -> dict[str, object]:
+    count = file_count(scan, mod)
+    pct = int(round((count / max(len(scan.files), 1)) * 100))
+    sub = f"{scan.source_root}/{mod}" if scan.source_root != "." else mod
+    return {
+        "id": f"C{idx}",
+        "selected": True,
+        "severity": "high",
+        "action": "Split Monolith",
+        "principle": "SRP · Slices",
+        "scoreGain": 12,
+        "delta": {},
+        "title": f"Audit & split dominant module {mod}/",
+        "stat": f"{count} files ({pct}% of codebase)",
+        "risk": "Med risk",
+        "nodes": [mod],
+        "diagram": "bag",
+        "fence": f"Run arch_analyze.py --src {sub} to inspect its internal slices first.",
+        "handoff": "Split by feature boundary -> pin tests -> run code-discipline -> commit.",
+    }
+
+
+def _bag_cut(idx: int, scan: ScanResult, bag: str) -> dict[str, object]:
+    return {
+        "id": f"C{idx}",
+        "selected": True,
+        "severity": "medium",
+        "action": "Split Grab-Bag",
+        "principle": "Screaming Arch · CRP",
+        "scoreGain": 8,
+        "delta": {"modules": -1},
+        "title": f"Dissolve grab-bag module {bag}/",
+        "stat": f"{file_count(scan, bag)} files in {bag}/",
+        "risk": "Low risk",
+        "nodes": [bag],
+        "diagram": "bag",
+        "fence": "Verify external scripts do not import this grab-bag directly.",
+        "handoff": "Move single-caller helpers to owners -> run code-discipline -> commit.",
+    }
+
+
+def _hub_cut(
+    idx: int, hubs: list[str], edges: list[tuple[str, str]]
+) -> dict[str, object]:
+    in_deg, out_deg = degrees(edges)
+    top = max(hubs, key=lambda m: out_deg[m] + in_deg[m])
+    return {
+        "id": f"C{idx}",
+        "selected": True,
+        "severity": "high",
+        "action": "Decouple Hubs",
+        "principle": "DIP · Low Coupling",
+        "scoreGain": 10,
+        "delta": {},
+        "title": f"Reduce coupling in {len(hubs)} god-hub module(s) (top: {top}/)",
+        "stat": f"{top}/ fan-in {in_deg[top]} · fan-out {out_deg[top]}",
+        "risk": "Med risk",
+        "nodes": hubs[:2],
+        "diagram": "bag",
+        "fence": "Keep a thin composition root; split orchestration logic by feature.",
+        "handoff": "Invert dependencies with narrow ports -> test -> code-discipline -> commit.",
+    }
+
+
+def _crowded_cut(idx: int, crowded: list[FolderSmell]) -> dict[str, object]:
+    top_names = [s.path for s in crowded[:3]]
+    return {
+        "id": f"C{idx}",
+        "selected": False,
+        "severity": "medium",
+        "action": "Split Folders",
+        "principle": "Screaming Arch · CCP",
+        "scoreGain": 6,
+        "delta": {},
+        "title": f"Split {len(crowded)} crowded flat folder(s) (>10 files)",
+        "stat": f"Top: {', '.join(top_names)}",
+        "risk": "Low risk",
+        "nodes": [top_names[0].split("/")[0]] if top_names else [],
+        "diagram": "bag",
+        "fence": "Move files in a commit separate from behavior changes.",
+        "handoff": "Group by sub-feature -> update imports -> run code-discipline -> commit.",
+    }
+
+
+def _sdp_cut(idx: int, sdp: list[tuple[str, str, float, float]]) -> dict[str, object]:
+    src, dst, i_src, i_dst = sdp[0]
+    return {
+        "id": f"C{idx}",
+        "selected": True,
+        "severity": "medium",
+        "action": "Invert Dependency",
+        "principle": "SDP · Stable Deps",
+        "scoreGain": 8,
+        "delta": {},
+        "title": f"Fix unstable dependency: {src}/ -> {dst}/",
+        "stat": f"{len(sdp)} SDP edge(s) · I({src})={i_src:.2f} -> I({dst})={i_dst:.2f}",
+        "risk": "Low risk",
+        "nodes": [src, dst],
+        "diagram": "boundary",
+        "fence": "Define a small Protocol/interface in the stable caller (DIP).",
+        "handoff": "Introduce port in stable module -> inject concrete impl -> commit.",
+    }
+
+
+def _pain_cut(idx: int, pain: list[tuple[str, float]]) -> dict[str, object]:
+    mod, dist = pain[0]
+    return {
+        "id": f"C{idx}",
+        "selected": False,
+        "severity": "medium",
+        "action": "Add Ports",
+        "principle": "SAP · Zone of Pain",
+        "scoreGain": 6,
+        "delta": {},
+        "title": f"Abstract rigid core {mod}/ (Zone of Pain, D={dist:.2f})",
+        "stat": f"{len(pain)} rigid stable module(s) with A=0",
+        "risk": "Med risk",
+        "nodes": [mod],
+        "diagram": "boundary",
+        "fence": "Pure value types (e.g. money/config) can stay concrete; abstract I/O hubs.",
+        "handoff": "Extract narrow Protocol -> migrate callers -> code-discipline -> commit.",
+    }
+
+
+def _top_offender_module(scan: ScanResult, attr: str) -> tuple[str, int]:
+    by_mod: dict[str, int] = defaultdict(int)
+    for item in scan.files:
+        by_mod[item.module] += int(getattr(item, attr))
+    top_mod = max(by_mod, key=lambda m: by_mod[m])
+    return top_mod, by_mod[top_mod]
+
+
+_SMELL_SPECS: dict[str, tuple[str, str, str, str, str, str, str]] = {
+    "deep_imports": (
+        "Hide Internals",
+        "Encapsulation · LoD",
+        "Stop {n} deep cross-module import(s) reaching inner files",
+        "Highest offender: {mod}/ ({c} deep imports)",
+        "boundary",
+        "Expose a clean public API in each module's entry file first.",
+        "Re-export public symbols -> route callers via entry -> commit.",
+    ),
+    "flag_funcs": (
+        "Split Flag Args",
+        "Clean Code · AHA",
+        "Split {n} function(s) with 2+ boolean mode flags",
+        "Most in {mod}/ ({c} functions)",
+        "bag",
+        "Check if callers pass fixed literals; replace flags with named functions.",
+        "Pin unit tests -> split by behavior -> run code-discipline -> commit.",
+    ),
+}
+
+
+def _metric_smell_cut(
+    idx: int, scan: ScanResult, attr: str, total: int
+) -> dict[str, object]:
+    top_mod, count = _top_offender_module(scan, attr)
+    action, principle, title_tpl, stat_tpl, diagram, fence, handoff = _SMELL_SPECS[attr]
+    return {
+        "id": f"C{idx}",
+        "selected": False,
+        "severity": "low",
+        "action": action,
+        "principle": principle,
+        "scoreGain": 5,
+        "delta": {},
+        "title": title_tpl.format(n=total),
+        "stat": stat_tpl.format(mod=top_mod, c=count),
+        "risk": "Low risk",
+        "nodes": [top_mod],
+        "diagram": diagram,
+        "fence": fence,
+        "handoff": handoff,
+    }
+
+
+def _git_cut(idx: int, top: tuple[str, str, int, int]) -> dict[str, object]:
+    left, right, shared, pct = top
+    return {
+        "id": f"C{idx}",
+        "selected": False,
+        "severity": "low",
+        "action": "Isolate Boundary",
+        "principle": "Git Coupling",
+        "scoreGain": 6,
+        "delta": {"couplingPct": -pct},
+        "title": f"Decouple {left}/ and {right}/ boundary",
+        "stat": f"{pct}% git co-change ({shared} commits)",
+        "risk": "Med risk",
+        "nodes": [left, right],
+        "diagram": "boundary",
+        "fence": "Check whether a shared data contract belongs in one owner.",
+        "handoff": "Pin boundary tests -> introduce typed record -> ship report -> commit.",
+    }
