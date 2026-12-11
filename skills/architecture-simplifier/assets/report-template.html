@@ -512,6 +512,41 @@ svg.arch-svg { width: 100%; height: auto; display: block; }
   gap: 5px;
 }
 
+/* All Issues Explorer */
+.issues-controls { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; justify-content: space-between; }
+.filter-pills { display: flex; flex-wrap: wrap; gap: 6px; }
+.fpill {
+  appearance: none;
+  border: 1px solid var(--line);
+  background: var(--surface-alt);
+  color: var(--muted);
+  font: 700 11.5px/1.2 inherit;
+  padding: 5px 10px;
+  border-radius: 999px;
+  cursor: pointer;
+}
+.fpill[aria-pressed="true"] { background: var(--accent-soft); border-color: var(--accent); color: var(--accent); }
+.search-in {
+  border: 1px solid var(--line);
+  background: var(--surface-alt);
+  color: var(--ink);
+  font: 600 12.5px/1.2 inherit;
+  padding: 7px 11px;
+  border-radius: 9px;
+  min-width: 220px;
+}
+.search-in:focus { outline: 2px solid var(--accent); outline-offset: 1px; }
+.tbl-wrap { border: 1px solid var(--line); border-radius: 12px; overflow: auto; max-height: 460px; }
+.tbl { width: 100%; border-collapse: collapse; font-size: 12.5px; }
+.tbl th, .tbl td { padding: 8px 10px; text-align: left; border-bottom: 1px solid var(--line); vertical-align: top; }
+.tbl th { position: sticky; top: 0; background: var(--surface-alt); font-size: 10.5px; text-transform: uppercase; letter-spacing: 0.05em; color: var(--muted); }
+.tbl tr:last-child td { border-bottom: 0; }
+.sev-dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; margin-right: 6px; }
+.sev-dot.high { background: var(--bad); }
+.sev-dot.medium { background: var(--warn); }
+.sev-dot.low { background: var(--accent); }
+.step-mile { font-size: 11px; font-weight: 800; color: var(--muted); }
+
 /* Bottom 2-col: Reuse Quadrant + Quick Pipeline */
 .bottom-grid {
   display: grid;
@@ -658,16 +693,36 @@ svg.arch-svg { width: 100%; height: auto; display: block; }
     </div>
   </section>
 
-  <!-- 3. Unified Visual Cuts (Issues + Recommendations in one visual card grid) -->
+  <!-- 3. Road to 100 Cuts -->
   <section class="panel" aria-labelledby="cuts-title">
     <div class="panel-head">
-      <h2 id="cuts-title">Simplification Cuts <span class="count-pill" id="cuts-pill">4 cuts</span></h2>
+      <h2 id="cuts-title">Road to 100 <span class="count-pill" id="cuts-pill">4 cuts</span></h2>
       <div class="actions">
-        <button class="btn" id="all-btn" type="button">Select all</button>
+        <button class="btn primary" id="all-btn" type="button">Road to 100</button>
+        <button class="btn" id="quick-btn" type="button">Quick wins only</button>
         <button class="btn" id="none-btn" type="button">Clear</button>
       </div>
     </div>
     <div class="cuts-grid" id="cuts-grid"></div>
+  </section>
+
+  <!-- 4. All Issues & Exact Suggestions -->
+  <section class="panel" aria-labelledby="issues-title" id="issues-panel">
+    <div class="panel-head">
+      <h2 id="issues-title">All Issues &amp; Exact Fixes <span class="count-pill" id="issues-pill">0 issues</span></h2>
+      <input class="search-in" id="issue-search" type="search" placeholder="Filter by file, module, or fix…" aria-label="Filter issues">
+    </div>
+    <div class="issues-controls">
+      <div class="filter-pills" id="issue-filters" role="group" aria-label="Issue categories"></div>
+    </div>
+    <div class="tbl-wrap">
+      <table class="tbl">
+        <thead>
+          <tr><th>Where</th><th>Category</th><th>Metric</th><th>How to Fix</th></tr>
+        </thead>
+        <tbody id="issues-tbody"></tbody>
+      </table>
+    </div>
   </section>
 
   <!-- 4. Visual Reuse Quadrant + code-discipline Handoff Pipeline -->
@@ -1145,28 +1200,35 @@ svg.arch-svg { width: 100%; height: auto; display: block; }
   }
 
   function renderCuts() {
-    $("cuts-grid").innerHTML = data.cuts.map((c) => `
+    $("cuts-pill").textContent = `${data.cuts.length} cuts · ${data.baseScore} → 100`;
+    let running = data.baseScore;
+    $("cuts-grid").innerHTML = data.cuts.map((c, idx) => {
+      if (c.selected) running = Math.min(100, running + c.scoreGain);
+      const mile = c.selected ? `→ ${running}/100` : "skipped";
+      return `
       <article class="cut-card ${c.selected ? "selected" : ""}" data-cut="${esc(c.id)}">
         <div class="cut-top">
           <input class="cut-check" type="checkbox" id="c-${esc(c.id)}" data-id="${esc(c.id)}" ${c.selected ? "checked" : ""}>
+          <span class="step-mile">#${idx + 1}</span>
           <span class="action-pill ${esc(c.severity)}">${esc(c.action)}</span>
           <span class="principle-tag">${esc(c.principle)}</span>
-          <span class="score-gain">+${c.scoreGain} pts</span>
+          <span class="score-gain">+${c.scoreGain} · ${mile}</span>
         </div>
         <label class="cut-title" for="c-${esc(c.id)}">${esc(c.title)}</label>
         <div class="mini-diagram">${miniDiagramSVG(c)}</div>
         <div class="cut-foot">
           <span><code>${esc(c.stat)}</code> · ${esc(c.risk)}</span>
-          <details class="cut-details">
-            <summary>Safety &amp; steps ▾</summary>
+          <details class="cut-details" open>
+            <summary>How to fix &amp; verify ▾</summary>
             <div class="cut-details-body">
               <div><strong>Verify first:</strong> ${esc(c.fence)}</div>
-              <div><strong>code-discipline:</strong> ${esc(c.handoff)}</div>
+              <div><strong>Steps:</strong> ${esc(c.handoff)}</div>
             </div>
           </details>
         </div>
       </article>
-    `).join("");
+    `;
+    }).join("");
 
     $("cuts-grid").querySelectorAll(".cut-check").forEach((chk) => {
       chk.addEventListener("change", () => {
@@ -1239,7 +1301,41 @@ svg.arch-svg { width: 100%; height: auto; display: block; }
     renderBar();
   }
 
+  let issueCat = "All";
+  let issueQuery = "";
+
+  function renderIssues() {
+    const all = data.issues || [];
+    $("issues-panel").hidden = !all.length;
+    if (!all.length) return;
+    $("issues-pill").textContent = `${all.length} issues`;
+    const cats = ["All", ...new Set(all.map((i) => i.category))];
+    $("issue-filters").innerHTML = cats.map((cat) => {
+      const n = cat === "All" ? all.length : all.filter((i) => i.category === cat).length;
+      return `<button type="button" class="fpill" data-cat="${esc(cat)}" aria-pressed="${cat === issueCat}">${esc(cat)} (${n})</button>`;
+    }).join("");
+    $("issue-filters").querySelectorAll(".fpill").forEach((b) => {
+      b.addEventListener("click", () => { issueCat = b.dataset.cat; renderIssues(); });
+    });
+
+    const q = issueQuery.trim().toLowerCase();
+    const shown = all.filter((i) =>
+      (issueCat === "All" || i.category === issueCat) &&
+      (!q || `${i.where} ${i.category} ${i.principle} ${i.metric} ${i.suggestion}`.toLowerCase().includes(q))
+    );
+    $("issues-tbody").innerHTML = shown.map((i) => `
+      <tr>
+        <td><span class="sev-dot ${esc(i.severity)}" title="${esc(i.severity)}"></span><code>${esc(i.where)}</code></td>
+        <td><span class="principle-tag">${esc(i.category)} · ${esc(i.principle)}</span></td>
+        <td><code>${esc(i.metric)}</code></td>
+        <td>${esc(i.suggestion)}</td>
+      </tr>
+    `).join("") || '<tr><td colspan="4" style="color:var(--muted)">No matching issues.</td></tr>';
+  }
+
+  $("issue-search").addEventListener("input", (ev) => { issueQuery = ev.target.value; renderIssues(); });
   $("all-btn").addEventListener("click", () => { data.cuts.forEach((c) => { c.selected = true; }); refreshAll(); });
+  $("quick-btn").addEventListener("click", () => { data.cuts.forEach((c) => { c.selected = /low/i.test(c.risk); }); refreshAll(); });
   $("none-btn").addEventListener("click", () => { data.cuts.forEach((c) => { c.selected = false; }); refreshAll(); });
   $("preview-btn").addEventListener("click", () => {
     const box = $("prompt-box");
@@ -1259,6 +1355,7 @@ svg.arch-svg { width: 100%; height: auto; display: block; }
   });
 
   renderQuadrant();
+  renderIssues();
   refreshAll();
 })();
 </script>

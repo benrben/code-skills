@@ -46,11 +46,13 @@ class SourceFile:
     module: str
     imports: tuple[str, ...]
     deep_imports: int
+    deep_import_targets: tuple[str, ...]
     code_lines: int
     forward_lines: int
     classes: int
     abstracts: int
     flag_funcs: int
+    flag_func_names: tuple[str, ...]
 
 
 @dataclasses.dataclass(frozen=True)
@@ -152,35 +154,39 @@ def _analyze_file(
     text = path.read_text(encoding="utf-8", errors="replace")
     rel = path.relative_to(base).as_posix()
     mod = _module_for(base, path)
-    imports, deep = _extract_module_imports(path.suffix.lower(), text, mod, module_set)
+    imports, deep_targets = _extract_module_imports(
+        path.suffix.lower(), text, mod, module_set
+    )
     code_lines, forward_lines = _count_lines(text)
-    classes, abstracts, flag_funcs = _count_design_signals(text)
+    classes, abstracts, flag_names = _count_design_signals(text)
     return SourceFile(
         rel_path=rel,
         module=mod,
         imports=tuple(sorted(imports)),
-        deep_imports=deep,
+        deep_imports=len(deep_targets),
+        deep_import_targets=tuple(deep_targets),
         code_lines=code_lines,
         forward_lines=forward_lines,
         classes=classes,
         abstracts=abstracts,
-        flag_funcs=flag_funcs,
+        flag_funcs=len(flag_names),
+        flag_func_names=tuple(flag_names),
     )
 
 
 def _extract_module_imports(
     ext: str, text: str, current_module: str, module_set: set[str]
-) -> tuple[set[str], int]:
+) -> tuple[set[str], list[str]]:
     raw_targets = _raw_import_targets(ext, text)
     found: set[str] = set()
-    deep = 0
+    deep_targets: list[str] = []
     for target in raw_targets:
         resolved, extra_depth = _match_module(target, module_set)
         if resolved and resolved != current_module:
             found.add(resolved)
             if extra_depth >= 2:
-                deep += 1
-    return found, deep
+                deep_targets.append(target)
+    return found, deep_targets
 
 
 def _raw_import_targets(ext: str, text: str) -> list[str]:
@@ -238,10 +244,10 @@ def _count_lines(text: str) -> tuple[int, int]:
     return code, forward
 
 
-def _count_design_signals(text: str) -> tuple[int, int, int]:
+def _count_design_signals(text: str) -> tuple[int, int, list[str]]:
     classes = 0
     abstracts = 0
-    flag_funcs = 0
+    flag_names: list[str] = []
     for line in text.splitlines():
         if CLASS_RE.match(line):
             classes += 1
@@ -249,10 +255,12 @@ def _count_design_signals(text: str) -> tuple[int, int, int]:
                 abstracts += 1
         func_match = FUNC_DEF_RE.match(line)
         if func_match:
+            name = func_match.group(1) or func_match.group(3) or "fn"
             params = func_match.group(2) or func_match.group(4) or ""
-            if len(BOOL_FLAG_RE.findall(params)) >= 2:
-                flag_funcs += 1
-    return classes, abstracts, flag_funcs
+            bool_params = sum(1 for p in params.split(",") if BOOL_FLAG_RE.search(p))
+            if bool_params >= 2:
+                flag_names.append(name)
+    return classes, abstracts, flag_names
 
 
 def _find_folder_smells(

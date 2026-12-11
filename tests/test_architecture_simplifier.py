@@ -63,6 +63,10 @@ class ScanTests(unittest.TestCase):
             scan = arch_scan.scan_repository(root)
             kinds = {s.kind for s in scan.folder_smells}
             self.assertEqual(kinds, {"grab_bag", "deep_tree", "crowded"})
+            report = arch_graph.build_report_data(root, scan, use_git=False)
+            issues = report["issues"]
+            assert isinstance(issues, list)
+            self.assertTrue(any(i["principle"] == "Shallow Tree" for i in issues))
 
     def test_explicit_src_subdir_and_root_level_file(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -230,6 +234,7 @@ class GraphAndCouplingTests(unittest.TestCase):
                 f"from m{i}.inner.deep import f{i}" for i in range(10)
             )
             flags_code = (
+                "def single_ok(tasks: bool = True):\n    return tasks\n"
                 "def f1(a: bool = False, b: bool = True):\n    return a\n"
                 "def f2(a: bool = False, b: bool = True):\n    return a\n"
                 "def f3(a: bool = False, b: bool = True):\n    return a\n"
@@ -260,6 +265,25 @@ class GraphAndCouplingTests(unittest.TestCase):
                 }.issubset(actions),
                 f"Missing actions in {actions}",
             )
+            issues = report["issues"]
+            assert isinstance(issues, list)
+            cats = {i["category"] for i in issues}
+            self.assertTrue(
+                {
+                    "God-Hubs",
+                    "Folders",
+                    "Dependencies",
+                    "Zone of Pain",
+                    "Deep Imports",
+                    "Flag Args",
+                }.issubset(cats),
+                f"Missing issue categories in {cats}",
+            )
+            flag_issue = next(i for i in issues if i["category"] == "Flag Args")
+            self.assertIn("f1", flag_issue["metric"])
+            self.assertNotIn("single_ok", flag_issue["metric"])
+            deep_issue = next(i for i in issues if i["category"] == "Deep Imports")
+            self.assertIn("inner.deep", deep_issue["suggestion"])
 
 
 class ReportAndCliTests(unittest.TestCase):

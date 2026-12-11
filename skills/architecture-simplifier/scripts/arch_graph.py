@@ -8,6 +8,7 @@ import subprocess
 from collections import defaultdict
 
 from arch_cuts import build_all_cuts
+from arch_issues import AnalysisFindings, build_all_issues
 from arch_layout import (
     MAX_GRAPH_NODES,
     build_reuse_items,
@@ -23,6 +24,8 @@ MIN_COUPLING_RATIO = 0.5
 WRAPPER_RATIO_THRESHOLD = 0.65
 SDP_INSTABILITY_GAP = 0.30
 PAIN_ZONE_DISTANCE = 0.75
+NON_VOLATILE_NAMES = frozenset({"config", "types", "schemas", "constants", "errors"})
+ENTRY_ROOT_NAMES = frozenset({"root", "api", "cli", "main", "cmd", "app"})
 
 __all__ = [
     "MAX_GRAPH_NODES",
@@ -41,50 +44,52 @@ class GitCoupling:
     ratio: float
 
 
+def _collect_findings(
+    root: pathlib.Path, scan: ScanResult, use_git: bool
+) -> AnalysisFindings:
+    weights = _edge_weights(scan)
+    edges = sorted(weights)
+    cycles = find_cycles(scan.modules, edges)
+    git_raw = (
+        find_git_coupling(root, scan.source_root, set(scan.modules)) if use_git else []
+    )
+    git_pairs = [
+        (p.left, p.right, p.shared, int(round(p.ratio * 100))) for p in git_raw
+    ]
+    return AnalysisFindings(
+        scan=scan,
+        edges=edges,
+        weights=weights,
+        cycles=cycles,
+        wrappers=_detect_wrappers(scan, edges),
+        bags={m for m in scan.modules if m.lower() in GRAB_BAG_NAMES},
+        god_mods=_detect_god_modules(scan),
+        hubs=_detect_hub_modules(scan.modules, edges),
+        sdp=_detect_sdp_violations(scan.modules, edges),
+        pain=_detect_zone_of_pain(scan, edges),
+        git_pairs=git_pairs,
+    )
+
+
 def build_report_data(
     root: pathlib.Path,
     scan: ScanResult,
     use_git: bool = True,
 ) -> dict[str, object]:
     """Compute metrics, architectural smells, cuts, and visual report JSON."""
-    weights = _edge_weights(scan)
-    edges = sorted(weights)
-    cycles = find_cycles(scan.modules, edges)
-    cycle_nodes = {node for group in cycles for node in group}
-    wrappers = _detect_wrappers(scan, edges)
-    bags = {m for m in scan.modules if m.lower() in GRAB_BAG_NAMES}
-    god_mods = _detect_god_modules(scan)
-    hubs = _detect_hub_modules(scan.modules, edges)
-    sdp = _detect_sdp_violations(scan.modules, edges)
-    pain = _detect_zone_of_pain(scan, edges)
-    git_pairs = (
-        find_git_coupling(root, scan.source_root, set(scan.modules)) if use_git else []
-    )
-    git_top = (
-        (
-            git_pairs[0].left,
-            git_pairs[0].right,
-            git_pairs[0].shared,
-            int(round(git_pairs[0].ratio * 100)),
-        )
-        if git_pairs
-        else None
-    )
+    f = _collect_findings(root, scan, use_git)
+    cuts = build_all_cuts(f)
+    issues = build_all_issues(f)
+    base_score = max(10, 100 - sum(int(str(c["scoreGain"])) for c in cuts))
+    max_coupling = max((pct for _, _, _, pct in f.git_pairs), default=0)
 
-    cuts = build_all_cuts(
-        scan, edges, weights, cycles, wrappers, bags, god_mods, hubs, sdp, pain, git_top
-    )
-    total_gain = sum(int(str(c["scoreGain"])) for c in cuts)
-    base_score = max(10, 100 - total_gain)
-    max_coupling = max((int(round(p.ratio * 100)) for p in git_pairs), default=0)
-
-    flagged = cycle_nodes | bags | god_mods | hubs
-    git_edges = [(p.left, p.right, int(round(p.ratio * 100))) for p in git_pairs]
+    cycle_nodes = {node for group in f.cycles for node in group}
+    flagged = cycle_nodes | f.bags | f.god_mods | f.hubs
+    git_edges = [(left, right, pct) for left, right, _, pct in f.git_pairs]
     current_graph = layout_current(
-        scan, edges, cycle_nodes, wrappers, flagged, git_edges
+        scan, f.edges, cycle_nodes, f.wrappers, flagged, git_edges
     )
-    proposed_graph = layout_proposed(scan, edges, cycle_nodes, wrappers, bags)
-    reuse_items = build_reuse_items(scan, bags, wrappers, cycles)
+    proposed_graph = layout_proposed(scan, f.edges, cycle_nodes, f.wrappers, f.bags)
 
     return {
         "illustrative": False,
@@ -94,13 +99,14 @@ def build_report_data(
         "baseScore": base_score,
         "metrics": {
             "modules": {"now": len(scan.modules), "max": max(len(scan.modules), 1)},
-            "cycles": {"now": len(cycles), "max": max(len(cycles), 3)},
-            "wrappers": {"now": len(wrappers), "max": max(len(wrappers), 4)},
+            "cycles": {"now": len(f.cycles), "max": max(len(f.cycles), 3)},
+            "wrappers": {"now": len(f.wrappers), "max": max(len(f.wrappers), 4)},
             "couplingPct": {"now": max_coupling, "max": 100},
         },
         "graphs": {"current": current_graph, "proposed": proposed_graph},
         "cuts": cuts,
-        "reuse": reuse_items,
+        "issues": issues,
+        "reuse": build_reuse_items(scan, f.bags, f.wrappers, f.cycles),
     }
 
 
@@ -194,7 +200,8 @@ def _detect_hub_modules(
     return {
         mod
         for mod in modules
-        if out_deg[mod] >= 10 or (in_deg[mod] >= 8 and out_deg[mod] >= 8)
+        if not (mod.lower() in ENTRY_ROOT_NAMES and in_deg[mod] <= 1)
+        and (out_deg[mod] >= 10 or (in_deg[mod] >= 8 and out_deg[mod] >= 8))
     }
 
 
@@ -231,7 +238,7 @@ def _detect_zone_of_pain(
 
     pain: list[tuple[str, float]] = []
     for mod in scan.modules:
-        if in_deg[mod] < 5:
+        if in_deg[mod] < 5 or mod.lower() in NON_VOLATILE_NAMES:
             continue
         instability = inst[mod]
         total_cls, abs_cls = cls_counts[mod]

@@ -4,35 +4,27 @@ from __future__ import annotations
 
 from collections import defaultdict
 
+from arch_issues import AnalysisFindings
 from arch_layout import degrees, file_count
 from arch_scan import FolderSmell, ScanResult
 
 
-def build_all_cuts(
-    scan: ScanResult,
-    edges: list[tuple[str, str]],
-    weights: dict[tuple[str, str], int],
-    cycles: list[tuple[str, ...]],
-    wrappers: set[str],
-    bags: set[str],
-    god_mods: set[str],
-    hubs: set[str],
-    sdp: list[tuple[str, str, float, float]],
-    pain: list[tuple[str, float]],
-    git_top: tuple[str, str, int, int] | None,
-) -> list[dict[str, object]]:
+def build_all_cuts(findings: AnalysisFindings) -> list[dict[str, object]]:
     """Build ordered simplification cuts with score gains and safety checks."""
     cuts: list[dict[str, object]] = []
-    for group in cycles:
-        cuts.append(_cycle_cut(len(cuts) + 1, group, weights))
-    if wrappers:
-        cuts.append(_wrapper_cut(len(cuts) + 1, sorted(wrappers)))
-    for god in sorted(god_mods):
-        cuts.append(_god_cut(len(cuts) + 1, scan, god))
-    for bag in sorted(bags):
-        cuts.append(_bag_cut(len(cuts) + 1, scan, bag))
-    _append_coupling_cuts(cuts, edges, hubs, sdp, pain)
-    _append_smell_cuts(cuts, scan, git_top)
+    for group in findings.cycles:
+        cuts.append(_cycle_cut(len(cuts) + 1, group, findings.weights))
+    if findings.wrappers:
+        cuts.append(_wrapper_cut(len(cuts) + 1, sorted(findings.wrappers)))
+    for god in sorted(findings.god_mods):
+        cuts.append(_god_cut(len(cuts) + 1, findings.scan, god))
+    for bag in sorted(findings.bags):
+        cuts.append(_bag_cut(len(cuts) + 1, findings.scan, bag))
+    _append_coupling_cuts(
+        cuts, findings.edges, findings.hubs, findings.sdp, findings.pain
+    )
+    git_top = findings.git_pairs[0] if findings.git_pairs else None
+    _append_smell_cuts(cuts, findings.scan, git_top)
     return cuts
 
 
@@ -197,7 +189,7 @@ def _crowded_cut(idx: int, crowded: list[FolderSmell]) -> dict[str, object]:
     top_names = [s.path for s in crowded[:3]]
     return {
         "id": f"C{idx}",
-        "selected": False,
+        "selected": True,
         "severity": "medium",
         "action": "Split Folders",
         "principle": "Screaming Arch · CCP",
@@ -237,7 +229,7 @@ def _pain_cut(idx: int, pain: list[tuple[str, float]]) -> dict[str, object]:
     mod, dist = pain[0]
     return {
         "id": f"C{idx}",
-        "selected": False,
+        "selected": True,
         "severity": "medium",
         "action": "Add Ports",
         "principle": "SAP · Zone of Pain",
@@ -290,7 +282,7 @@ def _metric_smell_cut(
     action, principle, title_tpl, stat_tpl, diagram, fence, handoff = _SMELL_SPECS[attr]
     return {
         "id": f"C{idx}",
-        "selected": False,
+        "selected": True,
         "severity": "low",
         "action": action,
         "principle": principle,
@@ -310,7 +302,7 @@ def _git_cut(idx: int, top: tuple[str, str, int, int]) -> dict[str, object]:
     left, right, shared, pct = top
     return {
         "id": f"C{idx}",
-        "selected": False,
+        "selected": True,
         "severity": "low",
         "action": "Isolate Boundary",
         "principle": "Git Coupling",
