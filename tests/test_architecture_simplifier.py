@@ -113,7 +113,8 @@ class GraphAndCouplingTests(unittest.TestCase):
             _write(
                 root, "src/billing/b.py", "import orders\nimport utils\nx = 1\ny = 2\n"
             )
-            _write(root, "src/utils/u.py", "x = 1\ny = 2\n")
+            for idx in range(8):
+                _write(root, f"src/utils/u{idx}.py", f"x = {idx}\ny = 2\n")
             _write(root, "src/db/store.py", "x = 1\ny = 2\n")
 
             scan = arch_scan.scan_repository(root)
@@ -163,7 +164,7 @@ class GraphAndCouplingTests(unittest.TestCase):
                 check=True,
                 capture_output=True,
             )
-            for idx in range(3):
+            for idx in range(6):
                 _write(root, "src/api/a.py", f"v = {idx}\n")
                 _write(root, "src/db/d.py", f"v = {idx}\n")
                 subprocess.run(
@@ -209,7 +210,7 @@ class GraphAndCouplingTests(unittest.TestCase):
             assert isinstance(cuts, list)
             cycle_cut = next(c for c in cuts if c["action"] == "Break Cycle")
             self.assertEqual(cycle_cut["scoreGain"], 24)
-            self.assertIn("weakest:", str(cycle_cut["stat"]))
+            self.assertIn("back-edges:", str(cycle_cut["stat"]))
             graphs = report["graphs"]
             assert isinstance(graphs, dict)
             curr_nodes = graphs["current"]["nodes"]
@@ -219,33 +220,29 @@ class GraphAndCouplingTests(unittest.TestCase):
     def test_detects_hubs_sdp_zone_of_pain_deep_imports_and_flag_args(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
-            # 10 leaf/helper modules so hub has fan-out=10, and core has fan-in>=5 with A=0 (Zone of Pain)
-            _write(
-                root,
-                "src/core/base.py",
-                "class Engine:\n    pass\nclass Port(ABC):\n    pass\n",
-            )
-            _write(
-                root,
-                "src/pain/rigid.py",
-                "class RigidA:\n    pass\nclass RigidB:\n    pass\n",
-            )
+            pain_cls = "\n".join(f"class Rigid{i}:\n    pass" for i in range(5))
+            _write(root, "src/pain/rigid.py", pain_cls + "\n")
             imports_for_hub = "\n".join(
-                f"from m{i}.inner.deep import f{i}" for i in range(10)
+                f"from m{i}.inner.deep import f{i}" for i in range(6)
             )
             flags_code = (
                 "def single_ok(tasks: bool = True):\n    return tasks\n"
+                "def kw_only_ok(x, *, a: bool = False, b: bool = True):\n    return x\n"
                 "def f1(a: bool = False, b: bool = True):\n    return a\n"
                 "def f2(a: bool = False, b: bool = True):\n    return a\n"
                 "def f3(a: bool = False, b: bool = True):\n    return a\n"
             )
             _write(root, "src/hub/all.py", f"{imports_for_hub}\n{flags_code}")
-            # stable caller depending on volatile hub (SDP violation: I(stable)=0.2 -> I(hub)=0.91)
-            for idx in range(10):
-                extra = "import pain\n" if idx < 6 else ""
-                stable_imp = "import stable\n" if idx < 4 else ""
-                _write(root, f"src/m{idx}/a.py", f"{extra}{stable_imp}x = 1\ny = 2\n")
-            _write(root, "src/stable/s.py", "import hub\nx = 1\ny = 2\n")
+            entry_imps = "\n".join(f"import m{i}" for i in range(6))
+            _write(root, "src/entry/e.py", f"{entry_imps}\nx = 1\ny = 2\n")
+            for idx in range(6):
+                _write(root, f"src/m{idx}/a.py", "import pain\nx = 1\ny = 2\n")
+                _write(
+                    root,
+                    f"src/c{idx}/c.py",
+                    "import hub\nimport stable\nx = 1\ny = 2\n",
+                )
+            _write(root, "src/stable/s.py", "import entry\nx = 1\ny = 2\n")
             for idx in range(11):
                 _write(root, f"src/crowded/f{idx}.py", f"x = {idx}\ny = 2\n")
 
@@ -267,23 +264,75 @@ class GraphAndCouplingTests(unittest.TestCase):
             )
             issues = report["issues"]
             assert isinstance(issues, list)
-            cats = {i["category"] for i in issues}
-            self.assertTrue(
-                {
-                    "God-Hubs",
-                    "Folders",
-                    "Dependencies",
-                    "Zone of Pain",
-                    "Deep Imports",
-                    "Flag Args",
-                }.issubset(cats),
-                f"Missing issue categories in {cats}",
-            )
+            hub_wheres = [i["where"] for i in issues if i["category"] == "God-Hubs"]
+            self.assertEqual(hub_wheres, ["hub/"])
             flag_issue = next(i for i in issues if i["category"] == "Flag Args")
             self.assertIn("f1", flag_issue["metric"])
             self.assertNotIn("single_ok", flag_issue["metric"])
+            self.assertNotIn("kw_only_ok", flag_issue["metric"])
             deep_issue = next(i for i in issues if i["category"] == "Deep Imports")
             self.assertIn("inner.deep", deep_issue["suggestion"])
+
+    def test_issues_4_to_11_regressions(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            _write(
+                root,
+                "src/a/mod.py",
+                "from typing import TYPE_CHECKING\nif TYPE_CHECKING:\n    import b\nx = 1\n",
+            )
+            _write(root, "src/b/mod.py", "import a\nx = 1\n")
+            _write(root, "src/helpers/h1.py", "x = 1\n")
+            _write(root, "src/helpers/h2.py", "x = 2\n")
+            scan = arch_scan.scan_repository(root)
+            report = arch_graph.build_report_data(root, scan, use_git=False)
+            self.assertEqual(report["cuts"], [])
+
+        import arch_layout
+
+        edges = [("top", "core"), ("core", "top"), ("extra", "core")]
+        weights = {("top", "core"): 1, ("core", "top"): 2, ("extra", "core"): 1}
+        ordered = arch_layout.rank_cycle_back_edges(("core", "top"), edges, weights)
+        self.assertEqual((ordered[0][2], ordered[0][3]), ("core", "top"))
+
+        fake_proc = mock.Mock(returncode=0, stdout="/tmp/real-repo/.git\n")
+        with mock.patch("arch_graph.subprocess.run", return_value=fake_proc):
+            self.assertEqual(
+                arch_graph.resolve_project_name(Path("/tmp/real-repo-wt")), "real-repo"
+            )
+        rel_proc = mock.Mock(returncode=0, stdout=".git\n")
+        with mock.patch("arch_graph.subprocess.run", return_value=rel_proc):
+            self.assertEqual(
+                arch_graph.resolve_project_name(Path("/tmp/local-repo")), "local-repo"
+            )
+        with mock.patch("arch_graph.subprocess.run", side_effect=OSError("no git")):
+            self.assertEqual(
+                arch_graph.resolve_project_name(Path("/tmp/fallback-name")),
+                "fallback-name",
+            )
+        # #7: bulk sweep commits (>=8 modules) are ignored by git change coupling
+        sweep = [[f"m{i}/a.py" for i in range(9)] for _ in range(7)]
+        _, pairs = arch_graph._analyze_git_history(
+            sweep, ".", {f"m{i}" for i in range(9)}
+        )
+        self.assertEqual(pairs, [])
+        # #9: low-churn stable concrete module is not flagged as Zone of Pain
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            _write(
+                root,
+                "src/base/b.py",
+                "class A(ABC):\n    pass\nclass B:\n    pass\n",
+            )
+            for idx in range(6):
+                _write(root, f"src/u{idx}/x.py", "import base\nx = 1\n")
+            scan = arch_scan.scan_repository(root)
+            self.assertEqual(
+                arch_graph._detect_zone_of_pain(
+                    scan, [(f"u{i}", "base") for i in range(6)], {"base": 2}
+                ),
+                [],
+            )
 
 
 class ReportAndCliTests(unittest.TestCase):

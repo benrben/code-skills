@@ -5,7 +5,7 @@ from __future__ import annotations
 from collections import defaultdict
 
 from arch_issues import AnalysisFindings
-from arch_layout import degrees, file_count
+from arch_layout import degrees, file_count, rank_cycle_back_edges
 from arch_scan import FolderSmell, ScanResult
 
 
@@ -13,7 +13,7 @@ def build_all_cuts(findings: AnalysisFindings) -> list[dict[str, object]]:
     """Build ordered simplification cuts with score gains and safety checks."""
     cuts: list[dict[str, object]] = []
     for group in findings.cycles:
-        cuts.append(_cycle_cut(len(cuts) + 1, group, findings.weights))
+        cuts.append(_cycle_cut(len(cuts) + 1, group, findings.edges, findings.weights))
     if findings.wrappers:
         cuts.append(_wrapper_cut(len(cuts) + 1, sorted(findings.wrappers)))
     for god in sorted(findings.god_mods):
@@ -61,29 +61,20 @@ def _append_smell_cuts(
         cuts.append(_git_cut(len(cuts) + 1, git_top))
 
 
-def _weakest_cycle_edges(
-    group: tuple[str, ...], weights: dict[tuple[str, str], int]
-) -> list[tuple[str, str, int]]:
-    members = set(group)
-    internal = [
-        (src, dst, count)
-        for (src, dst), count in weights.items()
-        if src in members and dst in members
-    ]
-    return sorted(internal, key=lambda item: (item[2], item[0], item[1]))[:3]
-
-
 def _cycle_cut(
-    idx: int, group: tuple[str, ...], weights: dict[tuple[str, str], int]
+    idx: int,
+    group: tuple[str, ...],
+    edges: list[tuple[str, str]],
+    weights: dict[tuple[str, str], int],
 ) -> dict[str, object]:
-    weakest = _weakest_cycle_edges(group, weights)
+    ranked = rank_cycle_back_edges(group, edges, weights)[:3]
     gain = min(40, 12 + len(group) * 2)
     title = (
         f"Break import cycle: {' <-> '.join(group)}"
         if len(group) <= 3
-        else f"Break {len(group)}-module cycle (cut {weakest[0][0]} -> {weakest[0][1]} first)"
+        else f"Break {len(group)}-module cycle (cut back-edge {ranked[0][2]} -> {ranked[0][3]} first)"
     )
-    weak_text = ", ".join(f"{s}->{d} ({w}f)" for s, d, w in weakest)
+    weak_text = ", ".join(f"{s}->{d} ({w}f)" for _, w, s, d in ranked)
     return {
         "id": f"C{idx}",
         "selected": True,
@@ -93,12 +84,12 @@ def _cycle_cut(
         "scoreGain": gain,
         "delta": {"cycles": -1},
         "title": title,
-        "stat": f"{len(group)} modules · weakest: {weak_text}",
+        "stat": f"{len(group)} modules · back-edges: {weak_text}",
         "risk": "Low risk" if len(group) <= 3 else "Med risk",
-        "nodes": [weakest[0][0], weakest[0][1]] if weakest else list(group[:2]),
+        "nodes": [ranked[0][2], ranked[0][3]] if ranked else list(group[:2]),
         "diagram": "cycle",
-        "fence": f"Start with weakest edges: {weak_text}.",
-        "handoff": "Pin caller tests -> break weakest edge -> verify fewer SCCs -> commit.",
+        "fence": f"Cut upward back-edges first: {weak_text}.",
+        "handoff": "Pin caller tests -> invert upward back-edge -> verify fewer SCCs -> commit.",
     }
 
 

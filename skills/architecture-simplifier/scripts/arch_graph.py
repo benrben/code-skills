@@ -14,18 +14,20 @@ from arch_layout import (
     build_reuse_items,
     degrees,
     file_count,
+    instability_map,
     layout_current,
     layout_proposed,
 )
 from arch_scan import GRAB_BAG_NAMES, ScanResult
 
-MIN_SHARED_COMMITS = 3
-MIN_COUPLING_RATIO = 0.5
+MIN_SHARED_COMMITS = 6
+MIN_COUPLING_RATIO = 0.60
+MAX_MODULES_PER_COMMIT = 8
+MIN_PAIN_CHURN = 8
 WRAPPER_RATIO_THRESHOLD = 0.65
 SDP_INSTABILITY_GAP = 0.30
 PAIN_ZONE_DISTANCE = 0.75
 NON_VOLATILE_NAMES = frozenset({"config", "types", "schemas", "constants", "errors"})
-ENTRY_ROOT_NAMES = frozenset({"root", "api", "cli", "main", "cmd", "app"})
 
 __all__ = [
     "MAX_GRAPH_NODES",
@@ -33,6 +35,7 @@ __all__ = [
     "build_report_data",
     "find_cycles",
     "find_git_coupling",
+    "resolve_project_name",
 ]
 
 
@@ -44,14 +47,35 @@ class GitCoupling:
     ratio: float
 
 
+def resolve_project_name(root: pathlib.Path) -> str:
+    """Resolve the repository name cleanly even when running inside a git worktree."""
+    try:
+        proc = subprocess.run(
+            ["git", "rev-parse", "--git-common-dir"],
+            cwd=str(root),
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+    except OSError:
+        return root.name
+    if proc.returncode != 0:
+        return root.name
+    common = pathlib.Path(proc.stdout.strip())
+    if not common.is_absolute():
+        common = (root / common).resolve()
+    return common.parent.name if common.name == ".git" else root.name
+
+
 def _collect_findings(
     root: pathlib.Path, scan: ScanResult, use_git: bool
 ) -> AnalysisFindings:
     weights = _edge_weights(scan)
     edges = sorted(weights)
     cycles = find_cycles(scan.modules, edges)
-    git_raw = (
-        find_git_coupling(root, scan.source_root, set(scan.modules)) if use_git else []
+    commits = _read_git_commits(root) if use_git else []
+    mod_churn, git_raw = _analyze_git_history(
+        commits, scan.source_root, set(scan.modules)
     )
     git_pairs = [
         (p.left, p.right, p.shared, int(round(p.ratio * 100))) for p in git_raw
@@ -62,11 +86,11 @@ def _collect_findings(
         weights=weights,
         cycles=cycles,
         wrappers=_detect_wrappers(scan, edges),
-        bags={m for m in scan.modules if m.lower() in GRAB_BAG_NAMES},
+        bags=_detect_grab_bags(scan, edges),
         god_mods=_detect_god_modules(scan),
         hubs=_detect_hub_modules(scan.modules, edges),
         sdp=_detect_sdp_violations(scan.modules, edges),
-        pain=_detect_zone_of_pain(scan, edges),
+        pain=_detect_zone_of_pain(scan, edges, mod_churn if commits else None),
         git_pairs=git_pairs,
     )
 
@@ -93,7 +117,7 @@ def build_report_data(
 
     return {
         "illustrative": False,
-        "project": root.name,
+        "project": resolve_project_name(root) if use_git else root.name,
         "mode": "Codebase Audit",
         "scope": f"{scan.source_root}/ · {len(scan.files)} files",
         "baseScore": base_score,
@@ -191,35 +215,33 @@ def _detect_god_modules(scan: ScanResult) -> set[str]:
     }
 
 
+def _detect_grab_bags(scan: ScanResult, edges: list[tuple[str, str]]) -> set[str]:
+    """Flag grab-bag names only when size or scattered coupling shows junk-drawer behavior."""
+    in_deg, out_deg = degrees(edges)
+    bags: set[str] = set()
+    for mod in scan.modules:
+        if mod.lower() not in GRAB_BAG_NAMES:
+            continue
+        files = file_count(scan, mod)
+        if files >= 8 or (files >= 5 and in_deg[mod] >= 3 and out_deg[mod] >= 1):
+            bags.add(mod)
+    return bags
+
+
 def _detect_hub_modules(
     modules: tuple[str, ...], edges: list[tuple[str, str]]
 ) -> set[str]:
+    """Flag central hubs with BOTH high fan-in and high fan-out (not entry layers)."""
     if len(modules) < 6:
         return set()
     in_deg, out_deg = degrees(edges)
-    return {
-        mod
-        for mod in modules
-        if not (mod.lower() in ENTRY_ROOT_NAMES and in_deg[mod] <= 1)
-        and (out_deg[mod] >= 10 or (in_deg[mod] >= 8 and out_deg[mod] >= 8))
-    }
-
-
-def _instability_map(
-    modules: tuple[str, ...], edges: list[tuple[str, str]]
-) -> tuple[dict[str, int], dict[str, int], dict[str, float]]:
-    in_deg, out_deg = degrees(edges)
-    inst = {
-        m: out_deg[m] / (in_deg[m] + out_deg[m]) if (in_deg[m] + out_deg[m]) else 0.0
-        for m in modules
-    }
-    return in_deg, out_deg, inst
+    return {mod for mod in modules if in_deg[mod] >= 6 and out_deg[mod] >= 6}
 
 
 def _detect_sdp_violations(
     modules: tuple[str, ...], edges: list[tuple[str, str]]
 ) -> list[tuple[str, str, float, float]]:
-    _, _, inst = _instability_map(modules, edges)
+    _, _, inst = instability_map(modules, edges)
     return [
         (src, dst, inst[src], inst[dst])
         for src, dst in edges
@@ -227,10 +249,32 @@ def _detect_sdp_violations(
     ]
 
 
+def _pain_distance(
+    mod: str,
+    in_count: int,
+    instability: float,
+    counts: list[int],
+    mod_churn: dict[str, int] | None,
+) -> float | None:
+    if in_count < 5 or mod.lower() in NON_VOLATILE_NAMES or instability > 0.25:
+        return None
+    total_cls, abs_cls = counts
+    if mod_churn is not None and mod_churn.get(mod, 0) < MIN_PAIN_CHURN:
+        return None
+    if mod_churn is None and total_cls < 5:
+        return None
+    abstractness = abs_cls / total_cls if total_cls else 0.0
+    distance = abs(abstractness + instability - 1.0)
+    return distance if distance >= PAIN_ZONE_DISTANCE else None
+
+
 def _detect_zone_of_pain(
-    scan: ScanResult, edges: list[tuple[str, str]]
+    scan: ScanResult,
+    edges: list[tuple[str, str]],
+    mod_churn: dict[str, int] | None = None,
 ) -> list[tuple[str, float]]:
-    in_deg, _, inst = _instability_map(scan.modules, edges)
+    """Flag stable concrete modules only when churn (or heavy concrete surface) causes real pain."""
+    in_deg, _, inst = instability_map(scan.modules, edges)
     cls_counts: dict[str, list[int]] = defaultdict(lambda: [0, 0])
     for item in scan.files:
         cls_counts[item.module][0] += item.classes
@@ -238,14 +282,9 @@ def _detect_zone_of_pain(
 
     pain: list[tuple[str, float]] = []
     for mod in scan.modules:
-        if in_deg[mod] < 5 or mod.lower() in NON_VOLATILE_NAMES:
-            continue
-        instability = inst[mod]
-        total_cls, abs_cls = cls_counts[mod]
-        abstractness = abs_cls / total_cls if total_cls else 0.0
-        distance = abs(abstractness + instability - 1.0)
-        if instability <= 0.25 and distance >= PAIN_ZONE_DISTANCE:
-            pain.append((mod, distance))
+        dist = _pain_distance(mod, in_deg[mod], inst[mod], cls_counts[mod], mod_churn)
+        if dist is not None:
+            pain.append((mod, dist))
     return sorted(pain, key=lambda x: (-x[1], x[0]))
 
 
@@ -254,11 +293,18 @@ def find_git_coupling(
 ) -> list[GitCoupling]:
     """Find module pairs that change together often in recent git history."""
     commits = _read_git_commits(root)
+    _, pairs = _analyze_git_history(commits, source_root, modules)
+    return pairs
+
+
+def _analyze_git_history(
+    commits: list[list[str]], source_root: str, modules: set[str]
+) -> tuple[dict[str, int], list[GitCoupling]]:
     if not commits:
-        return []
+        return {}, []
     prefix = "" if source_root == "." else source_root.rstrip("/") + "/"
     mod_hits, pair_hits = _count_commit_pairs(commits, prefix, modules)
-    return _filter_couplings(mod_hits, pair_hits)
+    return mod_hits, _filter_couplings(mod_hits, pair_hits)
 
 
 def _count_commit_pairs(
@@ -270,6 +316,8 @@ def _count_commit_pairs(
         touched = sorted(_modules_in_commit(paths, prefix, modules))
         for mod in touched:
             mod_hits[mod] += 1
+        if len(touched) >= MAX_MODULES_PER_COMMIT:
+            continue
         for i, left in enumerate(touched):
             for right in touched[i + 1 :]:
                 pair_hits[(left, right)] += 1

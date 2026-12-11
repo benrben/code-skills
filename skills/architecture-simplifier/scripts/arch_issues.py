@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import dataclasses
 
-from arch_layout import degrees, file_count
+from arch_layout import degrees, file_count, rank_cycle_back_edges
 from arch_scan import ScanResult, SourceFile
 
 MAX_FILE_ISSUES = 30
@@ -28,7 +28,7 @@ class AnalysisFindings:
 def build_all_issues(findings: AnalysisFindings) -> list[dict[str, str]]:
     """Return every concrete architectural issue with exact location and fix."""
     items: list[dict[str, str]] = []
-    _add_cycle_issues(items, findings.cycles, findings.weights)
+    _add_cycle_issues(items, findings.cycles, findings.edges, findings.weights)
     _add_module_issues(items, findings)
     _add_dependency_issues(items, findings.sdp, findings.pain, findings.git_pairs)
     _add_folder_and_file_issues(items, findings.scan)
@@ -56,24 +56,22 @@ def _issue(
 def _add_cycle_issues(
     items: list[dict[str, str]],
     cycles: list[tuple[str, ...]],
+    edges: list[tuple[str, str]],
     weights: dict[tuple[str, str], int],
 ) -> None:
     for group in cycles:
-        members = set(group)
-        internal = sorted(
-            (count, src, dst)
-            for (src, dst), count in weights.items()
-            if src in members and dst in members
-        )
-        for count, src, dst in internal[:10]:
+        for is_down, count, src, dst in rank_cycle_back_edges(group, edges, weights)[
+            :10
+        ]:
+            direction = "upward back-edge" if is_down == 0 else "cycle edge"
             items.append(
                 _issue(
                     "Cycles",
                     "high",
                     "ADP",
                     f"{src}/ -> {dst}/",
-                    f"{count} file(s) in {len(group)}-mod cycle",
-                    f"Invert or extract the shared type used by {src}/ from {dst}/ into a pure core.",
+                    f"{count} file(s) · {direction} ({len(group)}-mod cycle)",
+                    f"Invert or extract the shared contract used by {src}/ from {dst}/ into a pure core.",
                 )
             )
 

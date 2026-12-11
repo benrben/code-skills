@@ -28,6 +28,7 @@ _RAW_PATTERNS = {
     ),
     "fn": r"^\s*(?:async\s+)?def\s+(\w+)\(([^)]*)\)|function\s+(\w+)\(([^)]*)\)",
     "flag": r"(?::\s*bool(?:ean)?\b|=\s*(?:True|False|true|false)\b)",
+    "tc": r"^(\s*)if\s+(?:typing\.)?TYPE_CHECKING\s*:",
 }
 RX = {k: re.compile(v) for k, v in _RAW_PATTERNS.items()}
 PY_IMPORT_RE = RX["py"]
@@ -38,6 +39,7 @@ CLASS_RE = RX["cls"]
 ABSTRACT_RE = RX["abs"]
 FUNC_DEF_RE = RX["fn"]
 BOOL_FLAG_RE = RX["flag"]
+TYPE_CHECKING_RE = RX["tc"]
 
 
 @dataclasses.dataclass(frozen=True)
@@ -199,15 +201,31 @@ def _raw_import_targets(ext: str, text: str) -> list[str]:
 
 def _python_imports(text: str) -> list[str]:
     targets: list[str] = []
+    tc_indent: int | None = None
     for line in text.splitlines():
-        match = PY_IMPORT_RE.match(line)
-        if not match:
+        stripped = line.strip()
+        if not stripped or stripped.startswith("#"):
             continue
-        if match.group(1):
-            targets.append(match.group(1))
-        elif match.group(2):
-            targets.extend(part.strip() for part in match.group(2).split(","))
+        indent = len(line) - len(line.lstrip())
+        if tc_indent is not None:
+            if indent > tc_indent:
+                continue
+            tc_indent = None
+        if TYPE_CHECKING_RE.match(line):
+            tc_indent = indent
+            continue
+        _collect_py_import(line, targets)
     return targets
+
+
+def _collect_py_import(line: str, targets: list[str]) -> None:
+    match = PY_IMPORT_RE.match(line)
+    if not match:
+        return
+    if match.group(1):
+        targets.append(match.group(1))
+    elif match.group(2):
+        targets.extend(part.strip() for part in match.group(2).split(","))
 
 
 def _go_imports(text: str) -> list[str]:
@@ -244,6 +262,23 @@ def _count_lines(text: str) -> tuple[int, int]:
     return code, forward
 
 
+def _has_flag_smell(params: str) -> bool:
+    """Flag >=2 positional bool params or >=3 total bool params (ignore 2 kw-only options)."""
+    positional = 0
+    total = 0
+    in_kwonly = False
+    for raw in params.split(","):
+        part = raw.strip()
+        if part == "*":
+            in_kwonly = True
+            continue
+        if BOOL_FLAG_RE.search(part):
+            total += 1
+            if not in_kwonly:
+                positional += 1
+    return positional >= 2 or total >= 3
+
+
 def _count_design_signals(text: str) -> tuple[int, int, list[str]]:
     classes = 0
     abstracts = 0
@@ -257,8 +292,7 @@ def _count_design_signals(text: str) -> tuple[int, int, list[str]]:
         if func_match:
             name = func_match.group(1) or func_match.group(3) or "fn"
             params = func_match.group(2) or func_match.group(4) or ""
-            bool_params = sum(1 for p in params.split(",") if BOOL_FLAG_RE.search(p))
-            if bool_params >= 2:
+            if _has_flag_smell(params):
                 flag_names.append(name)
     return classes, abstracts, flag_names
 

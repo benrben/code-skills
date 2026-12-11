@@ -19,6 +19,33 @@ def degrees(edges: list[tuple[str, str]]) -> tuple[dict[str, int], dict[str, int
     return in_deg, out_deg
 
 
+def instability_map(
+    modules: tuple[str, ...] | set[str], edges: list[tuple[str, str]]
+) -> tuple[dict[str, int], dict[str, int], dict[str, float]]:
+    """Compute fan-in, fan-out, and Robert C. Martin Instability per module."""
+    in_deg, out_deg = degrees(edges)
+    inst = {
+        m: out_deg[m] / (in_deg[m] + out_deg[m]) if (in_deg[m] + out_deg[m]) else 0.0
+        for m in modules
+    }
+    return in_deg, out_deg, inst
+
+
+def rank_cycle_back_edges(
+    group: tuple[str, ...],
+    edges: list[tuple[str, str]],
+    weights: dict[tuple[str, str], int],
+) -> list[tuple[int, int, str, str]]:
+    """Rank cycle edges with upward back-edges (stable -> unstable) first."""
+    members = set(group)
+    _, _, inst = instability_map(members, edges)
+    return sorted(
+        (0 if inst[src] < inst[dst] else 1, count, src, dst)
+        for (src, dst), count in weights.items()
+        if src in members and dst in members
+    )
+
+
 def file_count(scan: ScanResult, module: str) -> int:
     return sum(1 for item in scan.files if item.module == module)
 
