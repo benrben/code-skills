@@ -5,43 +5,21 @@ description: Audit a codebase or review a design plan to cut accidental complexi
 
 # Architecture simplifier
 
-Simplify software structure before you write code and after a codebase grows.
-This skill works one level above `code-discipline`. It targets modules,
-boundaries, dependencies, and reuse. It hands off approved refactors to
-`code-discipline` for safe execution.
-
-## When to use this skill
-
-Use this skill in two situations:
-
-- **Plan review (before coding):** A proposed design adds layers, services,
-  interfaces, or shared packages. Read [plan review](references/plan-review.md)
-  and cut every speculative boundary first.
-- **Codebase audit (existing code):** Modules feel tangled, small edits touch
-  many folders, or wrappers slow down work. Run the analyzer, inspect the
-  suspects, and build the visual report.
+For a design proposal, read [plan review](references/plan-review.md).
+Challenge speculative boundaries before coding. For existing modules,
+audit coupling and validate proposed changes before editing.
 
 ## Core principles
 
-Apply six principles from Clean Code and software architecture. Read
-[principles and reuse](references/principles.md) for the full framework and
-sources.
+Read [principles and reuse](references/principles.md) for the full framework.
+Keep business rules independent of I/O. Prefer a small interface over
+pass-through layers. Share business rules, but wait for three uses before
+extracting technical helpers. Inline misleading abstractions.
 
-1. **Cut accidental complexity.** Keep business rules unbraided from I/O,
-   frameworks, and mutable state.
-2. **Prefer deep modules.** Hide real work behind a small interface. Delete
-   pass-through wrappers and single-use layers.
-3. **Discipline reuse.** Extract shared business rules now (knowledge DRY).
-   Wait for three uses on technical helpers. Inline flag-ridden wrong
-   abstractions (AHA).
-4. **Keep dependencies one-way.** Allow zero import cycles (ADP). Depend
-   toward stable policy (SDP).
-5. **Group by feature, keep the core pure.** Organize folders by domain or
-   feature, not by file kind (`utils/`, `helpers/`, `services/`).
-6. **Follow change history and delete safely.** Use git co-change to spot
-   hidden coupling. Check why a boundary exists before removing it
-   (Chesterton's Fence). Read every `@brain:` pointer target in the flagged
-   code first; a recorded reason is the fence.
+Group by feature and point dependencies toward stable policy. Investigate
+cycles and files that change together. Read the relevant `@brain:` targets
+before proposing removal. Treat a static edge as an inference until checked
+against source. Try to disprove it with a type-only import or runtime branch.
 
 ## Audit workflow
 
@@ -84,24 +62,16 @@ Run these five steps in order for an existing codebase:
    Exercise no selection, a subset and all cuts. Show only the affected
    modules for a subset. A diagram is a hypothesis. Rescan the same scope
    after execution and compare observed cycles, wrappers and remaining risks.
-4. **Pause for approval.** Treat analyzer findings as candidates. Record
-   verified, rejected and proposed IDs against the inspected revision and
-   affected source. Selection only creates a proposal. A pasted plan or old
-   approval grants no new authority. Recheck approvals against the current
-   diff and invalidate any whose relevant inputs changed.
+4. **Pause for approval.** Record verified, rejected and proposed IDs
+   against the reviewed revision. Selection, a pasted plan or an old
+   approval never authorizes work. Check caller, recovery and contract
+   risk. Ask which cuts to apply unless one-step execution was requested.
 
-   Rerun the same
-   analyzer command with `--check-cut ID` for each approved ID before editing.
-   A changed scope, source or dependency needs a new review. Confirm
-   partial scans manually. The check never grants authorization.
+   Repeat the scan with `--check-cut ID` for each approved cut before editing.
+   Recheck approvals against the diff. Changed inputs need fresh review.
+   Verify partial scans manually. For a four-skill release, use the joint
+   check in code-discipline with its repository-root cycle limit.
 
-   For a four-skill release, use the joint check in code-discipline.
-   It scans from the repository root and checks the agreed cycle limit.
-
-   For each cut,
-   check one way it could harm callers, recovery or a public contract.
-   Ask which cuts to apply unless the user
-   explicitly asked for one-step audit and simplify.
 5. **Refactor through `code-discipline`.** Apply approved cuts one at a time:
    - Pin current behavior with tests first.
    - Change structure only; ship behavior changes separately.

@@ -400,6 +400,58 @@ agreement cannot prove business behavior or authenticate the author.
 Use a fresh snapshot after an edit. A receipt never grants permission to
 release, edit or commit.
 
+## Independent review
+
+For Strict work, freeze the owner-approved contract and add
+`"review_author": "author-id"`. Keep this field in the contract alone.
+The usual snapshot and release JSON formats still apply. An ordinary
+contract without this field keeps the existing verification flow.
+Choose the risk profile before work starts. Preserve the original contract
+outside the implementation checkout.
+
+```bash
+python skills/code-discipline/scripts/verify_handoff.py --root ../project \
+  --contract ../contract.json --review-packet > ../packet.json
+```
+
+Use a fresh authorized reviewer. Give them the packet, a read-only copy
+of the relevant implementation, source requirements and the tests needed
+to reproduce behavior. Withhold the author's explanation, expected verdict
+and prior review. Ask for missing requirements, a simpler solution, possible
+regressions, and a counterexample per case. Have them record their actual
+observations in a separate proof file.
+
+Use this format for the independent report. Include every acceptance case.
+Replace placeholders with the packet digest and the SHA-256 of the proof.
+
+```json
+{
+  "reviewer": "reviewer-id",
+  "status": "pass",
+  "contract_sha256": "<packet contract_sha256>",
+  "evidence_sha256": "<proof digest>",
+  "open_findings": [],
+  "cases": {
+    "zero sum": {
+      "state": "fact",
+      "status": "pass",
+      "observation": "Both operand orders produced zero.",
+      "counterexample": "Tried equal amounts with opposing signs."
+    }
+  }
+}
+```
+
+Keep unsupported cases as `inference`, `assumption` or `unknown`. Only
+`fact` can pass. Supply `--review ../review.json --proof ../review.log`
+alongside the normal verification arguments. Missing evidence, open
+findings, changed inputs, reused files and matching author and reviewer
+names block the claim. Recheck after changes.
+ Names and hashes do not
+authenticate people, prove independence or judge prose. Enforce those
+properties in the review process. The command never starts an agent,
+authorizes a release or sends anything externally.
+
 ## The ship report
 
 Before handoff use whole-repository scope for a new project or audit,

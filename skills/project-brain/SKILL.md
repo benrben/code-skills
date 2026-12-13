@@ -5,18 +5,8 @@ description: Keep the project brain in `.brain/`. `product/` holds the current t
 
 # Project brain
 
-The brain holds what the code cannot say: what must stay true, why the
-design is this way, and what broke before. It lives in `.brain/`, in three
-folders with strict roles.
-
-```text
-.brain/
-  product/INDEX.md      product/<feature>.md, product/glossary.md
-  decisions/INDEX.md    decisions/NNNN-short-title.md
-  experience/INDEX.md   experience/short-title.md
-```
-
-Commit the whole folder. Never write a secret or personal data into it.
+Keep approved project memory under `.brain/` in git. Never store secrets
+or personal data. Each folder needs an `INDEX.md`.
 
 ## 1. Folder boundaries
 
@@ -26,16 +16,8 @@ Commit the whole folder. Never write a secret or personal data into it.
 | `decisions/` | Why, and at what cost | One ADR per file, with its rejected alternatives | Append-only. After acceptance, edit only the status lines. |
 | `experience/` | What broke, and the guardrail | One scar per file: Trigger, What Broke, Rule | Short. Merge and prune it. |
 
-Keep each kind of knowledge in its own folder:
-
-- A reason goes in `decisions/`. A product file states the rule and links to
-  the ADR when a reason exists.
-- A failure story goes in `experience/`. An ADR links to the entry instead
-  of retelling it.
-- Product truth goes in `product/`. An ADR or an entry links to it instead of
-  restating it.
-
-Use the [templates](references/templates.md). Every file follows one.
+Keep reasons in decisions, current rules in product, and past failures
+in experience. Link related records. Use the [templates](references/templates.md).
 
 ## 2. Lifecycle
 
@@ -90,23 +72,11 @@ on a silent compromise.
 
 ## 5. Pointers
 
-Write one comment line, with the path from `.brain/`:
-
-```ts
-// @brain: decisions/0004-optimistic-ui.md
-```
-
-Add `#anchor` to target one heading, such as one invariant:
-`# @brain: product/refunds.md#refund-window`. The anchor is the heading in
-lowercase, with hyphens for spaces and no punctuation.
-
-Put a pointer only where the code looks counter-intuitive, suboptimal, or
-strange because of a product contract, a decision, or an experience scar.
-The pointer stops the next agent from "fixing" it. Never point from code
-that explains itself.
-
-When a target is superseded, move its pointers to the new file in the same
-change. When a target is deprecated, remove its pointers.
+Add one comment like `// @brain: decisions/0004-optimistic-ui.md` only when
+a recorded reason explains surprising code. Paths start under `.brain/`.
+Target a heading with `#anchor`, using lowercase, hyphens for spaces and
+no punctuation. Move pointers when superseding a target and remove them
+when deprecating it. Do both in the same change.
 
 ## 6. Writing rules per folder
 
@@ -204,22 +174,15 @@ too, so propose it the same way.
 
 ## 9. Setup
 
-1. Create the three folders, each with an `INDEX.md`.
-2. Add one line to the project's `AGENTS.md` or `CLAUDE.md`: "Before you edit
-   code under an `@brain:` pointer, read its target. For new work, read the
-   `INDEX.md` files in `.brain/`."
-3. Move existing ADRs, such as `docs/adr/`, with `git mv` in a commit of
-   their own. A one-time format change may rename the status line and the
-   rejected-options heading. Never change what a decision says.
-4. Add the check to the project's check commands.
+Create all three folders and indexes. Point the project's agent instructions
+to the discovery rules above. Move existing ADRs with `git mv` in a separate
+authorized commit. Preserve their meaning. A one-time migration may adjust
+status and rejected-option headings. Add the checker to CI with approval.
 
-Start empty. The brain grows from approved write-backs.
+## 10. Test a proposed lesson
 
-## Other skills
-
-- **code-discipline:** the Comments gate fails an `@brain:` pointer whose
-  file does not exist. The work order reads pointer targets before it plans,
-  and proposes write-backs at handoff.
-- **architecture-simplifier:** reads ADRs and their rejected alternatives
-  before it proposes a cut. It proposes an ADR for an approved cut that
-  passes the blast radius filter.
+For a recurring failure run [incident replay](references/incident.md)
+before proposing a permanent rule. Record the failing case, an unaffected
+control and both revisions. A new failure, changed test identity or missing
+evidence blocks promotion. Never convert an inference, assumption or unknown
+into an active requirement without source verification and approval.

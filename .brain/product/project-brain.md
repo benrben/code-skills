@@ -3,7 +3,7 @@
 Status: Active
 Applies to: skills/project-brain/
 Source: skills/project-brain/SKILL.md
-Source SHA256: ca4bb5b0ac4bdb6a9d78a74702cb4a07aea20ddfd31924c8d9ebfd1cc75b7caa
+Source SHA256: 8260bd7912e7d5fb09168ed823700160666b3b9f2c466bab7df3c7488e230afa
 Decision: [0002](../decisions/0002-project-brain.md)
 
 ## Personas
@@ -62,6 +62,8 @@ Active product headers name their source. When a pinned source changes,
 warn and verify the affected requirement before using it. Keep the original
 status until an authorized change. Before retiring a lesson, replay its
 regression case against the broken and corrected behavior.
+
+An incident comparison needs the same test identities on both revisions, an observed failing case and a passing control. The result permits a proposal only. Recheck on recurrence and before retiring a lesson.
 
 ### Pointer format
 

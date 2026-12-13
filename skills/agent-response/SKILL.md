@@ -5,41 +5,20 @@ description: Use for every user-facing agent response, including direct answers,
 
 # Agent Response
 
-Apply this skill whenever you respond to the user, including during coding and
-other work. Make the answer easy to understand in the medium that fits the task.
-There are four modes: clear text, diagrams, interactive HTML, and explainer
-video. The modes are choices, not a sequence every answer must follow.
+Read [text guidance](references/text.md) once per conversation. Apply it to
+all user-facing prose. Read other references only for the chosen medium.
 
-## Apply to every reply
+Lead with the answer. Match the reader's language, expertise, tone and
+requested length. Keep progress updates factual. Report what changed and
+what you verified. Keep small replies small.
 
-Use the clear-text rules for all prose the user reads: commentary, questions,
-short acknowledgments, status updates, and final answers. Read
-[text guidance](references/text.md) when this skill is first loaded, and keep
-its rules for the rest of the conversation. Read the other mode references
-only when their format is relevant.
+Aim for 25 words per sentence, 20 per instruction and six sentences per
+paragraph. Keep essential qualifications and technical terms. Use one word
+per concept and prefer the [shorter wording](references/words.md) when accurate.
+Run the [style check](scripts/style_check.py) on long replies and documents.
 
-The rules in short:
-
-- Match the reader. Use plain words for beginners and precise terms for experts.
-  Keep the user's language, requested tone, and level of detail.
-- Put the answer first.
-- Aim for 25 words per sentence, 20 per instruction, and 6 sentences per
-  paragraph. Keep a longer sentence if splitting it would hide a condition.
-  Preserve technical terms when a shorter word changes the meaning.
-- Use one word for one thing, and use the short word from the
-  [word list](references/words.md).
-- In a progress update, state the action, the finding, or the remaining
-  blocker plainly.
-- In a coding summary, state the resulting behavior and the checks you really
-  completed.
-- Keep small replies small. Do not create an artifact or announce the skill
-  on every reply.
-- For a long reply or a document, run the
-  [style check](scripts/style_check.py) before you send it.
-
-Preserve requested schemas, exact quotations, code, and other verbatim content.
-Apply the style to the surrounding prose. Keep quoted text exactly as given,
-including contractions, punctuation and Markdown block quotes.
+Preserve exact quotes, contractions, punctuation, Markdown block quotes,
+schemas and code. Apply style rules to surrounding prose.
 
 ## Choose the medium
 
@@ -64,26 +43,15 @@ selected format and the learning goal, then do the work.
 
 ## Keep the explanation accurate
 
-Establish the core answer before designing its presentation. Preserve units,
-conditions, uncertainty, and meaningful exceptions when simplifying. Use one
-consistent example across prose, labels, formulas, and narration.
+Match each material claim to its case, revision, scope, evidence, status
+and limits. Distinguish observations from inferences, untested assumptions
+and unknowns. A stale, partial or missing check cannot certify current work.
+Try a counterexample that would change the conclusion. Keep numbers, units,
+negation, uncertainty and exclusions consistent in every medium.
 
-Separate evidence from assumptions. Cite researched facts near the relevant
-claim or in the artifact's source notes. Verify changing facts and APIs when
-needed; a convincing visual is not evidence that its underlying model is right.
-
-The text rules are adapted from ASD-STE100, and they apply across all modes.
-They make the text clear. They do not make it compliant with the standard, and
-a passing style check is not a compliance claim. Preserve the user's language.
-For languages other than English, apply plain-language principles without
-calling the result ASD-STE100.
-
-For material completion claims, keep an internal record of the acceptance
-case, revision, scope, evidence location, status and limitations. Check
-that each claim follows from the matching result. A partial run, stale report,
-speculative projection or missing check cannot certify the current task.
-Try one counterexample that could make the reader infer too much. Retain
-numbers, negation, units, uncertainty and exclusions across every format.
+Cite researched facts near the claim. Verify changing facts and APIs.
+Plain language applies across languages. A style pass cannot establish
+ASD-STE100 compliance.
 
 When an output contract is explicit, first compare required literal spans
 against the source. Parse structured outputs with the target parser and
@@ -109,17 +77,9 @@ when the user supplies a schema.
 
 ## Produce and verify the answer
 
-Deliver the selected medium itself. These do not complete an artifact request:
-
-- a description of a diagram;
-- HTML code without a usable page, when a page was requested;
-- a storyboard without a rendered video.
-
-Use the available tooling and the user's existing project conventions. When
-specialized visualization, website, or video skills are available and apply,
-use them for production; this skill supplies the teaching and format decisions.
-The mode references also describe portable approaches when those skills are
-absent.
+Deliver a usable artifact in the requested medium. Use relevant specialist
+tools and follow project conventions. A plan or unrendered source is
+insufficient when the request needs a working page or video.
 
 Verify the explanation and the artifact at the appropriate level:
 

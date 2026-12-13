@@ -28,7 +28,6 @@ GRAB_BAG_NAMES = frozenset(
 _RAW_PATTERNS = {
     "py": r"^\s*(?:from\s+([\w.]+)\s+import|import\s+([\w.,\s]+))",
     "js": r"""(?:import\s+.*?\s+from\s+|require\s*\(\s*)['"]([^'"]+)['"]""",
-    "go": r'^\s*(?:\w+\s+)?"([^"]+)"',
     "fwd": r"^\s*(?:return\s+[\w.]+\([^)]*\)|export\s+\*?\s*(?:\{[^}]*\})?\s*from\s+)",
     "cls": r"^\s*(?:export\s+)?(?:abstract\s+)?(?:class|interface)\s+\w+",
     "abs": (
@@ -41,7 +40,6 @@ _RAW_PATTERNS = {
 RX = {k: re.compile(v) for k, v in _RAW_PATTERNS.items()}
 PY_IMPORT_RE = RX["py"]
 JS_IMPORT_RE = RX["js"]
-GO_IMPORT_RE = RX["go"]
 FORWARD_RE = RX["fwd"]
 CLASS_RE = RX["cls"]
 ABSTRACT_RE = RX["abs"]
@@ -108,8 +106,9 @@ def scan_repository(root: pathlib.Path, src_subdir: str = "") -> ScanResult:
     module_names = sorted({_module_for(base, p) for p in raw_paths})
     module_set = set(module_names)
 
+    go_module = _go_module(base)
     files = tuple(
-        _analyze_file(base, path, module_set, index, resolver) for path in raw_paths
+        _analyze_file(base, path, module_set, index, resolver, go_module) for path in raw_paths
     )
     smells = tuple(_find_folder_smells(base, raw_paths))
     return ScanResult(
@@ -188,6 +187,7 @@ def _analyze_file(
     module_set: set[str],
     index: dict[str, str],
     scripts: ScriptResolver,
+    go_module: str = "",
 ) -> SourceFile:
     data = path.read_bytes()
     text = data.decode("utf-8", errors="replace")
@@ -200,10 +200,12 @@ def _analyze_file(
         reader.read(text)
         targets, files, failed = reader.targets, reader.files, reader.failed
     elif ext == ".go":
-        targets, files = _go_imports(text), set()
+        targets, files = _go_imports(text, go_module), set()
     else:
         targets, files = scripts.imports(text, rel)
     imports, deep_targets = _extract_module_imports(targets, mod, module_set)
+    imports.update(_module_for(base, base / target) for target in files)
+    imports.discard(mod)
     code_lines, forward_lines = _count_lines(text)
     classes, abstracts, flag_names = _count_design_signals(text)
     return SourceFile(
@@ -238,11 +240,57 @@ def _extract_module_imports(
     return found, deep_targets
 
 
-def _go_imports(text: str) -> list[str]:
+def _go_module(base: pathlib.Path) -> str:
+    manifest = base / "go.mod"
+    if not manifest.is_file():
+        return ""
+    data = manifest.read_text(encoding="utf-8", errors="replace")
+    name = re.search(r'(?m)^\s*module\s+["`]?([^"\s`]+)', data)
+    return name.group(1) if name else ""
+
+
+# Consume comments and quoted strings as units so punctuation inside them
+# cannot close an import group or introduce a fake declaration.
+_GO_TOKEN = re.compile(
+    r'//[^\n]*|/\*[\s\S]*?\*/|`[^`]*`|"(?:\\.|[^"\\])*"|\w+|[().]'
+)
+
+
+def _go_group(tokens: Iterable[str]) -> list[str]:
+    paths = []
+    for item in tokens:
+        if item == ")":
+            break
+        if item.startswith(('"', "`")):
+            paths.append(item[1:-1])
+    return paths
+
+
+def _go_paths(text: str) -> list[str]:
+    tokens = (m[0] for m in _GO_TOKEN.finditer(text) if not m[0].startswith("/"))
+    paths = []
+    for token in tokens:
+        if token != "import":
+            continue
+        target = next(tokens, "")
+        if target == "(":
+            paths.extend(_go_group(tokens))
+        else:
+            if not target.startswith(('"', "`")):
+                target = next(tokens, "")
+            paths.append(target[1:-1])
+    return paths
+
+
+def _go_imports(text: str, module: str) -> list[str]:
+    """Keep only the declared module when its go.mod is in the scan root."""
+    targets = _go_paths(text)
+    if not module:
+        return targets
     return [
-        match.group(1)
-        for line in text.splitlines()
-        if (match := GO_IMPORT_RE.match(line))
+        "root" if target == module else target.removeprefix(module + "/")
+        for target in targets
+        if target == module or target.startswith(module + "/")
     ]
 
 

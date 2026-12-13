@@ -47,9 +47,11 @@ def read_object(path: Path) -> Record:
 
 def contract_for(path: Path, stamp: dict[str, str]) -> Record:
     data = read_object(path)
-    require(
-        set(data) == {*stamp, "goal", "cases", "max_cycles"}, "Invalid contract fields"
-    )
+    allowed = {*stamp, "goal", "cases", "max_cycles"}
+    if "review_author" in data:
+        allowed.add("review_author")
+        identity(data["review_author"])
+    require(set(data) == allowed, "Invalid contract fields")
     for key, value in stamp.items():
         require(data[key] == value, f"Stale contract {key}")
     require(
@@ -163,13 +165,101 @@ def evidence_hashes(files: list[Path]) -> list[str]:
     return [hashlib.sha256(path.read_bytes()).hexdigest() for path in files]
 
 
+def identity(name: Any) -> str:
+    if not isinstance(name, str) or not name.strip():
+        raise ValueError("A named review participant is required")
+    return name.strip().casefold()
+
+
+def review_packet(spec: Record) -> Record:
+    """Expose the acceptance criteria without the author's rationale or verdict."""
+    require("review_author" in spec, "Set review_author in the frozen contract")
+    body = {key: value for key, value in spec.items() if key != "review_author"}
+    encoded = json.dumps(spec, sort_keys=True, ensure_ascii=True).encode()
+    return {**body, "contract_sha256": hashlib.sha256(encoded).hexdigest()}
+
+
+def check_observation(entry: Record) -> None:
+    require(
+        set(entry) == {"state", "observation", "counterexample", "status"},
+        "Incomplete review record",
+    )
+    require(entry["status"] == "pass", "Reviewer did not confirm this case")
+    state = entry["state"]
+    require(
+        state in ("fact", "inference", "assumption", "unknown"),
+        "Unknown evidence class",
+    )
+    require(state == "fact", f"Unresolved evidence: {state}")
+    for key in ("observation", "counterexample"):
+        require(
+            isinstance(entry[key], str) and bool(entry[key].strip()), f"Missing {key}"
+        )
+
+
+def check_review(spec: Record, review: Record, evidence: Path) -> None:
+    require(
+        set(review)
+        == {
+            "status",
+            "contract_sha256",
+            "reviewer",
+            "evidence_sha256",
+            "open_findings",
+            "cases",
+        },
+        "Unexpected or missing review fields",
+    )
+    require(review["status"] == "pass", "Review failed")
+    packet = review_packet(spec)
+    require(review["contract_sha256"] == packet["contract_sha256"], "Review is stale")
+    require(
+        identity(review["reviewer"]) != identity(spec["review_author"]), "Self-review"
+    )
+    require(review["open_findings"] == [], "Unresolved review findings")
+    cases = review["cases"]
+    require(
+        isinstance(cases, dict) and set(cases) == set(spec["cases"]),
+        "Review coverage differs",
+    )
+    for entry in cases.values():
+        require(isinstance(entry, dict), "Invalid observation")
+        check_observation(entry)
+    content = evidence.read_bytes()
+    require(
+        bool(content.decode("utf-8", errors="replace").strip())
+        and hashlib.sha256(content).hexdigest() == review["evidence_sha256"],
+        "Missing or changed review evidence",
+    )
+
+
+def verify_review(spec: Record, review: Path | None, proof: Path | None) -> None:
+    if review is None and proof is None and "review_author" not in spec:
+        return
+    if review is None or proof is None:
+        raise ValueError("Independent review and proof are required")
+    check_review(spec, read_object(review), proof)
+
+
 def verify(
-    root: Path, skills: Path, contract: Path, facts: Path, answer: Path
+    root: Path,
+    skills: Path,
+    contract: Path,
+    facts: Path,
+    answer: Path,
+    review: Path | None = None,
+    proof: Path | None = None,
 ) -> Record:
-    files = [contract, facts, answer]
+    inputs = {"contract": contract, "facts": facts, "answer": answer}
+    if review is not None:
+        inputs["review"] = review
+    if proof is not None:
+        inputs["proof"] = proof
+    files = list(inputs.values())
     signatures = evidence_hashes(files)
     stamp = snapshot(root)
     spec = contract_for(contract, stamp)
+    verify_review(spec, review, proof)
     require((root / ".brain").is_dir(), "Missing project memory")
     memory = invoke(skills, "project-brain", "brain_check", "--root", root)
     require(
@@ -193,7 +283,7 @@ def verify(
         **measured,
         "goal": spec["goal"],
         "cases": spec["cases"],
-        "evidence_sha256": dict(zip(("contract", "facts", "answer"), signatures)),
+        "evidence_sha256": dict(zip(inputs, signatures)),
         "status": "pass",
     }
 
@@ -202,7 +292,11 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--root", type=Path, default=Path.cwd())
     parser.add_argument("--skills-dir", type=Path, default=SKILLS)
-    parser.add_argument("--snapshot", action="store_true")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--snapshot", action="store_true")
+    mode.add_argument("--review-packet", action="store_true")
+    parser.add_argument("--review", type=Path)
+    parser.add_argument("--proof", type=Path)
     for name in ("contract", "facts", "answer"):
         parser.add_argument("--" + name, type=Path)
     args = parser.parse_args()
@@ -210,13 +304,22 @@ def main() -> int:
     try:
         if args.snapshot:
             result: Record = snapshot(root)
+        elif args.review_packet:
+            require(bool(args.contract), "Supply --contract")
+            result = review_packet(contract_for(args.contract, snapshot(root)))
         else:
             require(
                 all((args.contract, args.facts, args.answer)),
                 "Supply --contract, --facts and --answer",
             )
             result = verify(
-                root, args.skills_dir.resolve(), args.contract, args.facts, args.answer
+                root,
+                args.skills_dir.resolve(),
+                args.contract,
+                args.facts,
+                args.answer,
+                args.review,
+                args.proof,
             )
         print(json.dumps(result, sort_keys=True))
         return 0

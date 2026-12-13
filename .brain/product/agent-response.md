@@ -48,6 +48,8 @@ finite values. Compare exact quotes and independently supplied facts before
 style review. A reference cannot alias the answer. For joint release claims,
 compare facts to new measurements on the same inputs. A supplied schema needs a separate validator.
 
+Keep observed facts separate from inferences, assumptions and unknowns. Verify consequential premises before making a completion claim.
+
 ### Style check output
 
 `scripts/style_check.py` prints each finding with its line and ends with

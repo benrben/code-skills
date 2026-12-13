@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 import shutil
 import subprocess
 import tempfile
@@ -66,13 +67,50 @@ def restore_tests(root: Path, dest: Path, changes: ChangeSet) -> None:
         target.write_bytes(blob)
 
 
+def replay_launcher(root: Path, program: str) -> str:
+    """Execute project launchers from the replay copy, retaining the environment."""
+    path = Path(program)
+    if path.parts[:1] in ((".venv",), ("venv",)):
+        return str(root / path)
+    resolved = Path(shutil.which(program) or program)
+    if not resolved.is_absolute():
+        return program
+    actual = resolved.resolve()
+    if not actual.is_relative_to(root.resolve()):
+        return program
+    relative = actual.relative_to(root.resolve())
+    if relative.parts[:1] in ((".venv",), ("venv",)):
+        return program
+    return "./" + relative.as_posix()
+
+
+def checkout_path(root: Path, value: str) -> bool:
+    """Check resolved arguments, including --flag=/path and path aliases."""
+    if str(root) in value:
+        return True
+    path = Path(value.partition("=")[2] if "=" in value else value)
+    return path.is_absolute() and path.resolve().is_relative_to(root.resolve())
+
+
+def replay_path(root: Path, dest: Path) -> str:
+    """Resolve nested tools such as env runner against the disposable copy."""
+    entries = []
+    for entry in os.get_exec_path():
+        path = Path(entry)
+        if path.is_absolute() and path.resolve().is_relative_to(root.resolve()):
+            local = path.resolve().relative_to(root.resolve())
+            if local.parts[:1] not in ((".venv",), ("venv",)):
+                entry = str(dest / local)
+        entries.append(entry)
+    return os.pathsep.join(entries)
+
+
 def replay_command(root: Path, config: dict[str, Any]) -> list[str]:
     command = project_test_command(root, config)
     if not command:
         raise ValueError("Replay has no test command")
-    if command[0].startswith((".venv/", "venv/")):
-        command[0] = str(root / command[0])
-    if any(str(root) in arg for arg in command[1:]):
+    command[0] = replay_launcher(root, command[0])
+    if any(checkout_path(root, arg) for arg in command[1:]):
         raise ValueError("Replay needs project-relative test paths")
     return command
 
@@ -89,7 +127,12 @@ def replay(
         copy_current(root, dest)
         restore_tests(root, dest, changes)
         env = project_execution_env(
-            {"PYTHONPATH": "", "PYTHONDONTWRITEBYTECODE": "1", "PWD": str(dest)}
+            {
+                "PATH": replay_path(root, dest),
+                "PYTHONPATH": "",
+                "PYTHONDONTWRITEBYTECODE": "1",
+                "PWD": str(dest),
+            }
         )
         run = run_command(command, dest, timeout, env)
     execution = gate_tests.parse_test_execution(run.output)

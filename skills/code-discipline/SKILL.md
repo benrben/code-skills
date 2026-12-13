@@ -7,37 +7,19 @@ description: Install and set up code-discipline for a project in Codex and Claud
 
 ## Installation includes setup
 
-A request to install code-discipline for a project includes first-time setup
-in the same conversation. Do these steps in order:
+On installation, follow [guided setup](references/project-setup-chat.md)
+in this conversation. Install and verify the requested source. Use the
+supported local command for a supplied checkout. Read the installed copy
+now and start the first question. No restart is needed for setup.
 
-1. Read [guided project setup](references/project-setup-chat.md) before you
-   install.
-2. Install the requested copy and verify it. When the user gives a checkout,
-   use the supported local command. Do not download from GitHub instead, and
-   do not improvise with installer internals.
-3. Start the first setup question directly. Do not end with an installation
-   summary. Do not ask whether to do setup next. A restart is only for future
-   skill discovery, so read the installed instructions and continue now.
-4. Complete the two user choices, save the policy, and verify the enabled
-   checks before handoff.
-
-Treat existing settings this way:
-
-- Settings without `setup.completed: true`: keep them as the starting
-  recommendation and finish the conversation.
-- Settings with that marker: reuse the completed policy.
-
-Pending user choices remain pending; installation alone is not "ready". Report
-real verification blockers separately. Continue the setup choices that do not
-depend on the blocker.
+Reuse policy marked `setup.completed: true`. Otherwise keep existing
+settings as recommendations. Finish both choices, save them, and verify
+enabled gates. Report blockers separately. Pending choices stay pending.
 
 ## Engineering discipline
 
-Read the configured gates before you write code; they are the acceptance
-criteria. Design the code and its tests together so that they pass on the
-first run. Run the checks early. A first-run pass is a design target; it is
-never a reason to delay checks. Own the complete result until every required
-gate passes. Prefer code that a competent stranger understands quickly.
+Read the configured gates first. Design implementation and tests together.
+Run checks early. Own the result through verification.
 
 ## Choose the workflow
 
@@ -56,12 +38,23 @@ A small patch to a payment path is Strict. A label edit is usually Light.
 Use project conventions over personal design preferences. Respect user and
 repository limits on commits, delegation, and side effects.
 
-For multi-step work, carry one short task record through planning, execution
-and handoff. Keep it internal unless the user asks. Record the goal, observable
-acceptance cases, invariants, allowed actions, exclusions and required proof.
-For each consequential assumption, choose a counterexample that would refute it.
-Before handoff match each acceptance case to an observation on the final inputs.
-Report missing evidence even when every enabled gate passes.
+For multi-step work record the goal, acceptance cases, invariants, allowed
+actions, exclusions and required proof. For each consequential premise,
+mark one state before acting.
+
+- **Fact** has a fresh observation on the relevant inputs.
+- **Inference** follows from observations. Name the dependency.
+- **Assumption** needs a test. Try the counterexample that would change the decision.
+- **Unknown** lacks evidence. Identify the missing observation.
+
+Pause only the action that depends on an unresolved premise. Check the
+counterexample before taking that action. Invalidate the classification
+when its source changes. Match each case to final evidence at handoff.
+
+For Strict work, use the [independent review](references/quality-loop.md#independent-review)
+procedure when authorized. A reviewer needs fresh context without the
+author's reasoning. If unavailable, report that gap. Never label your
+own second pass independent.
 
 When `.brain/` exists, run the project's trusted brain checker before handoff.
 Use the installed project-brain checker if needed. If unavailable, mark this
@@ -87,36 +80,19 @@ when the project needs an adapter.
 
 ## Project policy
 
-Quality settings belong only to the target project.
+Read the target's `.quality/quality-gate.json` and `.quality/quality-thresholds.json`.
+Respect existing settings. Only explicit approval permits a policy change.
+Never change bundled defaults, global settings or another project's policy.
+Audit and certification leave the source and policy untouched.
 
-- Read its `.quality/quality-gate.json` and `.quality/quality-thresholds.json`
-  before coding. Reuse saved choices; do not ask again.
-- Never change the skill's bundled defaults, global settings, or another
-  project's policy to configure this project.
-- Installing or invoking the skill does not accept strict defaults.
-- A project without a gate uses focused checks, unless the user asks to set
-  up project gates.
-- Existing configuration is already a project policy. Offer the guided setup
-  when the user asks to review it.
-- An audit or a certification run alone is read-only.
+Without a gate, run focused checks unless setup was requested. For first
+use follow [guided setup](references/project-setup-chat.md). Confirm checks
+and limits before initialization. Installation never implies accepting defaults.
 
-For first use, follow [guided setup](references/project-setup-chat.md). Offer
-two short choices: recommended checks or customization, then suggested limits
-or adjustments. Explain the recommendations briefly. Show individual gate keys
-and detailed metrics only when the user asks or chooses customization. Discuss
-the choices in chat before you initialize or run the baseline. Then initialize,
-and save the choices in the target project's `.quality/` files before you run
-checks.
-
-Once the project is configured, know its commands, scope, coverage limits, and
-complexity limits. Use `scripts/quality` and the
+For configured projects use `scripts/quality` and the
 [repair procedure](references/quality-loop.md#results-and-the-repair-loop).
-Read the other reference sections when you configure or diagnose their checks.
-The runner may install quality tools, never project dependencies. A missing
-prerequisite stays an explicit blocker; missing evidence is never a pass. See
-[runner setup](references/quality-loop.md#first-use-setup) and
-[repository setup](references/repository-setup.md) for installation and
-adapters.
+The runner may install quality tools only. See [runner setup](references/quality-loop.md#first-use-setup)
+and [adapters](references/repository-setup.md) for missing prerequisites.
 
 ## The work order
 
@@ -140,19 +116,11 @@ adapted from Robert C. Martin's [ub-mode](https://github.com/unclebob/ub-mode)
      paths with the project-brain lookup, even in files without pointers. For new work, read the
      `INDEX.md` files in `.brain/` and open only the matching files. If the
      brain and the code conflict, stop and report both sides.
-   - Decide once. One decision lives in one place. Ship the smallest edit
-     that solves the problem.
-   - Shape the data before the logic. Do first the step that helps every
-     later step.
-   - Remove before you add. Take out the complexity the change makes
-     unnecessary before you add code.
-   - Redesign for a new requirement; do not bolt it onto the old design. Ask
-     what you would have built if the requirement had been there from the
-     start. Then deliver that design in small pieces.
-   - Aim at an end state you can check. A break in the middle is acceptable
-     only when you planned it and can undo it.
-   - Build the tool when the work is not obvious at a glance. Do one unit by
-     hand, then make the tool reproduce that unit.
+   - Keep each decision in one place. Design the data first. Remove obsolete
+     complexity before adding code. For a new requirement, reconsider the
+     design and deliver the smallest reversible steps.
+   - Automate repetitive work after reproducing one unit by hand.
+
 3. **Write the failing test first.** Watch it fail for the reason you expect.
    Then make the smallest change that passes. When an honest test is
    impractical, say so; never write a hollow one.
@@ -170,35 +138,22 @@ adapted from Robert C. Martin's [ub-mode](https://github.com/unclebob/ub-mode)
    tests only when the user explicitly approves. Then rerun with
    `--allow-policy-change` or `--allow-test-removal`.
 
-   Inspect missing test
-   names, moves and changed assertions even when the total stays constant.
-   Use the same test command across scopes to preserve the comparison.
-   When code and tests change together, inspect the prior suite replay.
-   Reproduce each failure and explain the changed behavior. An intentional
-   change needs an accepted contract and a reviewed test migration.
-6. **Repair until green.** Read the terminal report and
-   `quality_items.py --next`. Fix the cause, run focused tests, then rerun the
-   gate. Finish one small unit and check it before you start the next.
+   Inspect missing tests, moves and changed assertions even at equal counts.
+   Keep the command stable across scopes. When code and tests both change,
+   inspect prior-suite replay. Reproduce and explain each regression.
+   Intentional changes need an accepted contract and reviewed test migration.
 
-   Failures, missing coverage, broken adapters, and unfinished features are
-   work to complete. They are never a successful stopping point. Do not hand
-   back a repair list while you can act. There is no fixed retry count.
+6. **Repair until green.** Inspect the report and `quality_items.py --next`.
+   Fix one cause, run focused tests, then rerun the gate. Never lower
+   thresholds, weaken assertions, hide files or use no-ops to pass.
+   A user-approved policy change needs a new run and an explanation.
 
-   Never lower thresholds or disable enabled gates merely to get green. The
-   user can revise project policy explicitly; explain the changed evidence,
-   save the choice, and rerun. Never weaken assertions, hide production files,
-   or substitute no-ops.
+   Record the failing check, location, hypothesis, edit and outcome. When
+   progress stalls, stop editing and isolate the failure. Resume on new
+   evidence. After two fixes based on the same premise fail, state and
+   test it before a third attempt. Use the incident replay in project-brain
+   for a durable lesson. Stay within the original scope.
 
-   Track the failing check and location, hypothesis, attempted edit and result.
-   If the same failure recurs without measurable improvement, a refuted
-   hypothesis or new evidence, pause edits. Isolate a smaller reproducer.
-   Resume on new evidence. Do not expand scope to escape a failing check.
-
-   Question the premise after two failures. When two fixes built on the same
-   assumption fail the same gate, write that assumption in one sentence and
-   test it. Do not start a third fix until you have. When the test settles
-   it, note the scar for a proposed `experience/` entry at handoff. Lower a
-   function's CRAP by splitting it, testing it, or both.
 7. **Probe the tests, then refactor.** A test that would still pass if the
    code returned nothing proves nothing; replace it. When the project has a
    mutation-testing tool, run it on the changed code. Cover what is uncovered

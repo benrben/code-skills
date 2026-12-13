@@ -38,6 +38,8 @@ inputs again if they drift. Bind cut IDs to the scanned source and graph.
 A matching ID verifies freshness only. Joint verification checks the cycle
 limit on a complete scan. Commit only with separate authorization.
 
+Treat static edges as inferences and try to disprove them against the source before approving a structural change.
+
 ### Zero dependencies
 
 The analyzer uses only the Python standard library. Source: commit d3c70b6.

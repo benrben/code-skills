@@ -108,6 +108,8 @@ and tests change, replay the Git base tests separately. Joint release checks
 compare independent facts with fresh results from all four skills and block
 on missing evidence or input drift.
 
+For Strict joint releases, require a fresh independent review against the frozen contract. Missing proof and unresolved premises block the claim. An ordinary contract keeps its existing checks.
+
 ### Project policy files
 
 `.quality/quality-gate.json` holds the gates, source scope, test command, and
