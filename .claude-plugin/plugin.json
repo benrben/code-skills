@@ -1,14 +1,29 @@
 {
   "$schema": "https://json.schemastore.org/claude-code-plugin-manifest.json",
   "name": "code-skills",
-  "displayName": "Code Discipline",
+  "displayName": "Code Skills",
   "version": "3.0.0",
-  "description": "Engineering discipline with eleven generic quality gates for any language: no shortcuts, secrets, file size, comments, project checks, tests, coverage, complexity, duplication, dead code, and vulnerable dependencies.",
+  "description": "Three skills for coding agents: code-discipline runs eleven quality gates on every change, architecture-simplifier audits structure and cuts accidental complexity, and agent-response keeps replies clear and plain.",
   "author": {
     "name": "Ben Reich",
     "url": "https://github.com/benrben"
   },
   "homepage": "https://github.com/benrben/code-skills",
   "repository": "https://github.com/benrben/code-skills",
-  "keywords": ["engineering", "quality", "quality-gates", "coverage", "complexity", "duplication", "dead-code", "secrets", "vulnerabilities"]
+  "keywords": [
+    "engineering",
+    "quality",
+    "quality-gates",
+    "coverage",
+    "complexity",
+    "duplication",
+    "dead-code",
+    "secrets",
+    "vulnerabilities",
+    "architecture",
+    "refactoring",
+    "import-cycles",
+    "plain-language",
+    "writing"
+  ]
 }

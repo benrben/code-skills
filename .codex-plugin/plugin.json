@@ -1,25 +1,41 @@
 {
   "name": "code-skills",
   "version": "3.0.0",
-  "description": "Engineering discipline with eleven generic quality gates for any language: no shortcuts, secrets, file size, comments, project checks, tests, coverage, complexity, duplication, dead code, and vulnerable dependencies.",
+  "description": "Three skills for coding agents: code-discipline runs eleven quality gates on every change, architecture-simplifier audits structure and cuts accidental complexity, and agent-response keeps replies clear and plain.",
   "author": {
     "name": "Ben Reich",
     "url": "https://github.com/benrben"
   },
   "homepage": "https://github.com/benrben/code-skills",
   "repository": "https://github.com/benrben/code-skills",
-  "keywords": ["engineering", "quality", "quality-gates", "coverage", "complexity", "duplication", "dead-code", "secrets", "vulnerabilities"],
+  "keywords": [
+    "engineering",
+    "quality",
+    "quality-gates",
+    "coverage",
+    "complexity",
+    "duplication",
+    "dead-code",
+    "secrets",
+    "vulnerabilities",
+    "architecture",
+    "refactoring",
+    "import-cycles",
+    "plain-language",
+    "writing"
+  ],
   "skills": "./skills/",
   "interface": {
-    "displayName": "Code Discipline",
-    "shortDescription": "Engineering discipline and strict quality loops.",
-    "longDescription": "Applies behavior-preserving engineering discipline and loops through eleven generic gates (no shortcuts, secrets, file size, comments, the project's own lint/type/format/build checks, tests, coverage, complexity, duplication, dead code, and vulnerable dependencies) on the agent's change until every applicable gate passes.",
+    "displayName": "Code Skills",
+    "shortDescription": "Quality gates, architecture audits, and clear replies.",
+    "longDescription": "code-discipline loops through eleven generic gates (no shortcuts, secrets, file size, comments, the project's own lint/type/format/build checks, tests, coverage, complexity, duplication, dead code, and vulnerable dependencies) until every enabled gate passes. architecture-simplifier reviews design plans and audits codebases for import cycles, thin wrappers, and crowded folders, with a visual HTML report. agent-response writes user replies in clear, plain English and picks a diagram, interactive page, or video when it helps.",
     "developerName": "Ben Reich",
     "category": "Developer Tools",
     "capabilities": [],
     "defaultPrompt": [
       "Use code discipline while implementing and verifying this change.",
-      "Run the repository quality loop and fix every issue until it passes."
+      "Run the repository quality loop and fix every issue until it passes.",
+      "Audit this codebase's architecture and show the simplification report."
     ]
   }
 }

@@ -46,10 +46,11 @@ sources.
 
 Run these five steps in order for an existing codebase:
 
-1. **Measure structure.** Run the analyzer on the target repository:
+1. **Measure structure.** Run the analyzer from the target repository's root.
+   `<skill-directory>` is the folder that holds this file:
 
    ```bash
-   python3 skills/architecture-simplifier/scripts/arch_analyze.py \
+   python3 <skill-directory>/scripts/arch_analyze.py \
      --root . \
      --html .quality/architecture-report.html
    ```

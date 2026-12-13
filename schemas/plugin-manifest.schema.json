@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://github.com/benrben/code-skills/schemas/plugin-manifest.schema.json",
-  "title": "Code Discipline Plugin Manifest",
+  "title": "Code Skills Plugin Manifest",
   "type": "object",
   "required": [
     "name",
