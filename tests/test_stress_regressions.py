@@ -72,7 +72,7 @@ class RegressionTests(unittest.TestCase):
             cases.git(root, "worktree", "add", "--detach", str(linked))
             store = evidence.state_directory(linked)
             self.assertNotEqual(store, evidence.state_directory(root))
-            self.assertEqual(store.parent.parent, root / ".git/worktrees")
+            self.assertEqual(store.parent.parent, root.resolve() / ".git/worktrees")
 
     def test_recover_test_cases(self):
         with tempfile.TemporaryDirectory() as tmp:
