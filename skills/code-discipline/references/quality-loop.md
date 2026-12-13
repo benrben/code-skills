@@ -227,9 +227,8 @@ people):
    last. `Next file:` follows; it is the `quality_items.py --next` command that
    prints the first file's items.
 7. The next step. After a red run it is the exact command to rerun. After a
-   green fast run it is "commit this step, then continue" plus the ship-report
-   command. After a green ship report it is `HAND OFF NOW`: the next message
-   is the hand-off, and nothing is added after green.
+   green fast run, review only authorized changes and continue to the full
+   report. A passing full run prompts a check against the original request.
 8. `QUALITY_LOOP=PASS|FAIL|READY_FOR_FULL|ERROR`, `ITEMS_TO_FIX=n`, `STATE=`,
    `HTML=`.
 
@@ -320,6 +319,20 @@ the fast run once — that report is the evidence. The same pattern builds a new
 project in parallel. After the skeleton is green, the parent writes the shared
 contracts and their tests, then starts one sub-agent per directory.
 
+## Certification inputs and recovery
+
+The runner hashes HEAD, repository files from source discovery (including
+tests), policy and custom engine inputs before and after a run. It omits
+report outputs, ignored and generated files. A mismatch blocks certification.
+This compares endpoints. It cannot detect transient changes restored before
+the second measurement. Isolate checks with side effects in a disposable copy.
+
+A repository-local cache keyed by root stores verified counts by test command
+and scope. The state file mirrors the ledger for recovery. Errors, fast runs,
+selected checks and failed certification cannot lower a trusted count. A new
+command starts a separate series. Inspect command changes and watch for tests
+replaced at the same count. Counts alone cannot establish equivalent coverage.
+
 ## The ship report
 
 Before handoff use whole-repository scope for a new project or audit,
@@ -338,11 +351,9 @@ production files, or replace checks with no-ops. If a gate cannot measure valid
 code, repair the adapter or configuration — never rewrite correct code merely
 to manufacture a measurable target.
 
-When the report prints `HAND OFF NOW`, the
-next message is the hand-off: the deliverables list and the report's status
-line. Nothing is added after green — not a linter, not a formatter, not another
-check. Report the disabled gates with the status; PASS covers only the chosen
-project policy.
+After a passing run, match the acceptance cases to current evidence.
+Report the scope, status, disabled gates and any missing proof. Further
+edits invalidate certification. Run again on the final inputs.
 
 ## Readable design and architecture
 

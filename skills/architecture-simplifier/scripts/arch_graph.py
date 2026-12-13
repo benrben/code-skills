@@ -93,6 +93,7 @@ def _collect_findings(
         sdp=_detect_sdp_violations(scan.modules, edges),
         pain=_detect_zone_of_pain(scan, edges, mod_churn if commits else None),
         git_pairs=git_pairs,
+        history_size=len(commits),
     )
 
 
@@ -112,13 +113,15 @@ def _coverage(scan: ScanResult) -> tuple[str, dict[str, object], str]:
     errors = [item.rel_path for item in scan.files if item.parse_error]
     scanned = len(scan.files) - len(errors)
     candidates = len(scan.files) + sum(scan.unsupported.values())
-    status = "OK" if scanned == candidates else "PARTIAL"
+    status = "OK" if scanned == candidates and not scan.unresolved else "PARTIAL"
     if not scanned:
         status = "UNSUPPORTED"
     coverage = {
         "analyzed": scanned,
         "candidates": candidates,
         "parseErrors": errors,
+        "unresolved": list(scan.unresolved),
+        "resolvedScriptImports": scan.resolved,
         "unsupported": scan.unsupported,
     }
     scope = (
@@ -130,6 +133,8 @@ def _coverage(scan: ScanResult) -> tuple[str, dict[str, object], str]:
         )
     if errors:
         scope += f" · {len(errors)} parse errors"
+    if scan.unresolved:
+        scope += f" · {len(scan.unresolved)} unresolved imports or config issues"
     return status, coverage, scope
 
 
@@ -154,6 +159,13 @@ def _recommendations(
             }
         )
     return cuts, issues, [owners[group[0]] for group in internal]
+
+
+def _history_coverage(coverage: dict[str, object], enabled: bool, count: int) -> None:
+    coverage["gitCommits"] = count if enabled else None
+    coverage["gitStatus"] = (
+        "disabled" if not enabled else ("available" if count else "unavailable")
+    )
 
 
 def build_report_data(
@@ -181,7 +193,8 @@ def build_report_data(
     cuts, issues, internal = _recommendations(f)
     cycle_count = len(f.cycles) + len(internal)
     base_score = max(10, 100 - sum(int(str(c["scoreGain"])) for c in cuts))
-    max_coupling = max((pct for _, _, _, pct in f.git_pairs), default=0)
+    max_coupling = max((pct for _, _, _, pct in f.git_pairs), default=None)
+    _history_coverage(coverage, use_git, f.history_size)
 
     cycle_nodes = {node for group in f.cycles for node in group}
     flagged = cycle_nodes | f.bags | f.god_mods | f.hubs | set(internal)

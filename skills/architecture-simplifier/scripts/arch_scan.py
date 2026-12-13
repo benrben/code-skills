@@ -8,7 +8,7 @@ import re
 from collections import Counter
 from collections.abc import Iterable
 
-from arch_imports import SCRIPT_SUFFIXES, PythonImports, python_index, script_imports
+from arch_imports import SCRIPT_SUFFIXES, PythonImports, python_index, ScriptResolver
 
 OTHER_SOURCE = frozenset(
     ".rs .java .kt .kts .swift .cs .php .rb .c .cpp .cc .cxx .h .hpp .scala .dart "
@@ -79,6 +79,8 @@ class ScanResult:
     modules: tuple[str, ...]
     folder_smells: tuple[FolderSmell, ...]
     unsupported: dict[str, int]
+    unresolved: tuple[str, ...] = ()
+    resolved: int = 0
 
 
 def scan_repository(root: pathlib.Path, src_subdir: str = "") -> ScanResult:
@@ -99,11 +101,13 @@ def scan_repository(root: pathlib.Path, src_subdir: str = "") -> ScanResult:
         for p in raw_paths
         if p.suffix.lower() in SCRIPT_SUFFIXES
     }
+    resolver = ScriptResolver(scripts)
+    resolver.configure(resolved_root, base)
     module_names = sorted({_module_for(base, p) for p in raw_paths})
     module_set = set(module_names)
 
     files = tuple(
-        _analyze_file(base, path, module_set, index, scripts) for path in raw_paths
+        _analyze_file(base, path, module_set, index, resolver) for path in raw_paths
     )
     smells = tuple(_find_folder_smells(base, raw_paths))
     return ScanResult(
@@ -112,6 +116,8 @@ def scan_repository(root: pathlib.Path, src_subdir: str = "") -> ScanResult:
         modules=tuple(module_names),
         folder_smells=smells,
         unsupported=dict(unsupported),
+        unresolved=tuple(resolver.unresolved),
+        resolved=resolver.resolved,
     )
 
 
@@ -179,7 +185,7 @@ def _analyze_file(
     path: pathlib.Path,
     module_set: set[str],
     index: dict[str, str],
-    scripts: set[str],
+    scripts: ScriptResolver,
 ) -> SourceFile:
     text = path.read_text(encoding="utf-8", errors="replace")
     rel = path.relative_to(base).as_posix()
@@ -193,7 +199,7 @@ def _analyze_file(
     elif ext == ".go":
         targets, files = _go_imports(text), set()
     else:
-        targets, files = script_imports(text, rel, scripts)
+        targets, files = scripts.imports(text, rel)
     imports, deep_targets = _extract_module_imports(targets, mod, module_set)
     code_lines, forward_lines = _count_lines(text)
     classes, abstracts, flag_names = _count_design_signals(text)

@@ -28,7 +28,7 @@ LONG_SENTENCE = "long sentence"
 LONG_PARAGRAPH = "long paragraph"
 LISTED_WORD = "word"
 
-_FENCE = re.compile(r"^\s*(```|~~~)")
+_FENCE = re.compile(r"^ {0,3}(`{3,}|~{3,})(.*)$")
 _HEADING = re.compile(r"^\s*#{1,6}\s+")
 _LIST_ITEM = re.compile(r"^\s*(?:[-*+]|\d+[.)])\s+")
 _QUOTE = re.compile(r"^\s*>\s?")
@@ -149,7 +149,7 @@ class _BlockReader:
         self.flush()
         if not self._fence:
             self._fence = fence.group(1)
-        elif fence.group(1) == self._fence:
+        elif fence.group(1).startswith(self._fence) and not fence.group(2).strip():
             self._fence = ""
         return True
 

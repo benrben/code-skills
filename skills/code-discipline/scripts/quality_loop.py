@@ -22,6 +22,7 @@ from typing import Any, TextIO
 
 import diff_scope
 import project_setup
+import quality_evidence
 import quality_report
 import quality_run
 from diff_scope import ChangeSet
@@ -275,6 +276,14 @@ def analyze(
     configuration and runner errors."""
     if args.config and not files.config.is_file():
         raise ValueError(f"configuration not found: {files.config}")
+    evidence = quality_evidence.Evidence(
+        default_artifact_dir(root) / "verified-counts.json", root, previous_state
+    )
+    policy = [files.config, files.thresholds or root / THRESHOLDS_NAME]
+    if args.gate_script:
+        policy.append(Path(args.gate_script).resolve())
+    outputs = {files.html, files.state}
+    before = quality_evidence.fingerprint(root, policy, outputs)
     changes = change_set(args, root)
     thresholds = load_thresholds(files.thresholds)
     config = load_config(files.config if files.config.is_file() else None)
@@ -284,6 +293,7 @@ def analyze(
         root, auto_install=auto_install, cache_dir=tool_cache_dir(config, root)
     )
     names = selection_names(args)
+    key = quality_evidence.suite_key(changes.kind, config)
     analysis = engine(
         root,
         config,
@@ -293,9 +303,12 @@ def analyze(
         fast=args.fast,
         allow_policy_change=args.allow_policy_change,
         allow_test_removal=args.allow_test_removal,
-        previous_state=previous_state,
+        previous_state=evidence.previous(key),
         tools=tools,
         runner=runner_for(root),
+    )
+    evidence.finish(
+        analysis, key, before, quality_evidence.fingerprint(root, policy, outputs)
     )
     analysis.reference = args.commit or None
     if args.commit:
@@ -363,6 +376,8 @@ def run_locked(args: argparse.Namespace, root: Path) -> int:
     ) as raised:
         error = str(raised) or type(raised).__name__
         analysis = error_analysis(args, root, error)
+        if previous and previous.get("root") == str(root):
+            analysis.baselines = previous.get("baselines") or {}
         code = 2
     analysis.rerun_command = rerun_command(args, root, files)
     analysis.full_rerun_command = rerun_command(args, root, files, full=True)

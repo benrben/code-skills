@@ -3,6 +3,7 @@
 Status: Active
 Applies to: skills/project-brain/
 Source: skills/project-brain/SKILL.md
+Source SHA256: 914f6a408a5af65c63f4ff64d82812b96faa67364601e2dad5a5d6301df5515b
 Decision: [0002](../decisions/0002-project-brain.md)
 
 ## Personas
@@ -49,6 +50,14 @@ invariant, or a rejected major alternative. It writes after the user approves.
 `scripts/brain_check.py --root <repo>` prints one finding per line and ends
 with `BRAIN_ITEMS=n` and `BRAIN_WARNINGS=n`. It exits 1 on any error, and
 warnings do not fail it.
+
+### Scope and provenance
+
+The `--for-path` lookup returns explicit pointers and active scope matches.
+Active product headers name their source. When a pinned source changes,
+warn and verify the affected requirement before using it. Keep the original
+status until an authorized change. Before retiring a lesson, replay its
+regression case against the broken and corrected behavior.
 
 ### Pointer format
 

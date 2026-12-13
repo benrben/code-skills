@@ -20,9 +20,7 @@ ADR = (
     "# 0001. Use one queue\n\nStatus: Active\nDate: 2026-12-13\n\n"
     "## Context\n\nx\n\n## Decision\n\nx\n\n## Rejected Alternatives\n\n- y\n"
 )
-PRODUCT = (
-    "# Refunds\n\nStatus: Active\n\n## Invariants\n\n### Refund window (30 days)\n"
-)
+PRODUCT = "# Refunds\n\nStatus: Active\nSource: Ticket 43\n\n## Invariants\n\n### Refund window (30 days)\n"
 EXPERIENCE = (
     "# CI clock\n\nStatus: Active\nApplies to: src/app.py\n\n"
     "**Trigger:** a date test fails in CI.\n\n"
@@ -84,7 +82,10 @@ class BrainStructureTests(BrainTestCase):
 
     def test_the_index_and_the_folder_must_agree(self) -> None:
         self.healthy_brain()
-        self.write(".brain/product/glossary.md", "# Glossary\n\nStatus: Active\n")
+        self.write(
+            ".brain/product/glossary.md",
+            "# Glossary\n\nStatus: Active\nSource: Owner\n",
+        )
         index = self.root / ".brain" / "product" / "INDEX.md"
         index.write_text(
             index.read_text() + "- [Gone](gone.md) — x\n- [Web](https://x.io)\n"

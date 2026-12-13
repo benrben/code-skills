@@ -678,7 +678,7 @@ svg.arch-svg { width: 100%; height: auto; display: block; }
         <svg class="arch-svg" id="svg-before" viewBox="0 0 640 310" role="img" aria-label="Current architecture"></svg>
       </div>
       <div class="map-frame">
-        <div class="map-bar"><span>After Approved Cuts</span><span class="map-tag good" id="after-tag">5 modules · 0 cycles · 0 wrappers</span></div>
+        <div class="map-bar"><span>Selection preview</span><span class="map-tag good" id="after-tag">5 modules · 0 cycles · 0 wrappers</span></div>
         <svg class="arch-svg" id="svg-after" viewBox="0 0 640 310" role="img" aria-label="Proposed architecture"></svg>
       </div>
     </div>
@@ -741,10 +741,10 @@ svg.arch-svg { width: 100%; height: auto; display: block; }
         <span class="count-pill">via code-discipline</span>
       </div>
       <div class="pipe">
-        <div class="pipe-step"><span class="pipe-num">1</span><div><strong>Approve cuts</strong><span>Pick the cuts you want above</span></div></div>
+        <div class="pipe-step"><span class="pipe-num">1</span><div><strong>Request approval</strong><span>Selection only drafts a proposal</span></div></div>
         <div class="pipe-step"><span class="pipe-num">2</span><div><strong>Pin behavior</strong><span>Tests lock outputs before edits</span></div></div>
         <div class="pipe-step"><span class="pipe-num">3</span><div><strong>Simplify one cut</strong><span>Structure only, zero feature mix</span></div></div>
-        <div class="pipe-step"><span class="pipe-num">4</span><div><strong>Pass 11 gates &amp; commit</strong><span>Green quality loop per cut</span></div></div>
+        <div class="pipe-step"><span class="pipe-num">4</span><div><strong>Verify and rescan</strong><span>Commit only when authorized</span></div></div>
       </div>
     </section>
   </div>
@@ -758,7 +758,7 @@ svg.arch-svg { width: 100%; height: auto; display: block; }
     </div>
     <div class="actions">
       <button class="btn" id="preview-btn" type="button">Preview prompt</button>
-      <button class="btn primary" id="copy-btn" type="button">Copy approved plan</button>
+      <button class="btn primary" id="copy-btn" type="button">Copy proposal</button>
     </div>
   </div>
   <pre class="prompt-box" id="prompt-box" hidden></pre>
@@ -834,7 +834,7 @@ svg.arch-svg { width: 100%; height: auto; display: block; }
   "cuts": [
     {
       "id": "C1",
-      "selected": true,
+      "selected": false,
       "severity": "medium",
       "action": "Delete Wrappers",
       "principle": "Deep Modules",
@@ -846,11 +846,11 @@ svg.arch-svg { width: 100%; height: auto; display: block; }
       "nodes": ["order-svc", "bill-svc"],
       "diagram": "wrapper",
       "fence": "Confirm no external package imports order_svc/ or bill_facade/.",
-      "handoff": "Pin route tests → delete 5 files → run code-discipline → commit."
+      "handoff": "Pin route tests → delete 5 files → run code-discipline → rescan."
     },
     {
       "id": "C2",
-      "selected": true,
+      "selected": false,
       "severity": "high",
       "action": "Break Cycle",
       "principle": "ADP · Acyclic",
@@ -862,11 +862,11 @@ svg.arch-svg { width: 100%; height: auto; display: block; }
       "nodes": ["orders", "billing"],
       "diagram": "cycle",
       "fence": "Check if invoices need live order state or a line-item snapshot.",
-      "handoff": "Add pure pricing/ tests → move tax & totals → verify 0 cycles → commit."
+      "handoff": "Add pure pricing/ tests → move tax & totals → verify 0 cycles → rescan."
     },
     {
       "id": "C3",
-      "selected": true,
+      "selected": false,
       "severity": "medium",
       "action": "Split Grab-Bag",
       "principle": "AHA · CRP",
@@ -878,7 +878,7 @@ svg.arch-svg { width: 100%; height: auto; display: block; }
       "nodes": ["utils"],
       "diagram": "bag",
       "fence": "Check if any CLI script imports common/utils/ directly.",
-      "handoff": "Pin outputs → inline per caller → delete utils/ → quality gates → commit."
+      "handoff": "Pin outputs → inline per caller → delete utils/ → quality gates → rescan."
     },
     {
       "id": "C4",
@@ -894,7 +894,7 @@ svg.arch-svg { width: 100%; height: auto; display: block; }
       "nodes": ["api", "db"],
       "diagram": "boundary",
       "fence": "Check if an OpenAPI spec pins exact JSON field names.",
-      "handoff": "Pin API responses → map rows in db/ → full ship report → commit."
+      "handoff": "Pin API responses → map rows in db/ → full ship report → rescan."
     }
   ],
   "reuse": [
@@ -926,41 +926,31 @@ svg.arch-svg { width: 100%; height: auto; display: block; }
 
   function projected() {
     const picked = data.cuts.filter((c) => c.selected);
-    const score = Math.min(100, data.baseScore + picked.reduce((a, c) => a + c.scoreGain, 0));
     const m = {
       modules: data.metrics.modules.now,
       cycles: data.metrics.cycles.now,
       wrappers: data.metrics.wrappers.now,
       couplingPct: data.metrics.couplingPct.now
     };
-    picked.forEach((c) => {
-      Object.entries(c.delta || {}).forEach(([k, v]) => { m[k] = Math.max(0, m[k] + v); });
-    });
-    return { picked, score, m };
+    const all = picked.length > 0 && picked.length === data.cuts.length;
+    const graph = all ? data.graphs.proposed : data.graphs.current;
+    const focus = !all && picked.length ? new Set(picked.flatMap(c => c.nodes)) : null;
+    const label = all ? "Concept sketch · verify by rescanning" : focus ? "Current map · affected modules" : "Current map";
+    return { picked, graph, focus, label, m };
   }
 
   function renderHero() {
-    const { score, m } = projected();
+    const { picked, label, graph, m } = projected();
     const circ = 2 * Math.PI * 34;
     const offNow = circ * (1 - data.baseScore / 100);
-    const offAfter = circ * (1 - score / 100);
-    const gain = score - data.baseScore;
-
-    const deltaCard = (label, now, after, max, unit = "") => {
-      const pct = Math.min(100, (after / max) * 100);
-      const tone = after === 0 || after < now ? "good" : (now > 0 && label !== "Modules" ? "warn" : "good");
-      const fill = tone === "good" ? "var(--good)" : "var(--warn)";
-      return `
-        <div class="delta-card">
-          <div class="delta-top"><span>${label}</span></div>
-          <div class="delta-nums">
-            <span class="old">${now}${unit}</span>
-            <span class="arrow">→</span>
-            <span class="new ${tone}">${after}${unit}</span>
-          </div>
-          <div class="bar-track"><div class="bar-fill" style="width:${Math.max(after > 0 ? 10 : 0, pct)}%;background:${fill}"></div></div>
-        </div>
-      `;
+    const deltaCard = (title, value, max, unit = "") => {
+      const shown = value == null ? "Unknown" : value + unit;
+      const pct = value == null ? 0 : Math.min(100, 100 * value / max);
+      return `<div class="delta-card">
+        <div class="delta-top"><span>${title} · now</span></div>
+        <div class="delta-nums"><span class="new">${shown}</span></div>
+        <div class="bar-track"><div class="bar-fill" style="width:${pct}%"></div></div>
+      </div>`;
     };
 
     $("hero").innerHTML = `
@@ -969,34 +959,33 @@ svg.arch-svg { width: 100%; height: auto; display: block; }
         <h1>${esc(data.project)}</h1>
         <div class="hero-meta">
           <span class="meta-chip">${esc(data.scope)}</span>
-          <span class="meta-chip">${m.modules} ${m.modules === 1 ? "module" : "modules"} after cuts</span>
+          <span class="meta-chip">${picked.length} proposed · rescan to verify impact</span>
         </div>
       </div>
       <div class="gauge-box">
-        <svg class="gauge-svg" viewBox="0 0 86 86" role="img" aria-label="Architecture score ${data.baseScore} to ${score}">
+        <svg class="gauge-svg" viewBox="0 0 86 86" role="img" aria-label="Current heuristic score ${data.baseScore}">
           <g transform="rotate(-90 43 43)">
             <circle class="gauge-track" cx="43" cy="43" r="34" />
-            <circle class="gauge-after" cx="43" cy="43" r="34" stroke-dasharray="${circ.toFixed(1)}" stroke-dashoffset="${offAfter.toFixed(1)}" />
             <circle class="gauge-now" cx="43" cy="43" r="34" stroke-dasharray="${circ.toFixed(1)}" stroke-dashoffset="${offNow.toFixed(1)}" />
           </g>
           <text class="gauge-num" x="43" y="43">${data.baseScore}</text>
         </svg>
         <div class="gauge-legend">
-          <div class="gauge-row"><span class="dot warn"></span>Now: ${data.baseScore}</div>
-          <div class="gauge-row"><span class="dot good"></span>Projected: ${score}</div>
-          <span class="gauge-delta">${gain > 0 ? `+${gain} pts` : "No cuts selected"}</span>
+          <div class="gauge-row"><span class="dot warn"></span>Heuristic: ${data.baseScore}</div>
+          <div class="gauge-row"><span class="dot good"></span>Projected: pending rescan</div>
+          <span class="gauge-delta">${picked.length ? "Unverified" : "No cuts selected"}</span>
         </div>
       </div>
       <div class="deltas">
-        ${deltaCard("Modules", data.metrics.modules.now, m.modules, data.metrics.modules.max)}
-        ${deltaCard("Cycles", data.metrics.cycles.now, m.cycles, data.metrics.cycles.max)}
-        ${deltaCard("Wrappers", data.metrics.wrappers.now, m.wrappers, data.metrics.wrappers.max)}
-        ${deltaCard("Git Coupling", data.metrics.couplingPct.now, m.couplingPct, 100, "%")}
+        ${deltaCard("Modules", m.modules, data.metrics.modules.max)}
+        ${deltaCard("Cycles", m.cycles, data.metrics.cycles.max)}
+        ${deltaCard("Wrappers", m.wrappers, data.metrics.wrappers.max)}
+        ${deltaCard("Git Coupling", m.couplingPct, 100, "%")}
       </div>
     `;
-    $("map-pill").textContent = `${data.metrics.modules.now} → ${m.modules} modules`;
+    $("map-pill").textContent = `${picked.length} selected`;
     $("before-tag").textContent = `${data.metrics.modules.now} modules · ${data.metrics.cycles.now} cycles · ${data.metrics.wrappers.now} wrappers`;
-    $("after-tag").textContent = `${m.modules} modules · ${m.cycles} cycles · ${m.wrappers} wrappers`;
+    $("after-tag").textContent = label;
   }
 
   function statsFor(graph, id) {
@@ -1127,12 +1116,13 @@ svg.arch-svg { width: 100%; height: auto; display: block; }
     $("compare-view").hidden = mapMode !== "compare";
     $("single-view").hidden = mapMode === "compare";
 
+    const preview = projected();
     if (mapMode === "compare") {
       drawGraph($("svg-before"), data.graphs.current, false, hoverNodes);
-      drawGraph($("svg-after"), data.graphs.proposed, false, null);
+      drawGraph($("svg-after"), preview.graph, false, preview.focus);
     } else {
-      const g = mapMode === "proposed" ? data.graphs.proposed : data.graphs.current;
-      $("single-label").textContent = mapMode === "proposed" ? "Proposed (Interactive)" : "Current (Interactive)";
+      const g = mapMode === "proposed" ? preview.graph : data.graphs.current;
+      $("single-label").textContent = mapMode === "proposed" ? preview.label : "Current (Interactive)";
       if (!g.nodes.some((n) => n.id === selectedNode)) selectedNode = g.nodes[0].id;
       drawGraph($("svg-single"), g, true, null);
       renderInspector(g);
@@ -1203,11 +1193,9 @@ svg.arch-svg { width: 100%; height: auto; display: block; }
   }
 
   function renderCuts() {
-    $("cuts-pill").textContent = `${data.cuts.length} cuts · ${data.baseScore} → ${projected().score}`;
-    let running = data.baseScore;
+    $("cuts-pill").textContent = `${projected().picked.length} of ${data.cuts.length} selected`;
     $("cuts-grid").innerHTML = data.cuts.map((c, idx) => {
-      if (c.selected) running = Math.min(100, running + c.scoreGain);
-      const mile = c.selected ? `→ ${running}/100` : "skipped";
+      const mile = c.selected ? "in proposal" : "unselected";
       return `
       <article class="cut-card ${c.selected ? "selected" : ""}" data-cut="${esc(c.id)}">
         <div class="cut-top">
@@ -1215,7 +1203,7 @@ svg.arch-svg { width: 100%; height: auto; display: block; }
           <span class="step-mile">#${idx + 1}</span>
           <span class="action-pill ${esc(c.severity)}">${esc(c.action)}</span>
           <span class="principle-tag">${esc(c.principle)}</span>
-          <span class="score-gain">+${c.scoreGain} · ${mile}</span>
+          <span class="score-gain">${mile}</span>
         </div>
         <label class="cut-title" for="c-${esc(c.id)}">${esc(c.title)}</label>
         <div class="mini-diagram">${miniDiagramSVG(c)}</div>
@@ -1285,15 +1273,15 @@ svg.arch-svg { width: 100%; height: auto; display: block; }
   function buildPrompt() {
     const { picked } = projected();
     if (!picked.length) return "Select one or more cuts above to build the refactor plan.";
-    return "Apply these approved cuts one at a time via code-discipline:\n" +
+    return "Review these proposals only. Check callers and current source before requesting approval:\n" +
       picked.map((c, i) => `${i + 1}. [${c.id}] ${c.title} (${c.action})`).join("\n") +
-      "\nFor each cut: pin tests, simplify structure only, pass all gates, commit.";
+      "\nNo edits or commits authorized. Report trade-offs and counterexamples.";
   }
 
   function renderBar() {
-    const { picked, score } = projected();
+    const { picked } = projected();
     $("bar-count").textContent = `${picked.length} / ${data.cuts.length} cuts selected`;
-    $("bar-score").textContent = `Score ${data.baseScore} → ${score}`;
+    $("bar-score").textContent = `Current score ${data.baseScore} · preview only`;
     $("prompt-box").textContent = buildPrompt();
   }
 
@@ -1349,11 +1337,11 @@ svg.arch-svg { width: 100%; height: auto; display: block; }
     try {
       await navigator.clipboard.writeText(buildPrompt());
       $("copy-btn").textContent = "Copied ✓";
-      setTimeout(() => { $("copy-btn").textContent = "Copy approved plan"; }, 1500);
+      setTimeout(() => { $("copy-btn").textContent = "Copy proposal"; }, 1500);
     } catch {
       $("prompt-box").hidden = false;
       $("copy-btn").textContent = "Shown below";
-      setTimeout(() => { $("copy-btn").textContent = "Copy approved plan"; }, 1500);
+      setTimeout(() => { $("copy-btn").textContent = "Copy proposal"; }, 1500);
     }
   });
 

@@ -3,6 +3,9 @@
 from __future__ import annotations
 
 import ast
+import json
+import os
+from dataclasses import dataclass, field
 import posixpath
 import re
 from pathlib import Path
@@ -98,18 +101,75 @@ def _resolve_script(source: str, target: str, paths: set[str]) -> str | None:
     return next((name for name in candidates if name in paths), None)
 
 
-def script_imports(text: str, rel: str, paths: set[str]) -> tuple[list[str], set[str]]:
-    """Skip comments and strings. Keep unresolved imports as module-level leads."""
-    targets = []
-    files = set()
-    for match in _SCRIPT_SYNTAX.finditer(text):
-        target = match.group("path")
-        if target is None:
-            continue
-        resolved = _resolve_script(rel, target, paths)
-        if resolved:
-            files.add(resolved)
-            targets.append(resolved.rsplit(".", 1)[0] if "/" in resolved else "root")
-        else:
-            targets.append(target)
-    return targets, files
+@dataclass
+class ScriptResolver:
+    paths: set[str]
+    aliases: dict[str, list[str]] = field(default_factory=dict)
+    unresolved: list[str] = field(default_factory=list)
+    resolved: int = 0
+
+    def configure(self, root: Path, base: Path) -> None:
+        cfg = root / "tsconfig.json"
+        if not cfg.is_file() or not self.paths:
+            return
+        try:
+            data = json.loads(cfg.read_text(encoding="utf-8"))
+            if "extends" in data:
+                self.unresolved.append("tsconfig.json extends")
+            options = data.get("compilerOptions", {})
+            prefix = root / options.get("baseUrl", ".")
+            for pattern, values in options.get("paths", {}).items():
+                if not isinstance(values, list) or pattern.count("*") > 1:
+                    raise ValueError("invalid paths")
+                self.aliases[pattern] = [
+                    os.path.relpath(prefix / v, base).replace(os.sep, "/")
+                    for v in values
+                ]
+        except (AttributeError, ValueError, TypeError, OSError):
+            self.unresolved.append("tsconfig.json")
+
+    def candidates(self, target: str) -> list[str]:
+        if target in self.aliases:
+            return self.aliases[target]
+        for key in sorted(self.aliases, key=lambda k: -len(k.partition("*")[0])):
+            start, star, end = key.partition("*")
+            if (
+                star
+                and target.startswith(start)
+                and target.endswith(end)
+                and len(target) >= len(start) + len(end)
+            ):
+                part = target[len(start) : len(target) - len(end)]
+                return [v.replace("*", part) for v in self.aliases[key]]
+        return []
+
+    def resolve(self, rel: str, target: str) -> str | None:
+        relpath = target.startswith(("./", "../"))
+        candidates = [target] if relpath else self.candidates(target)
+        for name in candidates:
+            found = _resolve_script(
+                rel if relpath else "", name if relpath else "./" + name, self.paths
+            )
+            if found:
+                self.resolved += 1
+                return found
+        if candidates or target.startswith(("@/", "~/", "#")):
+            self.unresolved.append(f"{rel} -> {target}")
+        return None
+
+    def imports(self, text: str, rel: str) -> tuple[list[str], set[str]]:
+        targets = []
+        files = set()
+        for match in _SCRIPT_SYNTAX.finditer(text):
+            target = match.group("path")
+            if target is None:
+                continue
+            resolved = self.resolve(rel, target)
+            if resolved:
+                files.add(resolved)
+                targets.append(
+                    resolved.rsplit(".", 1)[0] if "/" in resolved else "root"
+                )
+            elif target.startswith(("./", "../")):
+                targets.append(target)
+        return targets, files

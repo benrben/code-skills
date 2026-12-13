@@ -23,6 +23,7 @@ class AnalysisFindings:
     sdp: list[tuple[str, str, float, float]]
     pain: list[tuple[str, float]]
     git_pairs: list[tuple[str, str, int, int]]
+    history_size: int = 0
 
 
 def build_all_issues(findings: AnalysisFindings) -> list[dict[str, str]]:

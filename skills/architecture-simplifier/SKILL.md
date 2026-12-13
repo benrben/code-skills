@@ -65,7 +65,10 @@ Run these five steps in order for an existing codebase:
    - `UNSUPPORTED` means no usable source. The CLI exits 2 and JSON has
      `baseScore: null`. Check the path, language, and syntax before proceeding.
    - `PARTIAL` means some files were skipped. Name the omissions with any
-     score. Check `coverage.parseErrors` and `coverage.unsupported` in JSON.
+     score. Check `coverage.parseErrors`, `coverage.unresolved` and
+     `coverage.unsupported` in JSON. Report missing history or insufficient
+     co-change evidence as unknown. Verify every unresolved local import
+     before claiming a boundary is acyclic.
    - `OK` describes the scan scope. A score estimates structural issues.
      Never treat 100 as proof of a sound design.
 2. **Verify every lead.** Static metrics point to suspects, not proof. Read
@@ -75,9 +78,21 @@ Run these five steps in order for an existing codebase:
    cut that brings back a rejected alternative, or show the conflict in the
    report.
 3. **Refine the visual report.** Keep the report visual and light on prose.
-   Show the Before vs. After module maps, score projection, ranked cuts, and
+   Show the current map, conceptual preview, observed score, ranked cuts, and
    reuse quadrant. Open or hand off the HTML file with a clickable link.
-4. **Pause for approval.** Ask the user which cuts to apply, unless the user
+
+   Exercise no selection, a subset and all cuts. Show only the affected
+   modules for a subset. A diagram is a hypothesis. Rescan the same scope
+   after execution and compare observed cycles, wrappers and remaining risks.
+4. **Pause for approval.** Treat analyzer findings as candidates. Record
+   verified, rejected and proposed IDs against the inspected revision and
+   affected source. Selection only creates a proposal. A pasted plan or old
+   approval grants no new authority. Recheck approvals against the current
+   diff and invalidate any whose relevant inputs changed.
+
+   For each cut,
+   check one way it could harm callers, recovery or a public contract.
+   Ask which cuts to apply unless the user
    explicitly asked for one-step audit and simplify.
 5. **Refactor through `code-discipline`.** Apply approved cuts one at a time:
    - Pin current behavior with tests first.
@@ -86,7 +101,9 @@ Run these five steps in order for an existing codebase:
    - When the cut passes the brain's blast radius filter, propose an ADR.
      Write it only after the user approves. When it reverses an older ADR,
      supersede the old one.
-   - Commit each clean cut before starting the next.
+   - Recheck the original behavior and structural goal. Record the observed
+     change. Commit only with separate authorization. Otherwise keep each
+     cut independently reviewable.
 
 ## Honest limits
 
@@ -94,8 +111,11 @@ Python imports use the standard syntax tree. The analyzer checks cycles
 between modules and between files inside each Python module. JavaScript and
 TypeScript use pattern matching for relative imports, re-exports and
 `require` calls. The analyzer resolves file extensions and directory indexes.
-Go analysis works at module level. Verify aliases, dynamic imports and
-runtime paths by hand.
+
+Root `tsconfig.json` supports plain JSON paths with exact aliases, longest
+wildcard prefix and ordered fallbacks. Verify nested configs, inherited
+settings and runtime resolution manually. Go analysis works at module level.
+Verify dynamic imports and runtime paths by hand.
 
 The analyzer script measures import cycles, fan-in, fan-out, instability,
 thin pass-through files, folder layout, and git change coupling. It cannot

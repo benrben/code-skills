@@ -92,6 +92,17 @@ Every run prints each gate, a `To fix` list, the next command,
 
 Source: quality-loop.md, "Results and the repair loop".
 
+### Certification evidence
+
+Before and after each run, hash the discovered inputs, HEAD and policy.
+Drift blocks the run. Keep verified test counts by repository, scope and
+test command. An error cannot replace an earlier trusted count. A repeated
+failure without new evidence requires diagnosis before further edits.
+
+For multi-step tasks, check the goal, acceptance cases and permitted actions
+at handoff. A passing report covers only enabled gates. In a project with
+brain records, check the memory contracts before handoff.
+
 ### Project policy files
 
 `.quality/quality-gate.json` holds the gates, source scope, test command, and

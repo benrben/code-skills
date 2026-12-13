@@ -52,6 +52,12 @@
     "commands": [
       [
         ".venv/bin/python",
+        "skills/project-brain/scripts/brain_check.py",
+        "--root",
+        "."
+      ],
+      [
+        ".venv/bin/python",
         "-m",
         "ruff",
         "format",

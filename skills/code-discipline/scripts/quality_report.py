@@ -35,14 +35,14 @@ LABELS: dict[str, str] = {str(key): label for key, label in STATUS_LABELS.items(
 ITEMS_SCRIPT = Path(__file__).resolve().with_name("quality_items.py")
 
 HAND_OFF_LINE = (
-    "HAND OFF NOW: the next message is the hand-off — list the deliverables "
-    "(ticked) and quote the QUALITY_LOOP line. Do not add tools, configs, or "
-    "checks after green."
+    "Match the requested outcomes to evidence on these exact inputs. "
+    "Report the scope, disabled gates and any unverified requirements. "
+    "Rerun after edits."
 )
 PASS_LINE = "Ship report is green: every gate that ran passed."
 SELECTED_LINE = "Selected gates are green. This does not certify; run the full report:"
-COMMIT_LINE = "Fast checks are green. Commit this step in one command:"
-COMMIT_COMMAND = '  git add -A && git commit -m "<one line: what this step did>"'
+COMMIT_LINE = "Fast checks are green. Commit only when authorized."
+COMMIT_COMMAND = "  Review and stage only the approved changes if authorized."
 CONTINUE_LINE = "Then continue; before hand-off run the full ship report:"
 RERUN_LINE = "Rerun after the fixes:"
 MORE_FILES_NOTE = "quality_items.py --summary lists them"

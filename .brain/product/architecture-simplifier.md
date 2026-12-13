@@ -32,8 +32,9 @@ audit and simplify.
 ### Cuts go through code-discipline
 
 Each approved cut is applied alone. Tests pin the behavior first. The
-structure changes, the quality gate passes, and the cut is committed before
-the next one starts.
+agent checks behavior and rescans the scope after each cut. A selection
+drafts a proposal. Approval applies to the reviewed change. Verify the
+inputs again if they drift. Commit only with separate authorization.
 
 ### Zero dependencies
 
@@ -66,5 +67,7 @@ Source: SKILL.md, "Audit workflow".
 ### A visual report
 
 Given an audit, when the analyzer finishes, then the HTML report shows four
-parts. They are the before and after module maps, the score projection, the
-ranked cuts, and the reuse quadrant. Source: SKILL.md, step 3.
+parts. Show the current map and selection preview, current heuristic score,
+ranked cuts and reuse quadrant. A rescan measures the actual impact.
+Missing history yields unknown coupling. Unresolved local imports make the
+scan partial. Source: SKILL.md, steps 1 to 5.

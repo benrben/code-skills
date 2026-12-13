@@ -22,6 +22,9 @@ jobs:
         with:
           fetch-depth: 0
 
+      - name: Check memory contracts before publishing
+        run: python3 skills/project-brain/scripts/brain_check.py --root .
+
       - name: Publish changed skills to GHCR
         uses: andrewhowdencom/skr@15514552d3ea854cc10890b360ac33a4f11ce22e # main
         with:

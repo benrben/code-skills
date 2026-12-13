@@ -58,8 +58,13 @@ entries at the next consolidation; git keeps the history.
 Never read the whole brain into context. Choose the route by the work.
 
 - **Code to brain (you edit existing code).** Before you change a line under
-  an `@brain:` pointer, read its target. Read other brain files only when the
-  target links to them.
+  an `@brain:` pointer, read its target. For every affected path, including
+  unmarked code, run `python3 <skill-directory>/scripts/brain_check.py --root . --for-path <path>`.
+
+  The lookup lists pointers and active `Applies to:` matches. A trailing slash
+  covers descendants. Use repository-relative paths and comma-separated
+  patterns. Wildcards can span directories. Read the matching rules and
+  follow their relevant links. If lookup is unavailable, match headers manually.
 - **Task to brain (you build something new).** Read the three `INDEX.md`
   files. Open only the files whose one-line summary matches the task.
 
@@ -126,6 +131,11 @@ change. When a target is deprecated, remove its pointers.
   it.
 - Never invent a business rule or reason. Write only what a source says,
   and name the source: the user, a ticket, or a specification.
+- Include one `Source:` line in each active product header. For a local
+  contract, pin its bytes with `Source SHA256:` at verification. When the
+  source changes, verify affected claims before relying on them. An overdue
+  check never silently replaces an accepted rule. If the evidence conflicts,
+  stop the affected action. Keep working on independent parts.
 
 ### experience/
 
@@ -137,7 +147,9 @@ change. When a target is deprecated, remove its pointers.
   1. Merge entries with the same trigger into one file. Delete the others,
      and move their pointers.
   2. Delete entries whose code or tool no longer exists.
-  3. Delete entries whose rule a test or a type now enforces.
+  3. Before proposing removal, link the original reproducer to the replacement
+     guard. Replay it against the broken and fixed behavior in isolation.
+     Retain the lesson if the guard is absent or cannot distinguish the two.
 
 ## 7. Verification
 
@@ -168,15 +180,16 @@ people. At the end of a task, propose an update only when one of these is
 true:
 
 - You fixed a non-trivial bug: the intuitive fix failed, or the cause was
-  far from the symptom. Propose an `experience/` entry.
+  far from the symptom. Include the incident ID, reproducer and regression
+  test in the proposal. Propose an `experience/` entry only for a remaining
+  decision that automation cannot enforce.
 - A product invariant, contract, or acceptance criterion changed. Propose a
   `product/` edit.
 - You rejected a major alternative, or made a cross-cutting trade-off.
   Propose an ADR.
 
 Otherwise, propose nothing. A proposal gives the folder, the file name, the
-full text, and the pointers to add. Wait for the user's approval. Write and
-commit the files only after the user says yes. Consolidation is a write-back
+full text, and the pointers to add. Write only after the user approves. Commit only when authorized. Consolidation is a write-back
 too, so propose it the same way.
 
 ## 9. Setup

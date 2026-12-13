@@ -56,6 +56,18 @@ A small patch to a payment path is Strict. A label edit is usually Light.
 Use project conventions over personal design preferences. Respect user and
 repository limits on commits, delegation, and side effects.
 
+For multi-step work, carry one short task record through planning, execution
+and handoff. Keep it internal unless the user asks. Record the goal, observable
+acceptance cases, invariants, allowed actions, exclusions and required proof.
+For each consequential assumption, choose a counterexample that would refute it.
+Before handoff match each acceptance case to an observation on the final inputs.
+Report missing evidence even when every enabled gate passes.
+
+When `.brain/` exists, run the project's trusted brain checker before handoff.
+Use the installed project-brain checker if needed. If unavailable, mark this
+check BLOCKED. A broken pointer fails the handoff even when Comments is off.
+During setup include the checker in project checks and CI with policy approval.
+
 ## The eleven gates
 
 The runner checks shortcuts, secrets, file size, comments, project commands,
@@ -118,7 +130,8 @@ adapted from Robert C. Martin's [ub-mode](https://github.com/unclebob/ub-mode)
 2. **Plan the smallest change.**
 
    - Read the brain, but only what the work needs. Read the target of every
-     `@brain:` pointer in code you will change. For new work, read the
+     `@brain:` pointer in code you will change. Also match active `Applies to:`
+     paths with the project-brain lookup, even in files without pointers. For new work, read the
      `INDEX.md` files in `.brain/` and open only the matching files. If the
      brain and the code conflict, stop and report both sides.
    - Decide once. One decision lives in one place. Ship the smallest edit
@@ -163,6 +176,11 @@ adapted from Robert C. Martin's [ub-mode](https://github.com/unclebob/ub-mode)
    save the choice, and rerun. Never weaken assertions, hide production files,
    or substitute no-ops.
 
+   Track the failing check and location, hypothesis, attempted edit and result.
+   If the same failure recurs without measurable improvement, a refuted
+   hypothesis or new evidence, pause edits. Isolate a smaller reproducer.
+   Resume on new evidence. Do not expand scope to escape a failing check.
+
    Question the premise after two failures. When two fixes built on the same
    assumption fail the same gate, write that assumption in one sentence and
    test it. Do not start a third fix until you have. When the test settles
@@ -187,7 +205,8 @@ adapted from Robert C. Martin's [ub-mode](https://github.com/unclebob/ub-mode)
    the runner exits `0` with `QUALITY_LOOP=PASS`. Run in the foreground.
    Capture that command's
    actual exit code; a pipe to `tee` can hide failure. Any later edit
-   invalidates the handoff check.
+   invalidates the handoff check. If inputs change during a run, inspect the
+   diff for side effects and rerun on stable inputs. Preserve other people's edits.
 9. **Stop only on evidence.** Deliver the complete requested result plus the
    fresh full-run status, scope, and disabled gates. A PASS certifies only the
    project's enabled checks. All gates OFF gives no certification. Fast and

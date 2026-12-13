@@ -1,0 +1,102 @@
+#!/usr/bin/env python3
+"""Check literal spans, strict JSON and selected facts against independent evidence."""
+
+from __future__ import annotations
+
+import argparse
+import json
+from decimal import Decimal
+from pathlib import Path
+from typing import Any, NoReturn, Sequence
+
+
+def reject(value: str) -> NoReturn:
+    raise ValueError(f"non-finite number: {value}")
+
+
+def unique(fields: list[tuple[str, Any]]) -> dict[str, Any]:
+    result: dict[str, Any] = {}
+    for key, value in fields:
+        if key in result:
+            raise ValueError(f"duplicate key: {key}")
+        result[key] = value
+    return result
+
+
+def parse(text: str) -> Any:
+    return json.loads(
+        text, object_pairs_hook=unique, parse_constant=reject, parse_float=Decimal
+    )
+
+
+def same_value(actual: Any, expected: Any) -> bool:
+    if type(actual) is not type(expected):
+        return False
+    if isinstance(actual, list):
+        return len(actual) == len(expected) and all(
+            same_value(a, b) for a, b in zip(actual, expected)
+        )
+    if isinstance(actual, dict):
+        return actual.keys() == expected.keys() and all(
+            same_value(actual[k], expected[k]) for k in actual
+        )
+    return bool(actual == expected)
+
+
+def check_fields(actual: Any, expected: Any, exact: bool) -> None:
+    if not isinstance(actual, dict) or not isinstance(expected, dict):
+        raise ValueError("field comparison needs two objects")
+    if exact and actual.keys() != expected.keys():
+        raise ValueError("unexpected or missing fields")
+    for key, value in expected.items():
+        if key not in actual or not same_value(actual[key], value):
+            raise ValueError(f"evidence mismatch: {key}")
+
+
+def validate(args: argparse.Namespace) -> None:
+    content = args.answer.read_bytes()
+    for source in args.literal:
+        literal = source.read_bytes()
+        if not literal or literal not in content:
+            raise ValueError(f"missing or empty literal: {source}")
+    if args.json or args.facts:
+        answer = parse(content.decode("utf-8"))
+        if args.facts:
+            check_fields(
+                answer, parse(args.facts.read_text(encoding="utf-8")), args.exact
+            )
+
+
+def main(argv: Sequence[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("answer", type=Path)
+    parser.add_argument("--json", action="store_true", help="check strict JSON syntax")
+    parser.add_argument(
+        "--facts", type=Path, help="compare against an independent JSON object"
+    )
+    parser.add_argument(
+        "--exact", action="store_true", help="require exactly the reference keys"
+    )
+    parser.add_argument(
+        "--literal",
+        type=Path,
+        action="append",
+        default=[],
+        help="require exact bytes in delivered text",
+    )
+    args = parser.parse_args(argv)
+    if args.exact and not args.facts:
+        parser.error("--exact requires --facts")
+    if not (args.json or args.facts or args.literal):
+        parser.error("choose --json, --facts or --literal")
+    try:
+        validate(args)
+    except (OSError, ValueError, RecursionError) as error:
+        print(f"Delivery check failed: {error}")
+        return 1
+    print("Requested delivery checks passed.")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

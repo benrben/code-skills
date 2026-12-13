@@ -290,13 +290,21 @@ python3 skills/architecture-simplifier/scripts/arch_analyze.py \
 ```
 
 Python analysis follows static imports between files, including files in
-the same folder. JavaScript and TypeScript follow common relative imports.
-Go uses module-level patterns.
+the same folder. JavaScript and TypeScript follow common relative imports
+and root TypeScript path aliases. Go uses module-level patterns.
+
+Review unresolved imports and history
+coverage before making a recommendation. Select cuts to draft a proposal.
+Get approval to apply it and separate permission to commit. Rescan after edits.
+
 Check the scope and the file counts before reading the score. A partial
 scan lists omissions. With no usable sources, the analyzer exits 2 and
 reports `UNSUPPORTED` without a score.
 
 ## Compare skill versions
+
+See the [reliability comparison](evals/reliability.md) for multi-step failures,
+paired agent trials, reproducible fixtures and sources.
 
 Run the [regression cases and paired evaluation](evals/README.md) to compare
 the same tasks across checkouts. Keep script results separate from live

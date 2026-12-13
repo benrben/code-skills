@@ -10,6 +10,8 @@ so a project can copy it into its own CI.
 from __future__ import annotations
 
 import argparse
+import hashlib
+from fnmatch import fnmatchcase
 import re
 import subprocess
 from dataclasses import dataclass
@@ -33,9 +35,9 @@ STATUS = re.compile(r"^Status:\s*(\S+)", re.MULTILINE)
 SUPERSEDED_BY = re.compile(
     r"^Superseded by:\s*(?:\[[^\]]*\]\()?([^)\s]+)", re.MULTILINE
 )
-APPLIES_TO = re.compile(r"^Applies to:\s*(.+)$", re.MULTILINE)
+APPLIES_TO = re.compile(r"^Applies to:[ \t]*(.+)$", re.MULTILINE)
 HEADING = re.compile(r"^#{1,6}\s+(.*?)\s*#*\s*$")
-FENCE = re.compile(r"^\s*(```|~~~)")
+FENCE = re.compile(r"^ {0,3}(`{3,}|~{3,})(.*)$")
 INDEX_LINK = re.compile(r"\]\(([^)#\s]+)")
 
 
@@ -60,7 +62,7 @@ def visible_text(text: str) -> str:
         if marker:
             if not fence:
                 fence = marker.group(1)
-            elif marker.group(1) == fence:
+            elif marker.group(1).startswith(fence) and not marker.group(2).strip():
                 fence = ""
         lines.append("" if marker or fence else line)
     return re.sub(
@@ -232,6 +234,58 @@ def decision_findings(text: str, label: str) -> list[Finding]:
     return [Finding(label, 1, f"has no {ADR_SECTION} section")]
 
 
+def source_findings(root: Path, text: str, label: str) -> list[Finding]:
+    if status_of(text) != "Active":
+        return []
+    header = re.split(r"^##[ \t]", visible_text(text), maxsplit=1, flags=re.M)[0]
+    sources = re.findall(r"^Source:[ \t]*(.*)$", header, re.M)
+    source = sources[0].strip() if len(sources) == 1 else ""
+    if (
+        not source
+        or source.startswith("<")
+        or source.lower() in {"tbd", "todo", "unknown", "none"}
+    ):
+        return [Finding(label, 1, "Active product requires one named Source")]
+    pin = re.search(r"^Source SHA256:[ \t]*(.*)$", header, re.M)
+    if pin:
+        return verify_source(root, source, pin[1].strip(), label)
+    return []
+
+
+def verify_source(root: Path, source: str, digest: str, label: str) -> list[Finding]:
+    path = (root / source).resolve()
+    if not path.is_relative_to(root.resolve()) or not path.is_file():
+        return [Finding(label, 1, "pinned source unavailable, verify the source", True)]
+    if hashlib.sha256(path.read_bytes()).hexdigest() != digest:
+        return [Finding(label, 1, "source changed, recheck affected rules", True)]
+    return []
+
+
+def relevant(root: Path, relative: str) -> list[str]:
+    """Combine explicit pointers with active path rules without loading them into the prompt."""
+    path = (root / relative).resolve()
+    relative = path.relative_to(root.resolve()).as_posix()
+    code = code_text(path) if path.is_file() else ""
+    matches = {m[1] for line in (code or "").splitlines() if (m := POINTER.match(line))}
+    brain = root / BRAIN
+    for folder in FOLDERS:
+        for doc in (brain / folder).glob("*.md"):
+            if doc.name != INDEX and applies(doc, relative):
+                matches.add(doc.relative_to(brain).as_posix())
+    return sorted(matches)
+
+
+def applies(doc: Path, relative: str) -> bool:
+    text = visible_text(doc.read_text(encoding="utf-8"))
+    scope = APPLIES_TO.search(text)
+    if not scope or status_of(text) != "Active":
+        return False
+    patterns = (part.strip() for part in scope[1].split(","))
+    return any(
+        fnmatchcase(relative, p + "*" if p.endswith("/") else p) for p in patterns if p
+    )
+
+
 def review_findings(text: str, label: str) -> list[Finding]:
     """A review date prompts a source check. It never invalidates a contract."""
     match = re.search(r"^Review by:[ \t]*(.*)$", visible_text(text), re.MULTILINE)
@@ -282,6 +336,7 @@ def document_findings(root: Path, folder: str, path: Path) -> list[Finding]:
     findings = lifecycle_findings(path, label, text)
     if folder == "product":
         findings.extend(review_findings(text, label))
+        findings.extend(source_findings(root, text, label))
     if folder == "decisions":
         findings.extend(decision_findings(text, label))
     if folder == "experience":
@@ -315,7 +370,20 @@ def check(root: Path) -> list[Finding]:
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=DESCRIPTION)
     parser.add_argument("--root", type=Path, default=Path("."))
-    root = parser.parse_args(argv).root.resolve()
+    parser.add_argument(
+        "--for-path",
+        metavar="PATH",
+        help="List relevant documents for a repository path, then exit",
+    )
+    args = parser.parse_args(argv)
+    root = args.root.resolve()
+    if args.for_path:
+        try:
+            for match in relevant(root, args.for_path):
+                print(match)
+        except ValueError as exc:
+            parser.error(str(exc))
+        return 0
     findings = check(root)
     for finding in findings:
         print(finding)

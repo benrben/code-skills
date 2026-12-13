@@ -66,11 +66,13 @@ def _print_summary(report: dict[str, object], html_path: str) -> None:
         print("ARCH_CUTS=0")
         return
     print(f"Architecture score: {report['baseScore']}/100")
+    coupling = metrics["couplingPct"]["now"]
+    label = "unknown" if coupling is None else f"{coupling}%"
     print(
         f"Modules: {metrics['modules']['now']} | "
         f"Cycles: {metrics['cycles']['now']} | "
         f"Wrappers: {metrics['wrappers']['now']} | "
-        f"Git coupling: {metrics['couplingPct']['now']}%"
+        f"Git coupling: {label}"
     )
     print(f"ARCH_CUTS={len(cuts)}")
     if html_path:

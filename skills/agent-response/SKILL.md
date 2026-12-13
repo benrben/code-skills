@@ -78,6 +78,28 @@ a passing style check is not a compliance claim. Preserve the user's language.
 For languages other than English, apply plain-language principles without
 calling the result ASD-STE100.
 
+For material completion claims, keep an internal record of the acceptance
+case, revision, scope, evidence location, status and limitations. Check
+that each claim follows from the matching result. A partial run, stale report,
+speculative projection or missing check cannot certify the current task.
+Try one counterexample that could make the reader infer too much. Retain
+numbers, negation, units, uncertainty and exclusions across every format.
+
+When an output contract is explicit, first compare required literal spans
+against the source. Parse structured outputs with the target parser and
+validate the requested schema, required keys, types and bounds. For strict JSON,
+reject duplicate keys and non-finite values. Check factual meaning before
+style. State any unverified requirement without breaking the requested format.
+
+Use [delivery checks](scripts/verify_delivery.py) for strict JSON or exact
+text. Run `python3 <skill-directory>/scripts/verify_delivery.py answer.json --json`.
+Use `--facts expected.json` for fields derived independently from the source.
+Add `--exact` to reject extra keys. Compare quotes inside JSON as decoded
+fields. For raw text, use `--literal quote.txt` to compare exact bytes.
+
+These checks cover supplied evidence only. Use a schema validator separately
+when the user supplies a schema.
+
 ## Produce and verify the answer
 
 Deliver the selected medium itself. These do not complete an artifact request:

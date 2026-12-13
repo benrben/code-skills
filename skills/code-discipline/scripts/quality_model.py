@@ -113,6 +113,7 @@ class Analysis:
     notes: list[str] = dataclasses.field(default_factory=list)
     rerun_command: str = ""
     full_rerun_command: str = ""
+    inputs_sha256: str = ""
     baselines: dict[str, Any] = dataclasses.field(default_factory=dict)
 
     @property
@@ -198,6 +199,7 @@ def analysis_state(analysis: Analysis, html_path: str = "") -> dict[str, Any]:
         "mode": analysis.mode,
         "status": analysis.status,
         "gates": [gate_record(gate) for gate in analysis.gates],
+        "inputs_sha256": analysis.inputs_sha256,
         "issues": issues,
         "notes": list(analysis.notes),
         "rerun_command": analysis.rerun_command,
@@ -222,6 +224,7 @@ def analysis_from_state(state: Mapping[str, Any]) -> Analysis:
         gates=gates,
         version=str(state.get("version", "")),
         reference=state.get("reference"),
+        inputs_sha256=state.get("inputs_sha256", ""),
         notes=[str(note) for note in state.get("notes", [])],
         rerun_command=str(state.get("rerun_command", "")),
         full_rerun_command=str(state.get("full_rerun_command", "")),

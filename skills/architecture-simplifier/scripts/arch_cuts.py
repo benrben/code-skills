@@ -77,7 +77,7 @@ def _cycle_cut(
     weak_text = ", ".join(f"{s}->{d} ({w}f)" for _, w, s, d in ranked)
     return {
         "id": f"C{idx}",
-        "selected": True,
+        "selected": False,
         "severity": "high",
         "action": "Break Cycle",
         "principle": "ADP · Acyclic",
@@ -89,14 +89,14 @@ def _cycle_cut(
         "nodes": [ranked[0][2], ranked[0][3]] if ranked else list(group[:2]),
         "diagram": "cycle",
         "fence": f"Cut upward back-edges first: {weak_text}.",
-        "handoff": "Pin caller tests -> invert upward back-edge -> verify fewer SCCs -> commit.",
+        "handoff": "Pin caller tests -> invert upward back-edge -> verify fewer SCCs -> rescan.",
     }
 
 
 def _wrapper_cut(idx: int, names: list[str]) -> dict[str, object]:
     return {
         "id": f"C{idx}",
-        "selected": True,
+        "selected": False,
         "severity": "medium",
         "action": "Delete Wrappers",
         "principle": "Deep Modules",
@@ -108,7 +108,7 @@ def _wrapper_cut(idx: int, names: list[str]) -> dict[str, object]:
         "nodes": names,
         "diagram": "wrapper",
         "fence": "Confirm no external package imports these wrapper modules.",
-        "handoff": "Pin caller tests -> inline wrapper -> run code-discipline -> commit.",
+        "handoff": "Pin caller tests -> inline wrapper -> run code-discipline -> rescan.",
     }
 
 
@@ -118,7 +118,7 @@ def _god_cut(idx: int, scan: ScanResult, mod: str) -> dict[str, object]:
     sub = f"{scan.source_root}/{mod}" if scan.source_root != "." else mod
     return {
         "id": f"C{idx}",
-        "selected": True,
+        "selected": False,
         "severity": "high",
         "action": "Split Monolith",
         "principle": "SRP · Slices",
@@ -130,14 +130,14 @@ def _god_cut(idx: int, scan: ScanResult, mod: str) -> dict[str, object]:
         "nodes": [mod],
         "diagram": "bag",
         "fence": f"Run arch_analyze.py --src {sub} to inspect its internal slices first.",
-        "handoff": "Split by feature boundary -> pin tests -> run code-discipline -> commit.",
+        "handoff": "Split by feature boundary -> pin tests -> run code-discipline -> rescan.",
     }
 
 
 def _bag_cut(idx: int, scan: ScanResult, bag: str) -> dict[str, object]:
     return {
         "id": f"C{idx}",
-        "selected": True,
+        "selected": False,
         "severity": "medium",
         "action": "Split Grab-Bag",
         "principle": "Screaming Arch · CRP",
@@ -149,7 +149,7 @@ def _bag_cut(idx: int, scan: ScanResult, bag: str) -> dict[str, object]:
         "nodes": [bag],
         "diagram": "bag",
         "fence": "Verify external scripts do not import this grab-bag directly.",
-        "handoff": "Move single-caller helpers to owners -> run code-discipline -> commit.",
+        "handoff": "Move single-caller helpers to owners -> run code-discipline -> rescan.",
     }
 
 
@@ -160,7 +160,7 @@ def _hub_cut(
     top = max(hubs, key=lambda m: out_deg[m] + in_deg[m])
     return {
         "id": f"C{idx}",
-        "selected": True,
+        "selected": False,
         "severity": "high",
         "action": "Decouple Hubs",
         "principle": "DIP · Low Coupling",
@@ -172,7 +172,7 @@ def _hub_cut(
         "nodes": hubs[:2],
         "diagram": "bag",
         "fence": "Keep a thin composition root; split orchestration logic by feature.",
-        "handoff": "Invert dependencies with narrow ports -> test -> code-discipline -> commit.",
+        "handoff": "Invert dependencies with narrow ports -> test -> code-discipline -> rescan.",
     }
 
 
@@ -180,7 +180,7 @@ def _crowded_cut(idx: int, crowded: list[FolderSmell]) -> dict[str, object]:
     top_names = [s.path for s in crowded[:3]]
     return {
         "id": f"C{idx}",
-        "selected": True,
+        "selected": False,
         "severity": "medium",
         "action": "Split Folders",
         "principle": "Screaming Arch · CCP",
@@ -191,8 +191,8 @@ def _crowded_cut(idx: int, crowded: list[FolderSmell]) -> dict[str, object]:
         "risk": "Low risk",
         "nodes": [top_names[0].split("/")[0]] if top_names else [],
         "diagram": "bag",
-        "fence": "Move files in a commit separate from behavior changes.",
-        "handoff": "Group by sub-feature -> update imports -> run code-discipline -> commit.",
+        "fence": "Separate file moves from behavior changes.",
+        "handoff": "Group by sub-feature -> update imports -> run code-discipline -> rescan.",
     }
 
 
@@ -200,7 +200,7 @@ def _sdp_cut(idx: int, sdp: list[tuple[str, str, float, float]]) -> dict[str, ob
     src, dst, i_src, i_dst = sdp[0]
     return {
         "id": f"C{idx}",
-        "selected": True,
+        "selected": False,
         "severity": "medium",
         "action": "Invert Dependency",
         "principle": "SDP · Stable Deps",
@@ -212,7 +212,7 @@ def _sdp_cut(idx: int, sdp: list[tuple[str, str, float, float]]) -> dict[str, ob
         "nodes": [src, dst],
         "diagram": "boundary",
         "fence": "Define a small Protocol/interface in the stable caller (DIP).",
-        "handoff": "Introduce port in stable module -> inject concrete impl -> commit.",
+        "handoff": "Introduce port in stable module -> inject concrete impl -> rescan.",
     }
 
 
@@ -220,7 +220,7 @@ def _pain_cut(idx: int, pain: list[tuple[str, float]]) -> dict[str, object]:
     mod, dist = pain[0]
     return {
         "id": f"C{idx}",
-        "selected": True,
+        "selected": False,
         "severity": "medium",
         "action": "Add Ports",
         "principle": "SAP · Zone of Pain",
@@ -232,7 +232,7 @@ def _pain_cut(idx: int, pain: list[tuple[str, float]]) -> dict[str, object]:
         "nodes": [mod],
         "diagram": "boundary",
         "fence": "Pure value types (e.g. money/config) can stay concrete; abstract I/O hubs.",
-        "handoff": "Extract narrow Protocol -> migrate callers -> code-discipline -> commit.",
+        "handoff": "Extract narrow Protocol -> migrate callers -> code-discipline -> rescan.",
     }
 
 
@@ -252,7 +252,7 @@ _SMELL_SPECS: dict[str, tuple[str, str, str, str, str, str, str]] = {
         "Highest offender: {mod}/ ({c} deep imports)",
         "boundary",
         "Expose a clean public API in each module's entry file first.",
-        "Re-export public symbols -> route callers via entry -> commit.",
+        "Re-export public symbols -> route callers via entry -> rescan.",
     ),
     "flag_funcs": (
         "Split Flag Args",
@@ -261,7 +261,7 @@ _SMELL_SPECS: dict[str, tuple[str, str, str, str, str, str, str]] = {
         "Most in {mod}/ ({c} functions)",
         "bag",
         "Check if callers pass fixed literals; replace flags with named functions.",
-        "Pin unit tests -> split by behavior -> run code-discipline -> commit.",
+        "Pin unit tests -> split by behavior -> run code-discipline -> rescan.",
     ),
 }
 
@@ -273,7 +273,7 @@ def _metric_smell_cut(
     action, principle, title_tpl, stat_tpl, diagram, fence, handoff = _SMELL_SPECS[attr]
     return {
         "id": f"C{idx}",
-        "selected": True,
+        "selected": False,
         "severity": "low",
         "action": action,
         "principle": principle,
@@ -293,7 +293,7 @@ def _git_cut(idx: int, top: tuple[str, str, int, int]) -> dict[str, object]:
     left, right, shared, pct = top
     return {
         "id": f"C{idx}",
-        "selected": True,
+        "selected": False,
         "severity": "low",
         "action": "Isolate Boundary",
         "principle": "Git Coupling",
@@ -305,7 +305,7 @@ def _git_cut(idx: int, top: tuple[str, str, int, int]) -> dict[str, object]:
         "nodes": [left, right],
         "diagram": "boundary",
         "fence": "Check whether a shared data contract belongs in one owner.",
-        "handoff": "Pin boundary tests -> introduce typed record -> ship report -> commit.",
+        "handoff": "Pin boundary tests -> introduce typed record -> ship report -> rescan.",
     }
 
 
@@ -313,7 +313,7 @@ def file_cycle_cut(idx: int, group: tuple[str, ...], owner: str) -> dict[str, ob
     """Keep the map at module level and name the files on the card."""
     return {
         "id": f"C{idx}",
-        "selected": True,
+        "selected": False,
         "severity": "high",
         "action": "Break Cycle",
         "principle": "ADP · Acyclic",

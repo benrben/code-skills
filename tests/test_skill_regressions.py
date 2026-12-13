@@ -146,7 +146,8 @@ class Brain(Project):
         for date, count in [("", 0), ("2000-01-01", 1), ("2099-01-01", 0), ("oops", 1)]:
             self.write(
                 "one.md",
-                f"Status: Active\nReview by: {date}\n" if date else "Status: Active\n",
+                "Status: Active\nSource: PO\n"
+                + (f"Review by: {date}\n" if date else ""),
             )
             findings = brain_check.document_findings(
                 self.root, "product", self.root / "one.md"

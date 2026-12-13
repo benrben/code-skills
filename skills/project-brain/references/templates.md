@@ -47,6 +47,8 @@ To supersede it, edit only two lines: `Status: Superseded`, and a new line
 
 ## product/feature.md
 
+For a single local source, put its repository path after `Source:` and its
+verified SHA-256 after `Source SHA256:`. Omit the digest for people and tickets.
 If the owner gives a review date, add `Review by: YYYY-MM-DD` below the source.
 
 ```markdown
