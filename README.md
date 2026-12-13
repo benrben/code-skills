@@ -91,7 +91,7 @@ const receipt = await retry(charge, RETRY_POLICY);
 ```
 
 This repository saves the Comments gate as OFF for now, because its scripts
-predate the rule. See [the decision record](docs/adr/0001-comments-gate.md).
+predate the rule. See [the decision record](.brain/decisions/0001-comments-gate.md).
 
 ## Fanning out repair work
 

@@ -199,7 +199,7 @@ def documents_declaration(run: Run, lines: Sequence[str], relative: str) -> bool
     return bool(pattern.match(lines[run[1]]))
 
 
-# Why: docs/adr/0001-comments-gate.md
+# Why: .brain/decisions/0001-comments-gate.md
 def judged_runs(relative: str, text: str) -> tuple[list[Run], dict[int, str]]:
     """Comment runs the gate judges, and the judged comment lines by number.
     The header before the first code line and declaration docs are left out."""
