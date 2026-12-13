@@ -76,8 +76,9 @@ never install project dependencies. They run in this order:
 4. **Comments** (`--comments`). A comment block on added lines of production
    or test files: more consecutive full-line comments than the limit of 1.
    Also a pointer comment whose path does not exist: `@brain:` from
-   `.brain/`, and `Why:` or `Example:` from the repository root. A shebang, a tool directive, a doc comment, and the header block at
-   the top of a file are not judged. The gate needs no tools; it matches
+   `.brain/`, and `Why:` or `Example:` from the repository root. A shebang,
+   a tool directive, a doc comment, and the header block at the top of a
+   file are not judged. The gate needs no tools; it matches
    text. See [Comments point to the brain](#comments-point-to-the-brain).
 5. **Project checks** (`--checks`). The repository's own lint, type, format,
    and build commands. The gate reads `package.json` scripts, configured ruff

@@ -209,6 +209,11 @@ A command that cannot fail or that rewrites files, such as one with `--fix`,
 `--write`, or `|| true`, is rejected. A missing executable reports `BLOCKED`, a
 timeout fails, and a repository without any such command is `NOT APPLICABLE`.
 
+A repository with a `.brain/` folder adds the project-brain check to these
+commands, so every change verifies its pointers and brain files. The check
+is one standard-library script; copy it into the repository when the skill
+is not installed there.
+
 ### 6. Tests
 
 This gate runs the test suite once and proves that tests really ran. Set

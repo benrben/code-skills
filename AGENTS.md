@@ -17,3 +17,18 @@ Before you edit code under an `@brain:` pointer, read its target. For new
 work, read the `INDEX.md` files in `.brain/`. Follow the
 [project-brain skill](skills/project-brain/SKILL.md), and propose brain
 updates for approval instead of writing them on your own.
+
+# Checks
+
+Run every check with the project's `.venv`. The system `python3` lacks the
+pinned tools, so the complexity and dead-code gates would report BLOCKED.
+
+```bash
+.venv/bin/python -m pip install -r requirements-dev.txt
+.venv/bin/python -m unittest discover -s tests
+.venv/bin/python skills/code-discipline/scripts/quality_loop.py --root . --local-changes
+.venv/bin/python skills/project-brain/scripts/brain_check.py --root .
+python3 skills/agent-response/scripts/style_check.py --summary README.md skills/*/SKILL.md
+```
+
+Commit only when the user asks.

@@ -1,6 +1,25 @@
-# code-discipline
+# code-skills
 
-A self-contained Codex and Claude Code skill for engineering discipline. When
+Four Codex and Claude Code skills that make a coding agent work like a careful
+developer on your project. They are shipped together as the `code-skills`
+plugin.
+
+| Skill | What it does |
+|---|---|
+| [code-discipline](skills/code-discipline/SKILL.md) | Eleven quality gates judge every change, and the agent repairs until they pass |
+| [project-brain](skills/project-brain/SKILL.md) | `.brain/` keeps product truth, decisions, and past failures; code points to them with `@brain:` |
+| [architecture-simplifier](skills/architecture-simplifier/SKILL.md) | Audits structure, cuts accidental complexity, and draws a visual report |
+| [agent-response](skills/agent-response/SKILL.md) | Clear, plain replies, with a diagram, page, or video when it helps |
+
+The skills work together. code-discipline checks that `@brain:` pointers
+exist, and the brain check verifies the rest. architecture-simplifier reads
+the brain's decisions before it cuts, and hands each approved cut to
+code-discipline. The plugin ships all four skills. The `install.py` installer
+below installs code-discipline alone.
+
+## code-discipline
+
+code-discipline is a self-contained skill for engineering discipline. When
 an agent finishes a change, eleven generic quality gates judge that change.
 Every failure goes back into the agent's loop. Common languages need no
 project setup. First-time [guided setup](skills/code-discipline/references/project-setup-chat.md)
@@ -8,7 +27,7 @@ explains gates and limits in chat; saved choices are reused, and disabled gates
 stay OFF. The launcher uses Python 3.9+ or downloads a pinned runtime; it
 never installs project dependencies.
 
-## The workflow the skill enforces
+### The workflow the skill enforces
 
 ```mermaid
 flowchart LR
@@ -22,7 +41,7 @@ flowchart LR
     R -->|"red"| N
 ```
 
-## The eleven gates
+### The eleven gates
 
 | Gate | What it checks in the agent's change | Tools |
 |---|---|---|
@@ -94,7 +113,7 @@ const receipt = await retry(charge, RETRY_POLICY);
 This repository saves the Comments gate as OFF for now, because its scripts
 predate the rule. See [the decision record](.brain/decisions/0001-comments-gate.md).
 
-## Fanning out repair work
+### Fanning out repair work
 
 When a report lists items in many files, the parent delegates disjoint files
 and keeps the only measurement:
@@ -109,7 +128,7 @@ flowchart TB
 Sub-agents never run `--init`, edit `.quality/`, or commit; a sub-agent's
 "green" is a claim, the parent's single rerun is the evidence.
 
-## Install and set up
+### Install and set up
 
 Ask: "Install code-discipline here from /path/to/code-skills." The agent installs it and starts setup in the same chat. Its local command is `/path/to/code-skills/skills/code-discipline/scripts/quality --install --root .`. For GitHub installation:
 
@@ -127,7 +146,7 @@ Read the installed guide and finish setup now; restart later for automatic disco
 `.agents/skills/code-discipline`; Claude Code reads its `.claude/skills` link;
 global installation creates the same paths under `$HOME`.
 
-## Update
+### Update
 
 ```bash
 python3 .agents/skills/code-discipline/scripts/install.py --update-current
@@ -141,7 +160,7 @@ repository configuration, [refresh pinned toolchains and saved HTML](skills/code
 and restore each `.claude/skills` link. Every skill change is also published as
 `oci://ghcr.io/benrben/code-skills.code-discipline:latest`.
 
-## Run the quality gate
+### Run the quality gate
 
 ```bash
 .agents/skills/code-discipline/scripts/quality --root . --init
@@ -174,7 +193,7 @@ Default limits:
 | Executed tests | at least 1 |
 | Every other count | 0 |
 
-## Prompt for an agent: install in this repository
+### Prompt for an agent: install in this repository
 
 ```text
 Install the complete code-discipline skill in this repository using the
@@ -184,26 +203,30 @@ configure this repository's real toolchain, verify both scripts with
 --version, then run the fast local-change loop and report the results.
 ```
 
-## Verify and develop
+### Verify and develop
 
 ```bash
 python3 .agents/skills/code-discipline/scripts/quality --version   # 7.1.0
 python3 -m venv .venv && .venv/bin/python -m pip install -r requirements-dev.txt
 .venv/bin/python -m unittest discover -s tests
-skills/code-discipline/scripts/quality --root . --no-install
+.venv/bin/python skills/code-discipline/scripts/quality_loop.py --root . --local-changes
+.venv/bin/python skills/project-brain/scripts/brain_check.py --root .
 ```
 
-The full gate uses `.venv` and `.quality/quality-thresholds.json`. In blind A/B
+Run this repository's gate with `.venv/bin/python`. The `quality` launcher
+picks the first `python3` on the PATH, which lacks the pinned tools. After a
+pin in `requirements-dev.txt` changes, install it again. The full gate uses
+`.quality/quality-thresholds.json`. In blind A/B
 rounds, v3.5 delivered 3 of 4 green hand-offs where v3.4 delivered 0 of 2;
 fan-out also cleared a previously fatal 95-item report.
 
-## The agent-response skill
+## agent-response
 
-This repository also holds [agent-response](skills/agent-response/SKILL.md),
-the skill for how an agent writes to the user. It sets firm writing rules
-adapted from ASD-STE100, a [word list](skills/agent-response/references/words.md),
-and examples for each kind of reply. A style check counts long sentences, long
-paragraphs, and words from the word list:
+[agent-response](skills/agent-response/SKILL.md) is the skill for how an
+agent writes to the user. It sets firm writing rules adapted from ASD-STE100,
+a [word list](skills/agent-response/references/words.md), and examples for
+each kind of reply. A style check counts long sentences, long paragraphs, and
+words from the word list:
 
 ```bash
 python3 skills/agent-response/scripts/style_check.py --summary README.md skills/*/SKILL.md
@@ -211,11 +234,11 @@ python3 skills/agent-response/scripts/style_check.py --summary README.md skills/
 
 The check is a count. It does not prove that a text follows ASD-STE100.
 
-## The project-brain skill
+## project-brain
 
-This repository also holds [project-brain](skills/project-brain/SKILL.md), the
-skill that keeps what a developer needs to be effective on a project. The
-`.brain/` folder has three folders with strict roles:
+[project-brain](skills/project-brain/SKILL.md) is the skill that keeps what a
+developer needs to be effective on a project. The `.brain/` folder has three
+folders with strict roles:
 
 | Folder | Holds | Changes |
 |---|---|---|
@@ -237,10 +260,9 @@ python3 skills/project-brain/scripts/brain_check.py --root .
 See [this repository's decisions](.brain/decisions/INDEX.md) and
 [the decision behind the brain](.brain/decisions/0002-project-brain.md).
 
-## The architecture-simplifier skill
+## architecture-simplifier
 
-This repository also holds
-[architecture-simplifier](skills/architecture-simplifier/SKILL.md), the skill
+[architecture-simplifier](skills/architecture-simplifier/SKILL.md) is the skill
 for simplifying software architecture before coding and in existing
 repositories. It applies Clean Code, deep modules, reuse discipline (DRY, AHA,
 CRP, Rule of Three), and git change coupling, then hands off approved cuts to
