@@ -47,6 +47,7 @@ class GitCoupling:
     ratio: float
 
 
+# @brain: experience/worktree-repository-name.md
 def resolve_project_name(root: pathlib.Path) -> str:
     """Resolve the repository name cleanly even when running inside a git worktree."""
     try:

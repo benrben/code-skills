@@ -1,0 +1,259 @@
+#!/usr/bin/env python3
+"""Check the project brain in ``.brain/`` and every ``@brain:`` pointer.
+
+Errors fail the check (exit 1). Warnings ask for consolidation and do not
+fail. The last two lines are ``BRAIN_ITEMS=<errors>`` and
+``BRAIN_WARNINGS=<warnings>``. The script needs only the standard library,
+so a project can copy it into its own CI.
+"""
+
+from __future__ import annotations
+
+import argparse
+import re
+import subprocess
+from dataclasses import dataclass
+from pathlib import Path
+
+DESCRIPTION = "Check the project brain and every @brain: pointer."
+BRAIN = ".brain"
+FOLDERS = ("product", "decisions", "experience")
+INDEX = "INDEX.md"
+STATUSES = ("Active", "Superseded", "Deprecated")
+ADR_SECTION = "## Rejected Alternatives"
+EXPERIENCE_LABELS = ("**Trigger:**", "**What Broke:**", "**Rule:**")
+EXPERIENCE_MAX_LINES = 15
+CONSOLIDATE_AT = 30
+PROSE_SUFFIXES = (".md", ".markdown", ".rst", ".txt")
+SKIPPED_DIRECTORIES = {".git", BRAIN, "node_modules", ".venv", "__pycache__"}
+
+POINTER = re.compile(r"^\s*(?:#|//|/\*|\*|--|;|%|<!--)\s*@brain:\s*(\S+)")
+STATUS = re.compile(r"^Status:\s*(\S+)", re.MULTILINE)
+SUPERSEDED_BY = re.compile(
+    r"^Superseded by:\s*(?:\[[^\]]*\]\()?([^)\s]+)", re.MULTILINE
+)
+APPLIES_TO = re.compile(r"^Applies to:\s*(.+)$", re.MULTILINE)
+HEADING = re.compile(r"^#{1,6}\s+(.*?)\s*#*\s*$")
+FENCE = re.compile(r"^\s*(```|~~~)")
+INDEX_LINK = re.compile(r"\]\(([^)#\s]+)")
+
+
+@dataclass(frozen=True)
+class Finding:
+    path: str
+    line: int
+    message: str
+    warning: bool = False
+
+    def __str__(self) -> str:
+        kind = "warning" if self.warning else "error"
+        return f"{self.path}:{self.line}: {kind}: {self.message}"
+
+
+def heading_anchors(text: str) -> set[str]:
+    """The anchors GitHub gives the headings of a Markdown text."""
+    anchors: set[str] = set()
+    seen: dict[str, int] = {}
+    fenced = False
+    for line in text.splitlines():
+        if FENCE.match(line):
+            fenced = not fenced
+        match = None if fenced else HEADING.match(line)
+        if match is None:
+            continue
+        slug = re.sub(r"[^\w\- ]", "", match.group(1).lower()).replace(" ", "-")
+        count = seen.get(slug, 0)
+        seen[slug] = count + 1
+        anchors.add(f"{slug}-{count}" if count else slug)
+    return anchors
+
+
+def status_of(text: str) -> str | None:
+    match = STATUS.search(text)
+    return match.group(1).rstrip(".") if match else None
+
+
+def is_inside(base: Path, path: Path) -> bool:
+    try:
+        path.resolve().relative_to(base.resolve())
+    except ValueError:
+        return False
+    return True
+
+
+def target_problem(brain: Path, target: str) -> str | None:
+    """Why a pointer target is unusable, or None when it is an Active file."""
+    relative, _, anchor = target.rstrip(".,;:)").partition("#")
+    if relative.split("/", 1)[0] not in FOLDERS:
+        return f"is outside {', '.join(f + '/' for f in FOLDERS)}"
+    path = brain / relative
+    if not is_inside(brain, path) or not path.is_file():
+        return "does not exist"
+    text = path.read_text(encoding="utf-8", errors="replace")
+    status = status_of(text)
+    if status != "Active":
+        return f"is {status or 'missing a Status line'}, not Active"
+    if anchor and anchor not in heading_anchors(text):
+        return f"names no heading #{anchor}"
+    return None
+
+
+def pointer_findings(brain: Path, relative: str, text: str) -> list[Finding]:
+    findings = []
+    for number, line in enumerate(text.splitlines(), 1):
+        match = POINTER.match(line)
+        if match is None:
+            continue
+        problem = target_problem(brain, match.group(1))
+        if problem:
+            message = f"@brain: {match.group(1)} {problem}"
+            findings.append(Finding(relative, number, message))
+    return findings
+
+
+def tracked_files(root: Path) -> list[str]:
+    """Files git tracks or would track; every file when git is unavailable."""
+    command = ["git", "ls-files", "-co", "--exclude-standard"]
+    try:
+        listed = subprocess.run(
+            command, cwd=root, capture_output=True, text=True, check=True
+        ).stdout.splitlines()
+    except (OSError, subprocess.CalledProcessError):
+        listed = [p.relative_to(root).as_posix() for p in root.rglob("*")]
+    return sorted(
+        name
+        for name in listed
+        if not SKIPPED_DIRECTORIES.intersection(name.split("/"))
+        and not name.lower().endswith(PROSE_SUFFIXES)
+        and (root / name).is_file()
+    )
+
+
+def code_text(path: Path) -> str | None:
+    data = path.read_bytes()
+    if b"\0" in data[:8192]:
+        return None
+    return data.decode("utf-8", errors="replace")
+
+
+def all_pointer_findings(root: Path) -> list[Finding]:
+    findings = []
+    for relative in tracked_files(root):
+        text = code_text(root / relative)
+        if text is not None:
+            findings.extend(pointer_findings(root / BRAIN, relative, text))
+    return findings
+
+
+def index_findings(folder: Path, label: str, docs: list[Path]) -> list[Finding]:
+    index = folder / INDEX
+    if not index.is_file():
+        return [Finding(f"{label}/{INDEX}", 0, "is missing")]
+    links = set(INDEX_LINK.findall(index.read_text(encoding="utf-8")))
+    findings = [
+        Finding(f"{label}/{doc.name}", 1, f"is not listed in {INDEX}")
+        for doc in docs
+        if doc.name not in links
+    ]
+    findings.extend(
+        Finding(f"{label}/{INDEX}", 1, f"lists {link}, which does not exist")
+        for link in sorted(links)
+        if not (folder / link).is_file()
+    )
+    return findings
+
+
+def lifecycle_findings(path: Path, label: str, text: str) -> list[Finding]:
+    status = status_of(text)
+    if status not in STATUSES:
+        found = f"has status {status}" if status else "has no Status line"
+        return [Finding(label, 1, f"{found}; use {', '.join(STATUSES)}")]
+    if status != "Superseded":
+        return []
+    match = SUPERSEDED_BY.search(text)
+    if match and (path.parent / match.group(1)).is_file():
+        return []
+    return [Finding(label, 1, "is Superseded without a Superseded by: file")]
+
+
+def decision_findings(text: str, label: str) -> list[Finding]:
+    if ADR_SECTION in text.splitlines():
+        return []
+    return [Finding(label, 1, f"has no {ADR_SECTION} section")]
+
+
+def experience_findings(root: Path, text: str, label: str) -> list[Finding]:
+    lines = text.rstrip().splitlines()
+    findings = [
+        Finding(label, 1, f"has no {name} line")
+        for name in EXPERIENCE_LABELS
+        if not any(line.startswith(name) for line in lines)
+    ]
+    if len(lines) > EXPERIENCE_MAX_LINES:
+        message = f"has {len(lines)} lines; the limit is {EXPERIENCE_MAX_LINES}"
+        findings.append(Finding(label, EXPERIENCE_MAX_LINES + 1, message))
+    if status_of(text) == "Deprecated":
+        findings.append(Finding(label, 1, "is Deprecated; delete it", True))
+    findings.extend(stale_scope_findings(root, text, label))
+    return findings
+
+
+def stale_scope_findings(root: Path, text: str, label: str) -> list[Finding]:
+    match = APPLIES_TO.search(text)
+    paths = [p.strip() for p in match.group(1).split(",")] if match else []
+    return [
+        Finding(label, 1, f"applies to {p}, which no longer exists", True)
+        for p in paths
+        if p and "*" not in p and not (root / p).exists()
+    ]
+
+
+def document_findings(root: Path, folder: str, path: Path) -> list[Finding]:
+    label = f"{BRAIN}/{folder}/{path.name}"
+    text = path.read_text(encoding="utf-8", errors="replace")
+    findings = lifecycle_findings(path, label, text)
+    if folder == "decisions":
+        findings.extend(decision_findings(text, label))
+    if folder == "experience":
+        findings.extend(experience_findings(root, text, label))
+    return findings
+
+
+def folder_findings(root: Path, folder: str) -> list[Finding]:
+    directory = root / BRAIN / folder
+    label = f"{BRAIN}/{folder}"
+    if not directory.is_dir():
+        return [Finding(label, 0, "folder is missing")]
+    docs = sorted(p for p in directory.glob("*.md") if p.name != INDEX)
+    findings = index_findings(directory, label, docs)
+    for doc in docs:
+        findings.extend(document_findings(root, folder, doc))
+    if folder == "experience" and len(docs) > CONSOLIDATE_AT:
+        message = f"has {len(docs)} entries; consolidate and prune to {CONSOLIDATE_AT}"
+        findings.append(Finding(label, 0, message, True))
+    return findings
+
+
+def check(root: Path) -> list[Finding]:
+    findings = []
+    if (root / BRAIN).is_dir():
+        for folder in FOLDERS:
+            findings.extend(folder_findings(root, folder))
+    return findings + all_pointer_findings(root)
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description=DESCRIPTION)
+    parser.add_argument("--root", type=Path, default=Path("."))
+    root = parser.parse_args(argv).root.resolve()
+    findings = check(root)
+    for finding in findings:
+        print(finding)
+    errors = sum(not finding.warning for finding in findings)
+    print(f"BRAIN_ITEMS={errors}")
+    print(f"BRAIN_WARNINGS={len(findings) - errors}")
+    return 1 if errors else 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

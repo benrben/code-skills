@@ -157,13 +157,15 @@ every source file in scope, production and test, and fails on two things:
 - A comment block: more consecutive full-line comments than
   `comments.max_block_lines` (1 by default), when the change added a line of
   the block.
-- A pointer comment, `Why: <path>` or `Example: <path>`, on an added line,
-  whose path does not exist under the repository root. A `#section` suffix is
-  ignored.
+- A pointer comment on an added line whose path does not exist. An
+  `@brain:` path starts at `.brain/` and must stay inside it. A `Why:` or
+  `Example:` path starts at the repository root. A `#anchor` suffix is
+  ignored here; the project-brain check verifies anchors and statuses.
 
-The fix is to write the reason in a decision record and leave one line that
-gives its path, for example `// Why: docs/adr/0007-billing-retry-policy.md`.
-Use the project's decision-record folder, or `docs/adr/` when it has none.
+The fix is to write the knowledge in the project brain and leave one line
+that points to it, for example
+`// @brain: decisions/0007-billing-retry-policy.md`. A project with no brain
+uses `// Why: <path>` to its own decision folder.
 
 These are not judged:
 

@@ -405,9 +405,7 @@ def update_flag(args: argparse.Namespace) -> str | None:
 
 
 def newer_installer(args: argparse.Namespace, commit: str) -> bytes | None:
-    # An update fetches the target installer before the rest of the skill: a
-    # stale installer knows a stale file list and validation rules, so it hands
-    # off to the downloaded installer whenever the two differ.
+    # @brain: decisions/0006-installer-handoff.md
     if update_flag(args) is None or os.environ.get(HANDOFF_ENV):
         return None
     installer = download_file(raw_url(commit, INSTALLER_FILE))

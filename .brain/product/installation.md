@@ -1,0 +1,69 @@
+# Installation and distribution
+
+Status: Active
+Applies to: skills/code-discipline/scripts/install.py, skills/code-discipline/scripts/install_local.py, .claude-plugin/plugin.json, .codex-plugin/plugin.json
+Source: README.md, project-setup-chat.md, commits 3a5cfde, 864a4ac, 2861058
+
+## Personas
+
+### Developer installing the skill
+
+Installs code-discipline into one repository or for every repository on the
+computer. Expects Codex and Claude Code to see the same copy.
+
+## Invariants
+
+### One copy serves both agents
+
+Codex reads `.agents/skills/code-discipline`. Claude Code reads a
+`.claude/skills` link to the same files. A global install creates the same
+paths under `$HOME`. Source: README.md, "Install and set up".
+
+### Updates keep the project's work
+
+An update keeps the repository's configuration, refreshes the pinned
+toolchains and the saved HTML, and restores the `.claude/skills` link.
+Source: README.md, "Update"; commit 3a5cfde.
+
+### Every recorded install can update
+
+Each install is recorded in `~/.agents/code-discipline-installs.json`.
+`--update-all` refreshes every recorded copy that is still a code-discipline
+install, and skips the rest. Source: commit 3a5cfde.
+
+### Old installers can still update
+
+An installer from any earlier version can update to the current one.
+Decision: [0006](../decisions/0006-installer-handoff.md).
+
+### An unmanaged path is never replaced
+
+The installer replaces only a copy it manages. Source: project-setup-chat.md.
+
+### The installer copies code-discipline only
+
+`install.py` installs code-discipline alone. agent-response,
+architecture-simplifier, and project-brain arrive only through the plugin.
+Source: `SKILL_FILES` in install.py.
+
+## Contracts
+
+### Plugin manifests
+
+`.claude-plugin/plugin.json` and `.codex-plugin/plugin.json` name the plugin
+`code-skills`, version 3.0.0, and ship every skill under `./skills/`. Both
+must validate against `schemas/plugin-manifest.schema.json`.
+
+### Published image
+
+Every skill change is also published as
+`oci://ghcr.io/benrben/code-skills.code-discipline:latest`.
+Source: README.md, "Update".
+
+## Acceptance Criteria
+
+### A verified install
+
+Given an install from a local checkout, when it finishes, then both the Codex
+copy and the Claude Code link exist and answer `--version`.
+Source: project-setup-chat.md; README.md install prompt.

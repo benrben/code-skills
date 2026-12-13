@@ -1,0 +1,70 @@
+# architecture-simplifier
+
+Status: Active
+Applies to: skills/architecture-simplifier/
+Source: skills/architecture-simplifier/SKILL.md, commits d3c70b6, 1a1ded5, cd672f3
+
+## Personas
+
+### Developer or agent before coding
+
+Has a design plan that adds layers, services, or shared packages. Wants the
+speculative parts cut while they are cheap.
+
+### Maintainer of a grown codebase
+
+Feels that small edits touch many folders. Wants a visual map of what to cut,
+ranked by value and risk.
+
+## Invariants
+
+### Metrics are leads, not proof
+
+The analyzer flags suspects. The agent reads the flagged code before it
+proposes a cut. It checks whether a wrapper is a public contract, and whether
+a shared helper holds a business rule.
+
+### Approval before any cut
+
+The agent asks which cuts to apply, unless the user asked for a one-step
+audit and simplify.
+
+### Cuts go through code-discipline
+
+Each approved cut is applied alone. Tests pin the behavior first. The
+structure changes, the quality gate passes, and the cut is committed before
+the next one starts.
+
+### Zero dependencies
+
+The analyzer uses only the Python standard library. Source: commit d3c70b6.
+
+### Detector thresholds
+
+A detector flags a problem only when two signals agree. Source: commits
+1a1ded5, cd672f3.
+
+- Git coupling: at least 6 shared commits and a 60% ratio. A commit that
+  touches 8 or more modules is a bulk sweep and is ignored.
+- God hub: fan-in of 6 or more and fan-out of 6 or more. Entry layers and
+  low fan-in composition roots are exempt.
+- Zone of Pain: a stable, concrete module with 8 or more commits. Config,
+  types, and schema modules are exempt.
+- Flag arguments: 2 or more positional booleans, or 3 or more in total.
+- Import cycles: imports inside `if TYPE_CHECKING:` do not count.
+
+## Contracts
+
+### Analyzer command
+
+`scripts/arch_analyze.py --root <repo>` takes `--src <dir>`, `--html <path>`,
+and `--json <path>`. It prints the score and `ARCH_CUTS=n`.
+Source: SKILL.md, "Audit workflow".
+
+## Acceptance Criteria
+
+### A visual report
+
+Given an audit, when the analyzer finishes, then the HTML report shows four
+parts. They are the before and after module maps, the score projection, the
+ranked cuts, and the reuse quadrant. Source: SKILL.md, step 3.

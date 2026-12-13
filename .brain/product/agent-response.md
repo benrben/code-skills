@@ -1,0 +1,54 @@
+# agent-response
+
+Status: Active
+Applies to: skills/agent-response/
+Source: skills/agent-response/SKILL.md, skills/agent-response/references/text.md
+
+## Personas
+
+### The reader of a reply
+
+Smart, but new to the subject. Wants the answer first, in plain words, and
+only the details needed to act. Goes technical only when they ask.
+
+## Invariants
+
+### Answer first
+
+The first sentence carries the answer or the main point.
+
+### Counted limits
+
+At most 25 words in a description, 20 in an instruction, and 6 sentences in
+a paragraph. A longer sentence stays when a split would hide a condition or a
+cause.
+
+### Verbatim content is kept
+
+Requested formats, quotations, code, and other verbatim content keep their
+exact text. The style rules apply only to the prose around them.
+
+### Clarity is not compliance
+
+The rules are adapted from ASD-STE100. A reply or a passing style check never
+claims compliance with the standard.
+
+### The simplest medium
+
+Text is the default. A diagram, interactive HTML, or a video is used only when
+it makes the answer clearer, or when the user asks for it.
+
+## Contracts
+
+### Style check output
+
+`scripts/style_check.py` prints each finding with its line and ends with
+`STYLE_ITEMS=n`. It exits 1 when it finds anything. It skips fenced code,
+inline code, and front matter. Source: references/text.md.
+
+## Acceptance Criteria
+
+### A coding summary
+
+Given a finished coding task, when the agent reports, then it states the
+resulting behavior and only the checks it really ran. Source: SKILL.md.

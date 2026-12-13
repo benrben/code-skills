@@ -40,7 +40,8 @@ sources.
    feature, not by file kind (`utils/`, `helpers/`, `services/`).
 6. **Follow change history and delete safely.** Use git co-change to spot
    hidden coupling. Check why a boundary exists before removing it
-   (Chesterton's Fence).
+   (Chesterton's Fence). Read every `@brain:` pointer target in the flagged
+   code first; a recorded reason is the fence.
 
 ## Audit workflow
 
@@ -59,7 +60,10 @@ Run these five steps in order for an existing codebase:
    to scope the scan to one source root.
 2. **Verify every lead.** Static metrics point to suspects, not proof. Read
    the flagged modules. Check whether a wrapper is a public contract or a
-   shared helper holds a true business rule.
+   shared helper holds a true business rule. When the project has a
+   `.brain/` folder, read its `INDEX.md` files and the matching ADRs. Drop a
+   cut that brings back a rejected alternative, or show the conflict in the
+   report.
 3. **Refine the visual report.** Keep the report visual and light on prose.
    Show the Before vs. After module maps, score projection, ranked cuts, and
    reuse quadrant. Open or hand off the HTML file with a clickable link.
@@ -69,6 +73,9 @@ Run these five steps in order for an existing codebase:
    - Pin current behavior with tests first.
    - Change structure only; ship behavior changes separately.
    - Run the `code-discipline` quality gate until green.
+   - When the cut passes the brain's blast radius filter, propose an ADR.
+     Write it only after the user approves. When it reverses an older ADR,
+     supersede the old one.
    - Commit each clean cut before starting the next.
 
 ## Honest limits

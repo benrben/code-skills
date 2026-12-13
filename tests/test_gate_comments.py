@@ -63,12 +63,12 @@ class CommentBlockTests(GateTestCase):
         self.assertEqual(
             item.describe(),
             "app/pay.py:3: comment block of 2 lines "
-            "(limit 1 line; move the reason to a decision record)",
+            "(limit 1 line; move the reason to the project brain)",
         )
         self.assertEqual(
             outcome.summary,
             "Comment rule broken: 1 comment block over 1 line, "
-            "0 missing decision records.",
+            "0 missing pointer targets.",
         )
         self.assertEqual(
             outcome.measurements,
@@ -81,7 +81,7 @@ class CommentBlockTests(GateTestCase):
         self.assertEqual("pass", outcome.status)
         self.assertEqual(
             outcome.summary,
-            "No comment block over 1 line and no missing decision record in 1 file.",
+            "No comment block over 1 line and no missing pointer target in 1 file.",
         )
 
     def test_a_higher_limit_allows_a_longer_block(self) -> None:
@@ -184,13 +184,41 @@ class PointerTests(GateTestCase):
         self.assertEqual(
             outcome.items[0].describe(),
             "a.py:2: pointer to docs/adr/none.md "
-            "(limit a path that exists from the repository root)",
+            "(limit a path that exists from the repository root, "
+            "or from .brain/ for @brain:)",
         )
         self.assertIn("0 comment blocks over 1 line, 3 missing", outcome.summary)
         self.assertEqual(outcome.measurements["missing_pointers"], 3)
 
     def test_other_comments_are_not_pointers(self) -> None:
         self.assertIsNone(gate_comments.missing_pointer(self.root, "# Whyever: x"))
+
+    def test_brain_pointers_start_at_the_brain_folder(self) -> None:
+        self.write(".brain/decisions/0001-queue.md", "# Queue\n")
+        lines = [
+            "x = 1",
+            "# @brain: decisions/0001-queue.md#rejected-alternatives",
+            "x = 2",
+            "# @brain: product/none.md",
+            "x = 3",
+            "# @brain: .brain/decisions/0001-queue.md",
+            "x = 4",
+            "# @brain: ../README.md",
+            "x = 5",
+        ]
+        self.assertEqual(
+            self.found("a.py", "\n".join(lines) + "\n"),
+            [
+                (4, "pointer to", "product/none.md"),
+                (6, "pointer to", ".brain/decisions/0001-queue.md"),
+                (8, "pointer to", "../README.md"),
+            ],
+        )
+
+    def test_retired_pointer_words_are_plain_comments(self) -> None:
+        for line in ("# Lesson: none.md", "# Rule: none.md", "# brain: none.md"):
+            with self.subTest(line=line):
+                self.assertIsNone(gate_comments.missing_pointer(self.root, line))
 
 
 class ChangeScopeTests(GateTestCase):

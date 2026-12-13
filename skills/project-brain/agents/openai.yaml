@@ -1,0 +1,6 @@
+interface:
+  display_name: "Project Brain"
+  short_description: "Product truth, ADRs, and experience in .brain/, linked by @brain: pointers"
+  default_prompt: "Use $project-brain to read only the brain files this change needs, stop on any conflict with the code, and propose brain updates for my approval at the end."
+policy:
+  allow_implicit_invocation: true

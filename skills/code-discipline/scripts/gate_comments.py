@@ -1,11 +1,12 @@
-"""The "Comments" gate: reasons live in decision records, not in comment blocks.
+"""The "Comments" gate: reasons live in the project brain, not in comment blocks.
 
 It reports two kinds of finding on the lines a change added (every line in
 repository scope):
 
 * a comment block: more consecutive full-line comments than the limit;
-* a pointer comment, ``Why: <path>`` or ``Example: <path>``, whose path does
-  not exist under the repository root.
+* a pointer comment whose path does not exist: ``@brain:`` under ``.brain/``,
+  ``Why:`` and ``Example:`` under the repository root. The project-brain check
+  owns anchors and statuses.
 
 Text that a tool or the language reads is not judged: a shebang, a directive,
 a doc comment, and the header block at the top of a file. In Go and Ruby a
@@ -33,8 +34,10 @@ DEFAULT_MAX_BLOCK_LINES = 1
 
 BLOCK_METRIC = "comment block of"
 POINTER_METRIC = "pointer to"
-BLOCK_ADVICE = "move the reason to a decision record"
-POINTER_LIMIT = "a path that exists from the repository root"
+BLOCK_ADVICE = "move the reason to the project brain"
+POINTER_LIMIT = (
+    "a path that exists from the repository root, or from .brain/ for @brain:"
+)
 
 SLASH = "//"
 _HASH_FILES = (".py", ".pyi", ".rb", ".pl", ".r", ".ex", ".exs", ".gd")
@@ -90,7 +93,8 @@ _DIRECTIVE_WORDS = (
     r"@jsx\b",
 )
 _DIRECTIVE = re.compile(r"^[#/*!%-]+\s*(?:" + "|".join(_DIRECTIVE_WORDS) + ")")
-_POINTER = re.compile(r"^\W*(?:Why|Example):\s*(\S+)")
+_POINTER = re.compile(r"^\W*?(@brain|Why|Example):\s*(\S+)")
+BRAIN = ".brain"
 _DECLARATIONS = {
     ".go": re.compile(r"^(?:func|type|var|const|package)\b"),
     ".rb": re.compile(r"^\s*(?:def|class|module)\b"),
@@ -199,7 +203,7 @@ def documents_declaration(run: Run, lines: Sequence[str], relative: str) -> bool
     return bool(pattern.match(lines[run[1]]))
 
 
-# Why: .brain/decisions/0001-comments-gate.md
+# @brain: decisions/0001-comments-gate.md
 def judged_runs(relative: str, text: str) -> tuple[list[Run], dict[int, str]]:
     """Comment runs the gate judges, and the judged comment lines by number.
     The header before the first code line and declaration docs are left out."""
@@ -218,17 +222,20 @@ def judged_runs(relative: str, text: str) -> tuple[list[Run], dict[int, str]]:
 
 
 def missing_pointer(root: Path, line: str) -> str | None:
-    """The path a ``Why:`` or ``Example:`` comment names, when nothing exists
-    there under ``root``; None for other comments and for existing paths."""
+    """The path a pointer comment names when nothing exists there; None for
+    other comments and for paths that exist. ``@brain:`` paths start at
+    ``.brain/`` and must stay inside it."""
     match = _POINTER.match(line)
     if match is None:
         return None
-    target = match.group(1).split("#", 1)[0].rstrip(".,;:)")
+    word, written = match.groups()
+    target = written.rstrip(".,;:)").split("#", 1)[0]
     if not target:
-        return match.group(1)
-    candidate = root / target
+        return written
+    base = root / BRAIN if word == "@brain" else root
+    candidate = base / target
     try:
-        candidate.resolve().relative_to(root.resolve())
+        candidate.resolve().relative_to(base.resolve())
     except ValueError:
         return target
     return None if candidate.exists() else target
@@ -246,8 +253,10 @@ def file_items(
         and changes.touches(relative, run[0], run[1])
     ]
     for number in sorted(judged):
+        if not changes.is_added(relative, number):
+            continue
         target = missing_pointer(root, judged[number])
-        if target is not None and changes.is_added(relative, number):
+        if target is not None:
             items.append(
                 GateItem(relative, number, "", POINTER_METRIC, target, POINTER_LIMIT)
             )
@@ -277,10 +286,10 @@ def evaluate_comments(
         KEY,
         TITLE,
         items,
-        f"No comment block over {limit} and no missing decision record in "
+        f"No comment block over {limit} and no missing pointer target in "
         f"{plural(len(files), 'file')}.",
         f"Comment rule broken: {plural(blocks, 'comment block')} over {limit}, "
-        f"{plural(pointers, 'missing decision record')}.",
+        f"{plural(pointers, 'missing pointer target')}.",
         measurements={
             "files_checked": len(files),
             "comment_blocks": blocks,

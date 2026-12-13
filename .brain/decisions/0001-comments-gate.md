@@ -1,6 +1,7 @@
 # 0001. The Comments gate: its scope and its limits
 
-Status: accepted on 2 December 2026.
+Status: Active
+Date: 2026-12-02
 
 ## Context
 
@@ -28,7 +29,7 @@ needed a check.
 7. This repository saves the gate as OFF. Its scripts had 79 old comment
    blocks when the gate was added.
 
-## What was rejected and why
+## Rejected Alternatives
 
 - **A new finding inside No shortcuts.** That gate must stay at zero findings
   and has no switch of its own. The comment rule is a style choice, so a

@@ -196,6 +196,7 @@ def _check_value(name: str, value: Any, rule: str | int) -> None:
         raise ValueError(f"threshold {name} must be at least {rule}")
 
 
+# @brain: decisions/0007-threshold-goals-from-defaults.md
 def _complete_thresholds(loaded: Mapping[str, Any]) -> dict[str, Any]:
     """Add goals a schema 3 file predates; owned values always win."""
     completed = dict(loaded)

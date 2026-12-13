@@ -75,10 +75,10 @@ never install project dependencies. They run in this order:
    from absorbing every new feature. The gate needs no tools.
 4. **Comments** (`--comments`). A comment block on added lines of production
    or test files: more consecutive full-line comments than the limit of 1.
-   Also a `Why:` or `Example:` pointer comment whose path does not exist. A
-   shebang, a tool directive, a doc comment, and the
-   header block at the top of a file are not judged. The gate needs no tools;
-   it matches text. See [Comments point to decisions](#comments-point-to-decisions).
+   Also a pointer comment whose path does not exist: `@brain:` from
+   `.brain/`, and `Why:` or `Example:` from the repository root. A shebang, a tool directive, a doc comment, and the header block at
+   the top of a file are not judged. The gate needs no tools; it matches
+   text. See [Comments point to the brain](#comments-point-to-the-brain).
 5. **Project checks** (`--checks`). The repository's own lint, type, format,
    and build commands. The gate reads `package.json` scripts, configured ruff
    and mypy, `go vet` and `gofmt`, `cargo check` and `cargo fmt`,
@@ -175,6 +175,10 @@ adapted from Robert C. Martin's [ub-mode](https://github.com/unclebob/ub-mode)
    features. Use whole-repository scope for new projects.
 2. **Plan the smallest change.**
 
+   - Read the brain, but only what the work needs. Read the target of every
+     `@brain:` pointer in code you will change. For new work, read the
+     `INDEX.md` files in `.brain/` and open only the matching files. If the
+     brain and the code conflict, stop and report both sides.
    - Decide once. One decision lives in one place. Ship the smallest edit
      that solves the problem.
    - Shape the data before the logic. Do first the step that helps every
@@ -219,8 +223,9 @@ adapted from Robert C. Martin's [ub-mode](https://github.com/unclebob/ub-mode)
 
    Question the premise after two failures. When two fixes built on the same
    assumption fail the same gate, write that assumption in one sentence and
-   test it. Do not start a third fix until you have. Lower a function's CRAP
-   by splitting it, testing it, or both.
+   test it. Do not start a third fix until you have. When the test settles
+   it, note the scar for a proposed `experience/` entry at handoff. Lower a
+   function's CRAP by splitting it, testing it, or both.
 7. **Probe the tests, then refactor.** A test that would still pass if the
    code returned nothing proves nothing; replace it. When the project has a
    mutation-testing tool, run it on the changed code. Cover what is uncovered
@@ -246,7 +251,9 @@ adapted from Robert C. Martin's [ub-mode](https://github.com/unclebob/ub-mode)
    Honor cancellation. If an external prerequisite truly prevents progress,
    report BLOCKED, the evidence, and the exact dependency needed. Do not
    describe incomplete work as done. Keep a short log of each action and its
-   reason, and report it at handoff.
+   reason, and report it at handoff. When the project has `.brain/`,
+   propose brain updates that meet the project-brain threshold. Write them
+   only after the user approves.
 10. **Keep gate choices honest.** Disabled checks remain OFF, never PASS or
     N/A. N/A counts only for Project checks with no declared commands and
     Vulnerable dependencies with no manifest. Any other gate that cannot
@@ -317,11 +324,12 @@ Group files by what they do, so that the folder tree shows the design.
 - When the project documents its folder tree, update that document in the
   same change.
 
-## Comments point to decisions
+## Comments point to the brain
 
-Do not explain code with comment blocks. Write the reason in a decision record
-(ADR) and leave one comment line that gives its path. Code that honest names
-already make clear gets no comment.
+Do not explain code with comment blocks. Write the knowledge once in the
+project brain, the `.brain/` folder, and leave one comment line that points
+to it. The project-brain skill owns the folders, the templates, and the
+write-back rules.
 
 Before:
 
@@ -335,34 +343,34 @@ const receipt = await retry(charge, RETRY_POLICY);
 After:
 
 ```js
-// Why: docs/adr/0007-billing-retry-policy.md
+// @brain: decisions/0007-billing-retry-policy.md
 const receipt = await retry(charge, RETRY_POLICY);
 ```
 
-- Write at most one comment line per place. Use `Why: <path>` for a decision
-  record, or `Example: <path>` for a runnable example or a test that shows
-  the usage. Give the path from the repository root.
-- The path must exist. Create or update the record in the same change.
-- Use the project's decision-record folder. When the project has none, create
-  `docs/adr/` and name each file `NNNN-short-title.md`. Keep a record short:
-  the context, the decision, and what was rejected and why.
-- One decision, one record. Point every place that depends on the decision
-  to the same record. When the decision changes, update the record; do not
-  add comments.
-- Write a record only for a choice a competent reader could not infer: a
-  trade-off, a workaround, or a constraint from outside the code. Never
-  write one to restate what the code does.
+- Point only from code that looks counter-intuitive, suboptimal, or strange
+  because of a product rule, a decision, or a past failure. Code that honest
+  names make clear gets no comment and no pointer.
+- Write one comment line per place:
+
+  | Word | Points to | Path starts at |
+  | --- | --- | --- |
+  | `@brain:` | A file in `product/`, `decisions/`, or `experience/` | `.brain/` |
+  | `Why:` | A decision record, in a project with no brain | The repository root |
+  | `Example:` | A runnable example or a test that shows the usage | The repository root |
+
+- The path must exist. Write or update the target in the same change. Never
+  point to a line number; it goes stale. Point to a heading with `#anchor`.
 - Apply the rule to lines you add or touch. Leave comments in untouched code.
-  When you edit code under an old comment block, move its reasons into a
-  record and replace the block with the one-line pointer.
+  When you edit code under an old comment block, propose its knowledge as a
+  brain update, and replace the block with the one-line pointer.
 - Text that a tool or the language reads is outside this rule. Examples are
   a shebang, a licence header, a directive, and API documentation such as a
-  docstring.
-  Keep API documentation to what the caller needs.
+  docstring. Keep API documentation to what the caller needs.
 
 The Comments gate checks this rule on the lines you add. It fails a comment
 block and a pointer whose path does not exist. In whole-repository scope it
-judges every comment block in the project.
+judges every comment block in the project. The project-brain check verifies
+the rest: statuses, anchors, and every pointer in the repository.
 
 ## Explicit failures
 

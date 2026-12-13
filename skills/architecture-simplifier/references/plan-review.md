@@ -5,6 +5,10 @@ refactor. The goal is to remove accidental complexity while it is still cheap.
 
 ## Five questions to ask every proposal
 
+When the project has `.brain/`, read its `INDEX.md` files first. A product
+contract or an ADR can justify a boundary that looks speculative. Never
+propose a design that an ADR lists under Rejected Alternatives.
+
 1. **What real change axis earns each boundary?**
    Keep an interface only when two implementations exist, or when it isolates
    external I/O. Cut single-implementation wrappers created "just in case."
@@ -30,3 +34,5 @@ Keep the review short and visual:
 2. List each cut with the principle it applies and the layers it removes.
 3. Ask the user to approve the simplified plan, then build with
    `code-discipline`.
+4. Propose an ADR for each approved cut that passes the brain's blast
+   radius filter. Write it only after the user approves.

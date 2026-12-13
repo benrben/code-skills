@@ -29,7 +29,7 @@ flowchart LR
 | No shortcuts | New suppression, skip, or focus markers; silent error handlers; hidden production files; edits to `.quality/` policy | none |
 | Secrets | Private keys and known token formats in every touched text file | none |
 | File size | A production file that crosses 600 lines, or grows while over | none |
-| Comments | New comment blocks over 1 line; `Why:` or `Example:` pointers to a path that does not exist | none |
+| Comments | New comment blocks over 1 line; `@brain:`, `Why:`, or `Example:` pointers to a path that does not exist | none |
 | Project checks | The repository's own lint, type, format, and build commands pass, and none can silently succeed | the repo's own |
 | Tests | The suite runs once; no failed, skipped, or filtered tests; the count never drops | the repo's own |
 | Coverage | Changed executable lines and branches are covered by that same test run | pinned (coverage.py, c8, cargo-llvm-cov, JaCoCo) or the runtime's own |
@@ -81,12 +81,13 @@ domain or a feature, not after a kind of file. A folder with more than about
 10 source files is split into sub-folders. The tree stays at most about 4
 levels deep.
 
-**Comments point to decisions.** An agent does not explain code with comment
-blocks. It writes the reason in a decision record and leaves one line with
-the path. The Comments gate checks this:
+**Comments point to the brain.** An agent does not explain code with comment
+blocks. It writes the knowledge once in the project brain, `.brain/`, and
+leaves one line that points to it. The Comments gate checks that the path
+exists:
 
 ```js
-// Why: docs/adr/0007-billing-retry-policy.md
+// @brain: decisions/0007-billing-retry-policy.md
 const receipt = await retry(charge, RETRY_POLICY);
 ```
 
@@ -209,6 +210,32 @@ python3 skills/agent-response/scripts/style_check.py --summary README.md skills/
 ```
 
 The check is a count. It does not prove that a text follows ASD-STE100.
+
+## The project-brain skill
+
+This repository also holds [project-brain](skills/project-brain/SKILL.md), the
+skill that keeps what a developer needs to be effective on a project. The
+`.brain/` folder has three folders with strict roles:
+
+| Folder | Holds | Changes |
+|---|---|---|
+| `.brain/product/` | Current truth: personas, contracts, acceptance criteria, invariants | Edited in place |
+| `.brain/decisions/` | ADRs, each with its Rejected Alternatives | Append-only; superseded, never rewritten |
+| `.brain/experience/` | Scars from past failures: Trigger, What Broke, Rule | 15 lines at most; merged and pruned |
+
+Code points into it with one line, `// @brain: decisions/0004-optimistic-ui.md`,
+and only where the code looks strange for a reason. The agent reads only the
+pointer targets it needs, or the `INDEX.md` of each folder for new work. It
+stops when the brain and the code conflict, and it proposes brain updates for
+your approval instead of writing them on its own. A checker verifies the
+whole brain and every pointer:
+
+```bash
+python3 skills/project-brain/scripts/brain_check.py --root .
+```
+
+See [this repository's decisions](.brain/decisions/INDEX.md) and
+[the decision behind the brain](.brain/decisions/0002-project-brain.md).
 
 ## The architecture-simplifier skill
 

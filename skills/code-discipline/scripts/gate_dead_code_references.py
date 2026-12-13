@@ -88,6 +88,7 @@ def name_position(text: str, name: str) -> int | None:
     return match.start() if match else None
 
 
+# @brain: experience/c-prototypes-are-not-callers.md
 def is_c_declaration(line: str, name: str) -> bool:
     """True when ``line`` declares ``name`` (``int f(int);``, ``static
     char *f(void)``) rather than calling it (``f(x);``, ``y = f(x);``,

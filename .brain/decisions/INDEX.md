@@ -1,0 +1,11 @@
+# Decisions
+
+- [0001 The Comments gate](0001-comments-gate.md) — scope and limits of the Comments gate, and why it is OFF here
+- [0002 The project brain](0002-project-brain.md) — the three folders, `@brain:` pointers, and the gated write-back
+- [0003 Ten generic gates](0003-ten-generic-gates.md) — why the gates are language-agnostic, zero-setup, and diff-scoped
+- [0004 ub-mode work order](0004-ub-mode-work-order.md) — what code-discipline took from ub-mode, and what it declined
+- [0005 CRAP limit 10](0005-crap-limit-10.md) — before you change the default CRAP limit
+- [0006 Installer handoff](0006-installer-handoff.md) — before you change install.py or delete a skill file
+- [0007 Threshold goals from defaults](0007-threshold-goals-from-defaults.md) — how saved limits meet new metrics
+- [0008 Fan out by file](0008-fan-out-by-file.md) — why repair uses at most four sub-agents and one measurement
+- [0009 Python 3.9](0009-python-3-9.md) — before you use a Python 3.10 feature

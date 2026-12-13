@@ -1,0 +1,114 @@
+# code-discipline
+
+Status: Active
+Applies to: skills/code-discipline/
+Source: README.md, skills/code-discipline/SKILL.md, skills/code-discipline/references/quality-loop.md
+
+## Personas
+
+### Coding agent
+
+Works in Codex or Claude Code. It writes the change, runs the gates, and
+repairs until the full run passes. It needs exact next steps, not hints.
+
+### Project owner
+
+Installs the skill and makes two choices in chat: which gates, and which
+limits. Approves every policy edit and every test removal.
+
+### Supervising agent
+
+Reruns certification on its own and sends failures back for repair.
+
+## Invariants
+
+### Missing evidence is never a pass
+
+A gate that cannot measure reports BLOCKED and names the missing
+prerequisite. Only PASS counts toward certification.
+Source: quality-loop.md, "Statuses".
+
+### Disabled gates stay OFF
+
+A disabled gate shows OFF, never PASS or N/A. N/A counts as passing only for
+Project checks with nothing declared, and for Vulnerable dependencies with no
+manifest. Source: SKILL.md, work order step 10.
+
+### Only a full run certifies
+
+Only a full run prints `QUALITY_LOOP=PASS`. A fast or selected run cannot
+authorize a handoff. Source: README.md, quality-loop.md.
+
+### The change is judged, not the repository
+
+With `--local-changes` or `--commit`, only added or touched lines and
+functions count. Whole-repository scope judges everything.
+Decision: [0003](../decisions/0003-ten-generic-gates.md).
+
+### Project dependencies are never installed
+
+The runner may install pinned quality tools into its own cache. It never
+installs project dependencies. Source: README.md, SKILL.md.
+
+### Policy belongs to the project
+
+Settings live only in the target project's `.quality/` files. A policy edit
+needs the user's approval and `--allow-policy-change`. A test removal needs
+approval and `--allow-test-removal`. Saved values survive new defaults.
+Decisions: [0005](../decisions/0005-crap-limit-10.md),
+[0007](../decisions/0007-threshold-goals-from-defaults.md).
+
+### Python 3.9 or later
+
+Every script runs on Python 3.9.
+Decision: [0009](../decisions/0009-python-3-9.md).
+
+## Default limits
+
+| Limit | Default |
+| --- | --- |
+| Lines per production file | 600 |
+| Comment lines in one place | 1 |
+| Line and branch coverage of changed lines | 90% each |
+| Cyclomatic complexity per function | 10 |
+| Cognitive complexity per function | 15 |
+| Nesting depth per function | 4 |
+| CRAP per function | 10 |
+| Smallest copy that counts as a clone | 50 tokens and 5 lines |
+
+Source: README.md, "Default limits".
+
+## Contracts
+
+### Command output
+
+Every run prints each gate, a `To fix` list, the next command,
+`QUALITY_LOOP=`, and `ITEMS_TO_FIX=`. It writes
+`.quality/quality-gate-report.html` and `.quality/quality-gate-state.json`.
+
+- Exit 0: `QUALITY_LOOP=PASS`, or `SELECTED_PASS` for a partial run.
+- Exit 1: items to fix, or `READY_FOR_FULL` in fast mode.
+- Exit 2: the configuration, an adapter, or the runner failed.
+
+Source: quality-loop.md, "Results and the repair loop".
+
+### Project policy files
+
+`.quality/quality-gate.json` holds the gates, source scope, test command, and
+project checks. `.quality/quality-thresholds.json` holds the limits, at
+schema version 3. Source: commit 2861058.
+
+## Acceptance Criteria
+
+### Install includes setup
+
+Given a user asks to install code-discipline, when the install is verified,
+then the agent asks the first setup question in the same chat. It does not
+stop at "Installed". Source: references/project-setup-chat.md.
+
+### Hand off only on evidence
+
+Given an enabled gate fails, when the agent can act, then it keeps repairing.
+It hands off only after a full run exits 0 with `QUALITY_LOOP=PASS`, or it
+reports BLOCKED with the exact missing dependency. Source: SKILL.md, steps 6
+to 9.

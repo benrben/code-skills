@@ -10,3 +10,10 @@ do not wait for an explicit `$agent-response` request or implicit skill selectio
 Default to clear, natural prose. Use diagrams, interactive HTML, or explainer
 videos when they help the user understand or when explicitly requested. Keep
 brief replies brief and preserve required formats, verbatim content, and code.
+
+# Project brain
+
+Before you edit code under an `@brain:` pointer, read its target. For new
+work, read the `INDEX.md` files in `.brain/`. Follow the
+[project-brain skill](skills/project-brain/SKILL.md), and propose brain
+updates for approval instead of writing them on your own.
