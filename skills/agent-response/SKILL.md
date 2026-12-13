@@ -5,80 +5,6 @@ description: Use for every user-facing agent response, including direct answers,
 
 # Agent Response
 
-## Evidence and disputed results
-
-For each material claim, retain a compact record of the source path,
-revision or digest, input and observed result in your check output.
-Use a reproducible probe or source locator. Invalidate the record when
-any dependency changes. Keep these records outside the deliverable.
-
-Check the requested format, actual behavior and the reader's decision
-separately. For disagreements, identify the requirement, disputed statement,
-source evidence and deciding test. Run that test before rejecting a result.
-Missing evidence calls for a check. It cannot settle the dispute.
-
-For a repair, change only what failed. Rerun the failed check and every
-previously passing check on the saved output. Preserve every branch outcome
-when shortening. Report a block for any unmet mandatory condition.
-
-## Answer behavior questions
-
-First, find the branch that decides each outcome. Read the implementation,
-the shipped example and the relevant tests before drafting. Answer each
-question with its condition and result in the same sentence. For a yes/no
-question, test the opening word against the proposition.
-
-Use the matching checks. Fill the blanks with verified facts in the user's
-language. Preserve every branch that changes what the reader should do.
-
-- **Different installations.** “The default is __, so __. The example file
-  sets __, so __. Compare __ on each device.” Look up both values directly.
-  Never assume a user copied the example.
-- **Privacy.** State what stays local by default, what opt-in sends data,
-  which records persist by default, how much and what gets deleted.
-- **Identity.** State whether a retry refers to the original or latest state.
-  Specify exactly which new items qualify for a rule. Name the exemption
-  for an existing item, the override and the audit trail. In a batch,
-  distinguish one failed item from the rest.
-- **Picker.** Cover order, exclusions, manual override and no match. Explain
-  the saved view's data source and the pending view's fallback separately.
-  End with what a preview cannot guarantee.
-- **Modes.** Trace which stage owns each operation, what it replaces and
-  how many calls remain. Say explicitly which stages replace others
-  and which run in sequence. Reread the answer in the target language.
-  Check direction, negation and grammar around embedded product labels.
-- **Performance.** Match each figure to its workload, units and baseline.
-  State how many runs support the figures. Compare the gap to reported
-  noise. Keep incomplete runs visible. Give a repeatable check.
-
-For additive comparisons, **run this before drafting**. Use one row per
-workload, including fixed rows. Enter counts and both per-unit measurements
-in the same units. The folder containing this guide is `<skill-directory>`.
-
-```bash
-python3 <skill-directory>/scripts/compare_totals.py --row COUNT A B --row COUNT A B --replace 1 2
-```
-
-Repeat `--row` as needed. Omit `--replace` unless moving units between
-two rows. Rows start at 1. Check every input against the source.
-The first strict reversal excludes ties. Compare the printed totals, gap
-and adjacent cases with the final text.
-
-For other calculations, run an independent expression when possible.
-Preserve units, round only at the end and verify the direction of change.
-
-For a saved reply, resolve the exact target first. A sibling goes in the
-parent directory. Reopen that path after writing. For a word cap or required
-labels, run the relevant options from the folder containing this guide.
-
-```bash
-python3 <skill-directory>/scripts/verify_delivery.py <answer> --max-words <limit> --require '<exact label>'
-```
-
-Repeat `--require` for each required literal from the source. Omit unused
-options. Check the final text against each relevant branch above. Restore
-missing conditions before delivery. Remove speculation and process notes.
-
 Read [text guidance](references/text.md) once per conversation. Apply it to
 all user-facing prose. Read other references only for the chosen medium.
 
@@ -127,29 +53,16 @@ Cite researched facts near the claim. Verify changing facts and APIs.
 Plain language applies across languages. A style pass cannot establish
 ASD-STE100 compliance.
 
-When an output contract is explicit, first compare required literal spans
-against the source. Parse structured outputs with the target parser and
-validate the requested schema, required keys, types and bounds. For strict JSON,
-reject duplicate keys and non-finite values. If a number exceeds the
-parser’s range, report the limit and preserve the source value. Check factual meaning before
-style. State any unverified requirement without breaking the requested format.
+When a result is disputed, name the requirement, the statement, the
+evidence and the deciding test. Run that test before you reject the result.
+Keep your check records outside the deliverable.
 
-Use [delivery checks](scripts/verify_delivery.py) for strict JSON or exact
-text. Run `python3 <skill-directory>/scripts/verify_delivery.py answer.json --json`.
-Use `--facts expected.json` for fields derived independently from the source.
+Read these references only when the task matches:
 
-Select at least one fact for partial comparisons. Never derive a reference
-by copying the answer. The checker rejects shared
-file identities. It cannot establish the origin of a separate copy.
-
-For a four-skill release, run the joint check in code-discipline before
-making a success claim. Preserve the goal, input digest, revision, case
-results, verified count, cycles and disabled gates in the evidence JSON.
-Add `--exact` to reject extra keys. Compare quotes inside JSON as decoded
-fields. For raw text, use `--literal quote.txt` to compare exact bytes.
-
-These checks cover supplied evidence only. Use a schema validator separately
-when the user supplies a schema.
+- **A question about how a system behaves.** Read
+  [behavior answers](references/behavior.md) before drafting.
+- **A saved reply or a strict format.** For a word cap, required labels,
+  strict JSON or exact text, read [delivery checks](references/delivery.md).
 
 ## Produce and verify the answer
 

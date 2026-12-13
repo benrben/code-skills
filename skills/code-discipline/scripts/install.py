@@ -51,6 +51,7 @@ SKILL_FILES = (
     "SKILL.md",
     "agents/openai.yaml",
     "quality-thresholds.json",
+    "references/hard-cases.md",
     "references/project-setup-chat.md",
     "references/quality-loop.md",
     "references/repository-setup.md",
