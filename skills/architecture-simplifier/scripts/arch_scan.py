@@ -5,7 +5,15 @@ from __future__ import annotations
 import dataclasses
 import pathlib
 import re
+from collections import Counter
 from collections.abc import Iterable
+
+from arch_imports import PythonImports, python_index
+
+OTHER_SOURCE = frozenset(
+    ".rs .java .kt .kts .swift .cs .php .rb .c .cpp .cc .cxx .h .hpp .scala .dart "
+    ".lua .ex .exs .clj .vue .svelte .cjs .mts .cts .m .mm .jl .zig .hs .fs .r".split()
+)
 
 SOURCE_EXTS = frozenset({".py", ".js", ".jsx", ".ts", ".tsx", ".mjs", ".go"})
 SKIP_DIRS = frozenset(
@@ -28,7 +36,6 @@ _RAW_PATTERNS = {
     ),
     "fn": r"^\s*(?:async\s+)?def\s+(\w+)\(([^)]*)\)|function\s+(\w+)\(([^)]*)\)",
     "flag": r"(?::\s*bool(?:ean)?\b|=\s*(?:True|False|true|false)\b)",
-    "tc": r"^(\s*)if\s+(?:typing\.)?TYPE_CHECKING\s*:",
 }
 RX = {k: re.compile(v) for k, v in _RAW_PATTERNS.items()}
 PY_IMPORT_RE = RX["py"]
@@ -39,7 +46,6 @@ CLASS_RE = RX["cls"]
 ABSTRACT_RE = RX["abs"]
 FUNC_DEF_RE = RX["fn"]
 BOOL_FLAG_RE = RX["flag"]
-TYPE_CHECKING_RE = RX["tc"]
 
 
 @dataclasses.dataclass(frozen=True)
@@ -55,6 +61,8 @@ class SourceFile:
     abstracts: int
     flag_funcs: int
     flag_func_names: tuple[str, ...]
+    file_imports: tuple[str, ...]
+    parse_error: bool
 
 
 @dataclasses.dataclass(frozen=True)
@@ -70,6 +78,7 @@ class ScanResult:
     files: tuple[SourceFile, ...]
     modules: tuple[str, ...]
     folder_smells: tuple[FolderSmell, ...]
+    unsupported: dict[str, int]
 
 
 def scan_repository(root: pathlib.Path, src_subdir: str = "") -> ScanResult:
@@ -79,17 +88,23 @@ def scan_repository(root: pathlib.Path, src_subdir: str = "") -> ScanResult:
     rel_base = (
         "." if base == resolved_root else base.relative_to(resolved_root).as_posix()
     )
-    raw_paths = sorted(_iter_source_files(base))
+    candidates = sorted(_iter_source_files(base))
+    unsupported = Counter(
+        p.suffix.lower() for p in candidates if p.suffix.lower() in OTHER_SOURCE
+    )
+    raw_paths = [p for p in candidates if p.suffix.lower() in SOURCE_EXTS]
+    index = python_index(base, raw_paths)
     module_names = sorted({_module_for(base, p) for p in raw_paths})
     module_set = set(module_names)
 
-    files = tuple(_analyze_file(base, path, module_set) for path in raw_paths)
+    files = tuple(_analyze_file(base, path, module_set, index) for path in raw_paths)
     smells = tuple(_find_folder_smells(base, raw_paths))
     return ScanResult(
         source_root=rel_base,
         files=files,
         modules=tuple(module_names),
         folder_smells=smells,
+        unsupported=dict(unsupported),
     )
 
 
@@ -112,7 +127,9 @@ def _unwrap_single_package(base: pathlib.Path) -> pathlib.Path:
 
 def _sole_package_dir(base: pathlib.Path) -> pathlib.Path | None:
     entries = list(base.iterdir())
-    if any(p.is_file() and p.suffix.lower() in SOURCE_EXTS for p in entries):
+    if any(
+        p.is_file() and p.suffix.lower() in SOURCE_EXTS | OTHER_SOURCE for p in entries
+    ):
         return None
     dirs = [
         p
@@ -124,7 +141,7 @@ def _sole_package_dir(base: pathlib.Path) -> pathlib.Path | None:
 
 def _iter_source_files(base: pathlib.Path) -> Iterable[pathlib.Path]:
     for path in base.rglob("*"):
-        if not path.is_file() or path.suffix.lower() not in SOURCE_EXTS:
+        if not path.is_file() or path.suffix.lower() not in SOURCE_EXTS | OTHER_SOURCE:
             continue
         rel_parts = path.relative_to(base).parts
         if any(part in SKIP_DIRS or part.startswith(".") for part in rel_parts[:-1]):
@@ -151,14 +168,19 @@ def _module_for(base: pathlib.Path, path: pathlib.Path) -> str:
 
 
 def _analyze_file(
-    base: pathlib.Path, path: pathlib.Path, module_set: set[str]
+    base: pathlib.Path, path: pathlib.Path, module_set: set[str], index: dict[str, str]
 ) -> SourceFile:
     text = path.read_text(encoding="utf-8", errors="replace")
     rel = path.relative_to(base).as_posix()
     mod = _module_for(base, path)
-    imports, deep_targets = _extract_module_imports(
-        path.suffix.lower(), text, mod, module_set
-    )
+    reader = PythonImports(rel, base.name, index)
+    ext = path.suffix.lower()
+    if ext == ".py":
+        reader.read(text)
+        targets = reader.targets
+    else:
+        targets = _go_imports(text) if ext == ".go" else JS_IMPORT_RE.findall(text)
+    imports, deep_targets = _extract_module_imports(targets, mod, module_set)
     code_lines, forward_lines = _count_lines(text)
     classes, abstracts, flag_names = _count_design_signals(text)
     return SourceFile(
@@ -173,13 +195,14 @@ def _analyze_file(
         abstracts=abstracts,
         flag_funcs=len(flag_names),
         flag_func_names=tuple(flag_names),
+        file_imports=tuple(sorted(reader.files - {rel})),
+        parse_error=reader.failed,
     )
 
 
 def _extract_module_imports(
-    ext: str, text: str, current_module: str, module_set: set[str]
+    raw_targets: list[str], current_module: str, module_set: set[str]
 ) -> tuple[set[str], list[str]]:
-    raw_targets = _raw_import_targets(ext, text)
     found: set[str] = set()
     deep_targets: list[str] = []
     for target in raw_targets:
@@ -189,43 +212,6 @@ def _extract_module_imports(
             if extra_depth >= 2:
                 deep_targets.append(target)
     return found, deep_targets
-
-
-def _raw_import_targets(ext: str, text: str) -> list[str]:
-    if ext == ".py":
-        return _python_imports(text)
-    if ext == ".go":
-        return _go_imports(text)
-    return JS_IMPORT_RE.findall(text)
-
-
-def _python_imports(text: str) -> list[str]:
-    targets: list[str] = []
-    tc_indent: int | None = None
-    for line in text.splitlines():
-        stripped = line.strip()
-        if not stripped or stripped.startswith("#"):
-            continue
-        indent = len(line) - len(line.lstrip())
-        if tc_indent is not None:
-            if indent > tc_indent:
-                continue
-            tc_indent = None
-        if TYPE_CHECKING_RE.match(line):
-            tc_indent = indent
-            continue
-        _collect_py_import(line, targets)
-    return targets
-
-
-def _collect_py_import(line: str, targets: list[str]) -> None:
-    match = PY_IMPORT_RE.match(line)
-    if not match:
-        return
-    if match.group(1):
-        targets.append(match.group(1))
-    elif match.group(2):
-        targets.extend(part.strip() for part in match.group(2).split(","))
 
 
 def _go_imports(text: str) -> list[str]:

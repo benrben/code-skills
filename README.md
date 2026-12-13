@@ -27,7 +27,14 @@ explains gates and limits in chat; saved choices are reused, and disabled gates
 stay OFF. The launcher uses Python 3.9+ or downloads a pinned runtime; it
 never installs project dependencies.
 
-### The workflow the skill enforces
+### Choose the workflow
+
+Light covers a small local fix. Standard covers a feature. Strict adds
+failure and recovery checks when the risk is high. Certification checks
+existing work without editing it. These choices change the work plan.
+Every configured project keeps its saved gates and final checks.
+
+### The workflow for an authorized series of commits
 
 ```mermaid
 flowchart LR
@@ -89,11 +96,11 @@ Certify and hand off:
 8. Certify with the full ship report, run in the foreground.
 9. Stop only on evidence; report BLOCKED with the exact missing dependency.
 10. Disabled gates stay OFF; missing evidence is never a pass.
-11. Commit each green step locally; push or rewrite history only when asked.
-12. Fan out sub-agents by file, at most four, and measure once (below).
+11. Commit only when authorized. Push or rewrite history only when asked.
+12. When permitted, delegate by file to at most four agents and measure once.
 13. Clean up worktrees and temporary files.
 
-SKILL.md also sets two rules about how code is laid out.
+The [design guide](skills/code-discipline/references/quality-loop.md#readable-design-and-architecture) covers folders and comments.
 
 **Folders follow the logic.** Each folder has one topic and is named after a
 domain or a feature, not after a kind of file. A folder with more than about
@@ -115,7 +122,7 @@ predate the rule. See [the decision record](.brain/decisions/0001-comments-gate.
 
 ### Fanning out repair work
 
-When a report lists items in many files, the parent delegates disjoint files
+When delegation is allowed, the parent assigns disjoint files
 and keeps the only measurement:
 
 ```mermaid
@@ -223,7 +230,7 @@ fan-out also cleared a previously fatal 95-item report.
 ## agent-response
 
 [agent-response](skills/agent-response/SKILL.md) is the skill for how an
-agent writes to the user. It sets firm writing rules adapted from ASD-STE100,
+agent writes to the user. It has writing defaults adapted from ASD-STE100,
 a [word list](skills/agent-response/references/words.md), and examples for
 each kind of reply. A style check counts long sentences, long paragraphs, and
 words from the word list:
@@ -232,7 +239,9 @@ words from the word list:
 python3 skills/agent-response/scripts/style_check.py --summary README.md skills/*/SKILL.md
 ```
 
-The check is a count. It does not prove that a text follows ASD-STE100.
+The checker treats paired quotations as verbatim text. It uses 20 words
+for common commands and 25 for descriptions. Review its guesses in context.
+A count cannot prove that a text follows ASD-STE100.
 
 ## project-brain
 
@@ -257,6 +266,10 @@ whole brain and every pointer:
 python3 skills/project-brain/scripts/brain_check.py --root .
 ```
 
+The checker rejects empty lists of rejected alternatives. An optional
+`Review by: YYYY-MM-DD` line on a product file prompts a source review.
+Both checkers handle Git paths that contain non-ASCII characters.
+
 See [this repository's decisions](.brain/decisions/INDEX.md) and
 [the decision behind the brain](.brain/decisions/0002-project-brain.md).
 
@@ -275,3 +288,15 @@ python3 skills/architecture-simplifier/scripts/arch_analyze.py \
   --root . \
   --html .quality/architecture-report.html
 ```
+
+Python analysis follows static imports between files, including files in
+the same folder. JavaScript, TypeScript and Go use module-level patterns.
+Check the scope and the file counts before reading the score. A partial
+scan lists omissions. With no usable sources, the analyzer exits 2 and
+reports `UNSUPPORTED` without a score.
+
+## Compare skill versions
+
+Run the [regression cases and paired evaluation](evals/README.md) to compare
+the same tasks across checkouts. Keep script results separate from live
+agent results.

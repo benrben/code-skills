@@ -693,12 +693,12 @@ svg.arch-svg { width: 100%; height: auto; display: block; }
     </div>
   </section>
 
-  <!-- 3. Road to 100 Cuts -->
+  <!-- 3. Recommended cuts -->
   <section class="panel" aria-labelledby="cuts-title">
     <div class="panel-head">
-      <h2 id="cuts-title">Road to 100 <span class="count-pill" id="cuts-pill">4 cuts</span></h2>
+      <h2 id="cuts-title">Suggested cuts <span class="count-pill" id="cuts-pill">4 cuts</span></h2>
       <div class="actions">
-        <button class="btn primary" id="all-btn" type="button">Road to 100</button>
+        <button class="btn primary" id="all-btn" type="button">Select all</button>
         <button class="btn" id="quick-btn" type="button">Quick wins only</button>
         <button class="btn" id="none-btn" type="button">Clear</button>
       </div>
@@ -969,7 +969,7 @@ svg.arch-svg { width: 100%; height: auto; display: block; }
         <h1>${esc(data.project)}</h1>
         <div class="hero-meta">
           <span class="meta-chip">${esc(data.scope)}</span>
-          <span class="meta-chip">${m.modules} modules after cuts</span>
+          <span class="meta-chip">${m.modules} ${m.modules === 1 ? "module" : "modules"} after cuts</span>
         </div>
       </div>
       <div class="gauge-box">
@@ -979,11 +979,11 @@ svg.arch-svg { width: 100%; height: auto; display: block; }
             <circle class="gauge-after" cx="43" cy="43" r="34" stroke-dasharray="${circ.toFixed(1)}" stroke-dashoffset="${offAfter.toFixed(1)}" />
             <circle class="gauge-now" cx="43" cy="43" r="34" stroke-dasharray="${circ.toFixed(1)}" stroke-dashoffset="${offNow.toFixed(1)}" />
           </g>
-          <text class="gauge-num" x="43" y="43">${score}</text>
+          <text class="gauge-num" x="43" y="43">${data.baseScore}</text>
         </svg>
         <div class="gauge-legend">
           <div class="gauge-row"><span class="dot warn"></span>Now: ${data.baseScore}</div>
-          <div class="gauge-row"><span class="dot good"></span>After: ${score}</div>
+          <div class="gauge-row"><span class="dot good"></span>Projected: ${score}</div>
           <span class="gauge-delta">${gain > 0 ? `+${gain} pts` : "No cuts selected"}</span>
         </div>
       </div>
@@ -1145,6 +1145,9 @@ svg.arch-svg { width: 100%; height: auto; display: block; }
 
   function miniDiagramSVG(cut) {
     const kind = cut.diagram;
+    if (kind === "files") {
+      return '<code>' + cut.files.map(esc).join(" · ") + '</code>';
+    }
     const ns = cut.nodes || [];
     const n0 = esc((ns[0] || "modA") + "/");
     const n1 = esc((ns[1] || "modB") + "/");
@@ -1200,7 +1203,7 @@ svg.arch-svg { width: 100%; height: auto; display: block; }
   }
 
   function renderCuts() {
-    $("cuts-pill").textContent = `${data.cuts.length} cuts · ${data.baseScore} → 100`;
+    $("cuts-pill").textContent = `${data.cuts.length} cuts · ${data.baseScore} → ${projected().score}`;
     let running = data.baseScore;
     $("cuts-grid").innerHTML = data.cuts.map((c, idx) => {
       if (c.selected) running = Math.min(100, running + c.scoreGain);

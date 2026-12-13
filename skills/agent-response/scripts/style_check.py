@@ -20,6 +20,7 @@ from pathlib import Path
 
 DEFAULT_MAX_WORDS = 25
 DEFAULT_MAX_SENTENCES = 6
+DEFAULT_INSTRUCTION_WORDS = 20
 WORD_LIST = Path(__file__).resolve().parent.parent / "references" / "words.md"
 STDIN = "-"
 
@@ -38,6 +39,14 @@ _URL = re.compile(r"https?://\S+")
 _SENTENCE = re.compile(r"\S.*?(?:[.!?][\"'”’)\]]*(?=\s|$)|$)", re.DOTALL)
 _ABBREVIATIONS = (("e.g.", "e.g "), ("i.e.", "i.e "), ("vs.", "vs "))
 CODE_WORD = "code"
+_QUOTED = re.compile(r'"[^"]+"|“[^”]+”|(?<!\w)‘[^’]+’(?!\w)|(?<!\w)\'[^\']+\'(?!\w)')
+_COMMAND = re.compile(
+    r"^(?:please\s+)?(?:add|apply|build|call|change|check|choose|click|close|copy|"
+    r"create|delete|do|edit|enter|follow|install|keep|make|move|open|paste|press|"
+    r"read|remove|replace|restart|return|run|save|select|set|start|stop|test|turn|"
+    r"update|use|verify|write)\b",
+    re.IGNORECASE,
+)
 
 
 @dataclasses.dataclass(frozen=True)
@@ -65,6 +74,12 @@ class Block:
 class Limits:
     max_words: int = DEFAULT_MAX_WORDS
     max_sentences: int = DEFAULT_MAX_SENTENCES
+    instruction_words: int = DEFAULT_INSTRUCTION_WORDS
+
+    def for_sentence(self, sentence: str) -> int:
+        if _COMMAND.match(sentence.lstrip("*_")):
+            return min(self.instruction_words, self.max_words)
+        return self.max_words
 
 
 @dataclasses.dataclass
@@ -234,9 +249,10 @@ def _sentence_findings(
         words = word_count(sentence)
         report.sentences += 1
         report.words += words
-        if words > limits.max_words:
+        limit = limits.for_sentence(sentence)
+        if words > limit:
             start = " ".join(sentence.split()[:8])
-            message = f'{words} words (limit {limits.max_words}): "{start} ..."'
+            message = f'{words} words (limit {limit}): "{start} ..."'
             report.findings.append(Finding(path, line, LONG_SENTENCE, message))
     if count > limits.max_sentences:
         message = f"{count} sentences (limit {limits.max_sentences})"
@@ -259,6 +275,12 @@ def _word_findings(
         report.findings.append(Finding(path, line, LISTED_WORD, message))
 
 
+def _quote_placeholder(match: re.Match[str]) -> str:
+    quoted = match.group()
+    end = quoted[-2] if quoted[-2] in ".!?" else ""
+    return "quote" + end + "\n" * quoted.count("\n")
+
+
 def check_text(
     path: str, text: str, words: Mapping[str, str], limits: Limits | None = None
 ) -> FileReport:
@@ -266,7 +288,8 @@ def check_text(
     limits = limits or Limits()
     report = FileReport(path)
     pattern = _word_pattern(words)
-    for block in prose_blocks(text):
+    for raw in prose_blocks(text):
+        block = Block(raw.line, _QUOTED.sub(_quote_placeholder, raw.text))
         _sentence_findings(path, block, limits, report)
         _word_findings(path, block, words, pattern, report)
     report.findings.sort(key=lambda finding: finding.line)
@@ -285,6 +308,9 @@ def parse_arguments(arguments: Sequence[str] | None) -> argparse.Namespace:
     )
     parser.add_argument("files", nargs="+", help="files to check; - reads stdin")
     parser.add_argument("--max-words", type=int, default=DEFAULT_MAX_WORDS)
+    parser.add_argument(
+        "--instruction-words", type=int, default=DEFAULT_INSTRUCTION_WORDS
+    )
     parser.add_argument("--max-sentences", type=int, default=DEFAULT_MAX_SENTENCES)
     parser.add_argument("--words", type=Path, default=WORD_LIST, help="word list")
     parser.add_argument(
@@ -296,7 +322,7 @@ def parse_arguments(arguments: Sequence[str] | None) -> argparse.Namespace:
 def main(arguments: Sequence[str] | None = None) -> int:
     """Print the findings; return 1 when there are any, otherwise 0."""
     options = parse_arguments(arguments)
-    limits = Limits(options.max_words, options.max_sentences)
+    limits = Limits(options.max_words, options.max_sentences, options.instruction_words)
     words = load_word_list(options.words)
     total = 0
     for name in options.files:

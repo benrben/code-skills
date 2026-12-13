@@ -58,6 +58,16 @@ Run these five steps in order for an existing codebase:
 
    Add `--json path.json` when you also want the raw metrics. Add `--src dir`
    to scope the scan to one source root.
+   Check the reported scope first. The denominator counts supported files
+   and recognized unsupported source types within that scope. Tests and
+   generated folders are excluded. Use `--src .` to include other source roots.
+
+   - `UNSUPPORTED` means no usable source. The CLI exits 2 and JSON has
+     `baseScore: null`. Check the path, language, and syntax before proceeding.
+   - `PARTIAL` means some files were skipped. Name the omissions with any
+     score. Check `coverage.parseErrors` and `coverage.unsupported` in JSON.
+   - `OK` describes the scan scope. A score estimates structural issues.
+     Never treat 100 as proof of a sound design.
 2. **Verify every lead.** Static metrics point to suspects, not proof. Read
    the flagged modules. Check whether a wrapper is a public contract or a
    shared helper holds a true business rule. When the project has a
@@ -79,6 +89,11 @@ Run these five steps in order for an existing codebase:
    - Commit each clean cut before starting the next.
 
 ## Honest limits
+
+Python imports use the standard syntax tree. The analyzer checks cycles
+between modules and between files inside each Python module. Dynamic imports
+and runtime paths can escape detection. JavaScript, TypeScript and Go use
+pattern matching at module level. Verify aliases and any unusual imports.
 
 The analyzer script measures import cycles, fan-in, fan-out, instability,
 thin pass-through files, folder layout, and git change coupling. It cannot

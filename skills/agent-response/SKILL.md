@@ -20,10 +20,12 @@ only when their format is relevant.
 
 The rules in short:
 
-- Write for a simple reader by default. Go technical when the user asks.
+- Match the reader. Use plain words for beginners and precise terms for experts.
+  Keep the user's language, requested tone, and level of detail.
 - Put the answer first.
-- Count the limits: 25 words in a sentence, 20 words in an instruction, and
-  6 sentences in a paragraph.
+- Aim for 25 words per sentence, 20 per instruction, and 6 sentences per
+  paragraph. Keep a longer sentence if splitting it would hide a condition.
+  Preserve technical terms when a shorter word changes the meaning.
 - Use one word for one thing, and use the short word from the
   [word list](references/words.md).
 - In a progress update, state the action, the finding, or the remaining

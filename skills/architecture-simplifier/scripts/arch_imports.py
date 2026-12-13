@@ -1,0 +1,72 @@
+"""Resolve static Python imports against source files without importing the project."""
+
+from __future__ import annotations
+
+import ast
+from pathlib import Path
+
+
+def python_index(base: Path, paths: list[Path]) -> dict[str, str]:
+    index: dict[str, str] = {}
+    for path in paths:
+        if path.suffix.lower() != ".py":
+            continue
+        relative = path.relative_to(base)
+        parts = relative.with_suffix("").parts
+        name = ".".join(parts[:-1] if parts[-1] == "__init__" else parts)
+        index[name] = relative.as_posix()
+    return index
+
+
+class PythonImports(ast.NodeVisitor):
+    def __init__(self, relative: str, package: str, index: dict[str, str]):
+        self.parents = Path(relative).parent.parts
+        self.package = package
+        self.index = index
+        self.targets: list[str] = []
+        self.files: set[str] = set()
+        self.failed = False
+
+    def read(self, text: str) -> None:
+        try:
+            tree = ast.parse(text)
+        except (SyntaxError, ValueError, RecursionError):
+            self.failed = True
+            return
+        self.visit(tree)
+
+    def visit_If(self, node: ast.If) -> None:
+        test = node.test
+        if isinstance(test, ast.Attribute) and isinstance(test.value, ast.Name):
+            name = f"{test.value.id}.{test.attr}"
+        else:
+            name = test.id if isinstance(test, ast.Name) else ""
+        if name in ("TYPE_CHECKING", "typing.TYPE_CHECKING"):
+            for child in node.orelse:
+                self.visit(child)
+        else:
+            self.generic_visit(node)
+
+    def _record(self, name: str) -> None:
+        if name not in self.index:
+            name = name.removeprefix(self.package + ".")
+        self.targets.append(name)
+        if name in self.index:
+            self.files.add(self.index[name])
+
+    def visit_Import(self, node: ast.Import) -> None:
+        for alias in node.names:
+            self._record(alias.name)
+
+    def visit_ImportFrom(self, node: ast.ImportFrom) -> None:
+        module = node.module or ""
+        if node.level:
+            keep = len(self.parents) - node.level + 1
+            if keep < 0:
+                return
+            module = ".".join((*self.parents[:keep], module)).rstrip(".")
+        self._record(module)
+        for alias in node.names:
+            member = f"{module}.{alias.name}".lstrip(".")
+            if not node.module or member.removeprefix(self.package + ".") in self.index:
+                self._record(member)

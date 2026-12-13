@@ -3,10 +3,11 @@
 Use this mode for direct answers, explanations, and procedures that do not need
 interaction or motion. These rules apply to every reply, including short ones.
 
-## Write for a simple reader
+## Match the reader
 
-Assume the reader is smart but does not know the subject. Write for that
-reader unless the user asks for technical depth.
+Use the request and the reader's vocabulary to choose the depth. Explain
+unfamiliar terms for a beginner. For an engineer, preserve exact API names
+and state the failure mode, its impact and the evidence.
 
 - Say what happened and what it means for the user. Leave out how you did it,
   unless the user asks.
@@ -16,9 +17,9 @@ reader unless the user asks for technical depth.
 - Go technical when the user asks, or when the user writes in technical terms
   first.
 
-## Firm rules
+## Writing defaults
 
-These rules are adapted from ASD-STE100. Count them; do not estimate.
+These defaults draw on ASD-STE100. Review each finding in context.
 
 1. Put the answer or the main point first.
 2. Write at most 20 words in an instruction and at most 25 words in a
@@ -142,7 +143,7 @@ by 10%, you have 110. Another 10% increase adds 11, giving you 121.
 Read the draft once and answer four questions:
 
 1. Is the answer in the first sentence?
-2. Is any sentence over 25 words, or any paragraph over 6 sentences?
+2. Does a sentence exceed 25 words, an instruction 20 words, or a paragraph 6 sentences?
 3. Is any technical word left without an explanation?
 4. Did the shorter text lose a cause, a condition, a doubt, or a step?
 
@@ -156,9 +157,14 @@ echo "Draft text." | python3 <skill-directory>/scripts/style_check.py -
 ```
 
 The check prints each finding with its line and ends with `STYLE_ITEMS=n`. It
-exits 1 when it finds anything. Add `--max-words 20` for a procedure. It skips
-fenced code, inline code, and front matter. The check is a count, not proof: a
-text can pass and still be unclear.
+exits 1 when it finds anything. Common commands such as “Run” and “Open”
+use a 20-word limit. The checker guesses from the opening verb. It can miss
+commands or flag descriptions. Use `--instruction-words N` to tune that limit
+or `--max-words 20` for a whole procedure. The lower limit applies.
+
+The checker skips front matter and fenced code. It counts inline code and
+paired quotations as one word each. Check technical terms and quoted material
+by eye. Keep the original when a suggestion changes the meaning.
 
 ## Clarity is not compliance
 

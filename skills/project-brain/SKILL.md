@@ -65,7 +65,8 @@ adds, renames, or deletes a file.
 
 ## 4. Truth hierarchy
 
-1. **`product/` overrides the code.** A mismatch means the code has a bug.
+1. **`product/` overrides the code.** Treat a mismatch as a possible bug.
+   Check the named source for newer requirements before proposing a fix.
    Do not change the product file to match the code.
 2. **`decisions/` overrides your preferences.** Do not bring back a rejected
    alternative because it looks cleaner.
@@ -104,7 +105,8 @@ change. When a target is deprecated, remove its pointers.
   a trade-off that would cause a regression if someone reversed it. A local
   choice gets no ADR.
 - **Rejected Alternatives is required.** List each declined option and why
-  it lost. Without it, agents re-introduce rejected patterns.
+  it lost. An empty heading, placeholder bullet or example in a code block
+  does not explain the choice.
 - **Never rewrite history.** To change a decision, write a new ADR with
   `Supersedes: NNNN`. In the old ADR, set `Status: Superseded` and add
   `Superseded by:`. Those are the only edits to an accepted ADR.
@@ -112,6 +114,8 @@ change. When a target is deprecated, remove its pointers.
 ### product/
 
 - State the current truth, and edit it in place when the truth changes.
+- For time-sensitive rules, add `Review by: YYYY-MM-DD` when the owner gives a date.
+  A warning prompts a source check. It never changes the rule or grants write access.
 - Give each invariant, contract field, and criterion its own heading, so a
   pointer can target it.
 - Link to the real schema, such as an OpenAPI or protobuf file. Do not copy
@@ -146,7 +150,7 @@ It exits 1 on an error and prints `BRAIN_ITEMS=n` and `BRAIN_WARNINGS=n`.
 | A pointer to a missing, Superseded, or Deprecated file, to a file outside the three folders, or to a missing heading | More than 30 `experience/` entries: consolidate |
 | A file with no valid status, or Superseded with no existing `Superseded by:` file | An `Applies to:` path that no longer exists |
 | A file missing from its `INDEX.md`, or an index link to a missing file | A Deprecated `experience/` entry: delete it |
-| An ADR with no `## Rejected Alternatives` section | |
+| A missing or empty `## Rejected Alternatives` section | An overdue or malformed review date on an Active product file |
 | An `experience/` entry over 15 lines, or without its three labels | |
 
 Add the check to the project's own check commands and CI, so it runs on

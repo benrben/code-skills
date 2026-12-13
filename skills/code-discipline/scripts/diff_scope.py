@@ -24,6 +24,20 @@ REPOSITORY = "repository"
 LOCAL_CHANGES = "local_changes"
 COMMIT = "commit"
 
+_GIT_ESCAPE = re.compile(r"\\([0-7]{3}|.)", re.DOTALL)
+_GIT_NAMED_ESCAPES = {
+    "a": 7,
+    "b": 8,
+    "t": 9,
+    "n": 10,
+    "v": 11,
+    "f": 12,
+    "r": 13,
+    '"': 34,
+    "\\": 92,
+}
+
+
 _HUNK = re.compile(r"^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@")
 _EMPTY_TREE = "4b825dc642cb6eb9a060e54bf8d69288fbee4904"
 
@@ -110,20 +124,44 @@ def repository_changes() -> ChangeSet:
     return ChangeSet(REPOSITORY)
 
 
+def decode_change_paths(changes: ChangeSet) -> ChangeSet:
+    """Decode names from diff headers before mixing in literal untracked names."""
+    if not changes.incremental:
+        return changes
+    files = {
+        unquote_git_path(key): dataclasses.replace(
+            change,
+            path=unquote_git_path(change.path),
+            old_path=None
+            if change.old_path is None
+            else unquote_git_path(change.old_path),
+        )
+        for key, change in changes.files.items()
+    }
+    deleted = frozenset(unquote_git_path(path) for path in changes.deleted)
+    return dataclasses.replace(changes, files=files, deleted=deleted)
+
+
+def _changes_from_diff(kind: str, base: str | None, diff: str) -> ChangeSet:
+    files = dict(parse_unified_diff(diff))
+    deleted = frozenset(path for path, change in files.items() if _deleted(change))
+    kept = {path: change for path, change in files.items() if path not in deleted}
+    return decode_change_paths(ChangeSet(kind, base, kept, deleted))
+
+
 def local_changes(root: Path) -> ChangeSet:
     """Staged, unstaged, and untracked changes compared with HEAD."""
     base = _revision(root, "HEAD")
     tree = base or _EMPTY_TREE
     diff = _git(root, ["diff", "--no-color", "--no-ext-diff", "-M", "-U0", tree])
-    files = dict(parse_unified_diff(diff))
+    changes = _changes_from_diff(LOCAL_CHANGES, base, diff)
+    files = dict(changes.files)
     untracked = _git(root, ["ls-files", "--others", "--exclude-standard", "-z"])
     for raw in untracked.split("\0"):
         if raw:
             path = Path(raw).as_posix()
             files[path] = FileChange(path, is_new=True, all_lines=True)
-    deleted = frozenset(path for path, change in files.items() if _deleted(change))
-    kept = {path: change for path, change in files.items() if path not in deleted}
-    return ChangeSet(LOCAL_CHANGES, base, kept, deleted)
+    return dataclasses.replace(changes, files=files)
 
 
 def commit_changes(root: Path, reference: str = "HEAD") -> ChangeSet:
@@ -144,10 +182,7 @@ def commit_changes(root: Path, reference: str = "HEAD") -> ChangeSet:
             revision,
         ],
     )
-    files = dict(parse_unified_diff(diff))
-    deleted = frozenset(path for path, change in files.items() if _deleted(change))
-    kept = {path: change for path, change in files.items() if path not in deleted}
-    return ChangeSet(COMMIT, parent, kept, deleted)
+    return _changes_from_diff(COMMIT, parent, diff)
 
 
 _DELETED_MARKER = "\0deleted"
@@ -232,10 +267,10 @@ class _BlockParser:
         self.is_deleted = True
 
     def _rename_from(self, value: str) -> None:
-        self.rename_from = value
+        self.rename_from = _strip_quotes(value)
 
     def _rename_to(self, value: str) -> None:
-        self.new_path = value
+        self.new_path = _strip_quotes(value)
 
     def _old_header(self, value: str) -> None:
         self.old_path = _diff_path(value)
@@ -282,8 +317,37 @@ class _BlockParser:
         )
 
 
+def unquote_git_path(value: str) -> str:
+    """Decode the inside of one Git C-quoted path exactly once."""
+    if "\\" not in value:
+        return value
+    decoded = bytearray()
+    position = 0
+    for match in _GIT_ESCAPE.finditer(value):
+        decoded += value[position : match.start()].encode()
+        decoded += _escape_bytes(match)
+        position = match.end()
+    decoded += value[position:].encode()
+    return decoded.decode("utf-8", errors="replace")
+
+
+def _escape_bytes(match: re.Match[str]) -> bytes:
+    token = match.group(1)
+    if len(token) == 3:
+        return bytes([int(token, 8)])
+    if token in _GIT_NAMED_ESCAPES:
+        return bytes([_GIT_NAMED_ESCAPES[token]])
+    return match.group(0).encode()
+
+
+def _strip_quotes(value: str) -> str:
+    if value.startswith('"') and value.endswith('"'):
+        return value[1:-1]
+    return value
+
+
 def _diff_path(value: str) -> str | None:
-    value = value.strip().strip('"')
+    value = _strip_quotes(value.rstrip("\t"))
     if value == "/dev/null":
         return None
     if value[:2] in {"a/", "b/"}:
@@ -292,8 +356,9 @@ def _diff_path(value: str) -> str | None:
 
 
 def _header_path(line: str) -> str | None:
-    parts = line.split(" b/", 1)
-    return parts[1].strip('"') if len(parts) == 2 else None
+    # A mode-only or binary change may have no +++ header.
+    match = re.search(r' ("b/.*"|b/.*)$', line)
+    return _diff_path(match.group(1)) if match else None
 
 
 def git_show(root: Path, revision: str, path: str) -> str | None:

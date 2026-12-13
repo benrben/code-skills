@@ -31,7 +31,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         html_path.write_text(render_html_report(report), encoding="utf-8")
 
     _print_summary(report, args.html)
-    return 0
+    return 2 if report["status"] == "UNSUPPORTED" else 0
 
 
 def _parse_args(argv: Sequence[str] | None) -> argparse.Namespace:
@@ -59,6 +59,12 @@ def _print_summary(report: dict[str, object], html_path: str) -> None:
     cuts = report["cuts"]
     assert isinstance(cuts, list)
     print(f"Project: {report['project']} ({report['scope']})")
+    if report["status"] == "UNSUPPORTED":
+        print(
+            "UNSUPPORTED: No usable source files. Check --src, file types and syntax."
+        )
+        print("ARCH_CUTS=0")
+        return
     print(f"Architecture score: {report['baseScore']}/100")
     print(
         f"Modules: {metrics['modules']['now']} | "

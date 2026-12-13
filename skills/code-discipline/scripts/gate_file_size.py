@@ -18,7 +18,6 @@ from __future__ import annotations
 
 import dataclasses
 import io
-import re
 from collections import Counter
 from collections.abc import Sequence
 from pathlib import Path
@@ -26,6 +25,8 @@ from typing import Any
 
 import diff_scope
 import source_files
+from diff_scope import decode_change_paths as decode_change_paths
+from diff_scope import unquote_git_path as unquote_git_path
 from gate_types import BLOCKED, PASS, GateItem, GateOutcome, outcome_for_items, plural
 
 KEY = "file_loc"
@@ -33,19 +34,6 @@ TITLE = "File size"
 
 # Git's own rename detection treats files that share half their lines as one.
 MOVE_SIMILARITY = 0.5
-
-_GIT_ESCAPE = re.compile(r"\\([0-7]{3}|.)", re.DOTALL)
-_GIT_NAMED_ESCAPES = {
-    "a": 7,
-    "b": 8,
-    "t": 9,
-    "n": 10,
-    "v": 11,
-    "f": 12,
-    "r": 13,
-    '"': 34,
-    "\\": 92,
-}
 
 
 @dataclasses.dataclass(frozen=True)
@@ -84,53 +72,6 @@ class Measured:
 
     sizes: list[FileSize]
     unreadable: list[tuple[str, str]]
-
-
-def unquote_git_path(value: str) -> str:
-    """Undo Git's C-style path quoting (``caf\\303\\251.py`` -> ``café.py``).
-
-    ``diff_scope`` strips the quotes but keeps the escapes. Git always quotes a
-    name that holds a backslash, so any backslash left here starts an escape;
-    unknown escapes are kept as written.
-    """
-    if "\\" not in value:
-        return value
-    decoded = bytearray()
-    position = 0
-    for match in _GIT_ESCAPE.finditer(value):
-        decoded += value[position : match.start()].encode()
-        decoded += _escape_bytes(match)
-        position = match.end()
-    decoded += value[position:].encode()
-    return decoded.decode("utf-8", errors="replace")
-
-
-def _escape_bytes(match: re.Match[str]) -> bytes:
-    token = match.group(1)
-    if len(token) == 3:
-        return bytes([int(token, 8)])
-    if token in _GIT_NAMED_ESCAPES:
-        return bytes([_GIT_NAMED_ESCAPES[token]])
-    return match.group(0).encode()
-
-
-def decode_change_paths(changes: diff_scope.ChangeSet) -> diff_scope.ChangeSet:
-    """The same change set keyed by real file names, so quoted names stay in
-    scope and their base text can still be read from Git."""
-    if not changes.incremental:
-        return changes
-    files = {
-        unquote_git_path(key): dataclasses.replace(
-            change,
-            path=unquote_git_path(change.path),
-            old_path=None
-            if change.old_path is None
-            else unquote_git_path(change.old_path),
-        )
-        for key, change in changes.files.items()
-    }
-    deleted = frozenset(unquote_git_path(path) for path in changes.deleted)
-    return dataclasses.replace(changes, files=files, deleted=deleted)
 
 
 def text_line_count(text: str) -> int:
@@ -286,7 +227,6 @@ def evaluate_file_size(
 ) -> GateOutcome:
     """Judge production ``files`` (absolute, or relative to ``root``) against
     ``max_lines`` within the ``changes`` scope."""
-    changes = decode_change_paths(changes)
     measured = measure_files(root, files, changes)
     sizes = recognize_moves(root, measured.sizes, changes, max_lines)
     failing = _failures(sizes, max_lines, changes.incremental)

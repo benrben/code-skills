@@ -47,6 +47,8 @@ To supersede it, edit only two lines: `Status: Superseded`, and a new line
 
 ## product/feature.md
 
+If the owner gives a review date, add `Review by: YYYY-MM-DD` below the source.
+
 ```markdown
 # Feature name
 

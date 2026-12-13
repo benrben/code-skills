@@ -13,6 +13,7 @@ import argparse
 import re
 import subprocess
 from dataclasses import dataclass
+from datetime import date
 from pathlib import Path
 
 DESCRIPTION = "Check the project brain and every @brain: pointer."
@@ -113,11 +114,16 @@ def pointer_findings(brain: Path, relative: str, text: str) -> list[Finding]:
 
 def tracked_files(root: Path) -> list[str]:
     """Files git tracks or would track; every file when git is unavailable."""
-    command = ["git", "ls-files", "-co", "--exclude-standard"]
+    command = ["git", "ls-files", "-co", "--exclude-standard", "-z"]
     try:
         listed = subprocess.run(
-            command, cwd=root, capture_output=True, text=True, check=True
-        ).stdout.splitlines()
+            command,
+            cwd=root,
+            capture_output=True,
+            encoding="utf-8",
+            errors="surrogateescape",
+            check=True,
+        ).stdout.split("\0")
     except (OSError, subprocess.CalledProcessError):
         listed = [p.relative_to(root).as_posix() for p in root.rglob("*")]
     return sorted(
@@ -177,9 +183,39 @@ def lifecycle_findings(path: Path, label: str, text: str) -> list[Finding]:
 
 
 def decision_findings(text: str, label: str) -> list[Finding]:
-    if ADR_SECTION in text.splitlines():
-        return []
+    visible = re.sub(r"<!--.*?-->", "", text, flags=re.DOTALL)
+    section = 0
+    fenced = False
+    for number, line in enumerate(visible.splitlines(), 1):
+        if FENCE.match(line):
+            fenced = not fenced
+            continue
+        if fenced:
+            continue
+        if line.strip() == ADR_SECTION:
+            section = number
+        elif section and re.match(r"^#{1,2}\s", line):
+            break
+        elif section and re.search(r"\w", line):
+            return []
+    if section:
+        return [Finding(label, section, f"has an empty {ADR_SECTION} section")]
     return [Finding(label, 1, f"has no {ADR_SECTION} section")]
+
+
+def review_findings(text: str, label: str) -> list[Finding]:
+    """A review date prompts a source check. It never invalidates a contract."""
+    match = re.search(r"^Review by:[ \t]*(.*)$", text, re.MULTILINE)
+    if not match or status_of(text) != "Active":
+        return []
+    line = text.count("\n", 0, match.start()) + 1
+    try:
+        deadline = date.fromisoformat(match.group(1).strip())
+    except ValueError:
+        return [Finding(label, line, "use Review by: YYYY-MM-DD", True)]
+    if deadline < date.today():
+        return [Finding(label, line, f"review due {deadline}, verify the source", True)]
+    return []
 
 
 def experience_findings(root: Path, text: str, label: str) -> list[Finding]:
@@ -212,6 +248,8 @@ def document_findings(root: Path, folder: str, path: Path) -> list[Finding]:
     label = f"{BRAIN}/{folder}/{path.name}"
     text = path.read_text(encoding="utf-8", errors="replace")
     findings = lifecycle_findings(path, label, text)
+    if folder == "product":
+        findings.extend(review_findings(text, label))
     if folder == "decisions":
         findings.extend(decision_findings(text, label))
     if folder == "experience":

@@ -307,3 +307,24 @@ def _git_cut(idx: int, top: tuple[str, str, int, int]) -> dict[str, object]:
         "fence": "Check whether a shared data contract belongs in one owner.",
         "handoff": "Pin boundary tests -> introduce typed record -> ship report -> commit.",
     }
+
+
+def file_cycle_cut(idx: int, group: tuple[str, ...], owner: str) -> dict[str, object]:
+    """Keep the map at module level and name the files on the card."""
+    return {
+        "id": f"C{idx}",
+        "selected": True,
+        "severity": "high",
+        "action": "Break Cycle",
+        "principle": "ADP · Acyclic",
+        "scoreGain": min(40, 12 + len(group) * 2),
+        "delta": {"cycles": -1},
+        "title": "Circular imports in " + ", ".join(group),
+        "stat": f"{len(group)} Python files in {owner}",
+        "risk": "Med risk",
+        "nodes": [owner],
+        "diagram": "files",
+        "files": list(group),
+        "fence": "Verify the imports at runtime before moving code.",
+        "handoff": "Pin behavior with tests, remove the circular dependency, then rescan.",
+    }

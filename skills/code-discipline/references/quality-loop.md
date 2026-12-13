@@ -95,7 +95,7 @@ on later tasks.
 
 ## The eleven gates
 
-Every gate is generic. It works for any language without project setup. It
+Each gate works across projects. Language support varies by tool. Each gate
 uses only the repository's own commands or pinned tools the skill installs into
 its own cache. In `--local-changes` or `--commit` scope each gate judges the
 agent's change: its changed lines, functions, and files. In whole-repository
@@ -289,9 +289,9 @@ For a new project, follow this order:
 2. Complete guided setup and initialize configuration only.
 3. Save the project policy.
 4. Make `--local-changes --fast` green with 0 items.
-5. Commit.
+5. Commit when authorized. Otherwise keep the work local.
 
-Then for every feature: write its test and code →
+When commits are authorized, use this cycle for each feature: write its test and code →
 `--local-changes --fast` → `quality_items.py --next` → fix that file → rerun →
 … → READY_FOR_FULL → `git commit`. Because each step is committed, every fast
 run measures only the current step. Before hand-off: the whole-repository
@@ -299,7 +299,7 @@ ship report (`quality_loop.py --root .`, no scope flag).
 
 ## Sub-agent briefs
 
-When items sit in several files, the parent fans out: `quality_items.py
+When delegation is permitted and items sit in several files, the parent can use briefs. `quality_items.py
 --briefs 4` prints one brief per file. Each brief names the file the
 sub-agent owns, plus its test file, and lists its items. It also carries the
 rules:
@@ -337,3 +337,126 @@ next message is the hand-off: the deliverables list and the report's status
 line. Nothing is added after green — not a linter, not a formatter, not another
 check. Report the disabled gates with the status; PASS covers only the chosen
 project policy.
+
+## Readable design and architecture
+
+- Use honest names and established idioms. Functions do one thing at one
+  abstraction level; prefer guard clauses and a flat happy path. Prefer few
+  arguments, group related values, and name operations instead of using
+  boolean modes.
+- Model the domain so that illegal states cannot be written. Keep a glossary
+  of domain terms and use those terms in names. Leave code that is already
+  clear and local.
+- Check and parse outside data once, where it enters; trust it inside. Keep
+  business rules in pure functions.
+- Separate commands from queries. Make I/O, mutation, and complex conditions
+  explicit. Make operations idempotent: a second run, or a rerun after a
+  crash halfway through, ends in the same state.
+- Keep shared mutable state rare, owned, guarded, and isolated. Give each
+  part its own state when the parts need not share. When they must share,
+  allow one writer and enforce that in the structure.
+- Share abstractions only for genuinely shared domain rules; the third
+  occurrence is the default signal. Avoid coupling unrelated ideas.
+- Give each module one reason to change. Point dependencies toward stable
+  policy. Keep frameworks, storage, networks, and external code behind small,
+  tested interfaces. Avoid object chains; add layers for a second caller or
+  implementation.
+
+## Folders follow the logic
+
+Group files by what they do, so that the folder tree shows the design.
+
+- Give each folder one topic. Name it after the domain or the feature, such
+  as `billing/` or `search/`. Do not name it after a kind of file, such as
+  `utils/`, `helpers/`, `managers/`, or `misc/`.
+- Put files that change together in the same folder. Keep a feature's code
+  and its close helpers together.
+- Split a folder when it grows. More than about 10 source files in one folder
+  is the signal. Make sub-folders by sub-topic, along a real boundary in the
+  logic.
+- Keep the tree shallow: at most about 4 levels below the source root. Add a
+  level only when it names a real sub-topic.
+- Give shared code a folder named for what it provides, such as `http/` or
+  `money/`. Move code there on its third use.
+- Use another folder through its entry point. Do not reach into its inner
+  files.
+- Follow the project's existing layout and its framework's conventions first.
+  Put tests where the project already puts them.
+- Apply the rule to files you add or touch. Do not reorganize a project
+  unasked. Move files in a commit of their own, separate from behavior
+  changes.
+- When the project documents its folder tree, update that document in the
+  same change.
+
+## Comments point to the brain
+
+Do not explain code with comment blocks. Write the knowledge once in the
+project brain, the `.brain/` folder, and leave one comment line that points
+to it. The project-brain skill owns the folders, the templates, and the
+write-back rules.
+
+Before:
+
+```js
+// Retry three times because the billing API drops about 1% of calls.
+// Wait longer after each attempt so a slow provider can recover.
+// Never retry a 4xx response: the request itself is wrong.
+const receipt = await retry(charge, RETRY_POLICY);
+```
+
+After:
+
+```js
+// @brain: decisions/0007-billing-retry-policy.md
+const receipt = await retry(charge, RETRY_POLICY);
+```
+
+- Point only from code that looks counter-intuitive, suboptimal, or strange
+  because of a product rule, a decision, or a past failure. Code that honest
+  names make clear gets no comment and no pointer.
+- Write one comment line per place:
+
+  | Word | Points to | Path starts at |
+  | --- | --- | --- |
+  | `@brain:` | A file in `product/`, `decisions/`, or `experience/` | `.brain/` |
+  | `Why:` | A decision record, in a project with no brain | The repository root |
+  | `Example:` | A runnable example or a test that shows the usage | The repository root |
+
+- The path must exist. Write or update the target in the same change. Never
+  point to a line number; it goes stale. Point to a heading with `#anchor`.
+- Apply the rule to lines you add or touch. Leave comments in untouched code.
+  When you edit code under an old comment block, propose its knowledge as a
+  brain update, and replace the block with the one-line pointer.
+- Text that a tool or the language reads is outside this rule. Examples are
+  a shebang, a licence header, a directive, and API documentation such as a
+  docstring. Keep API documentation to what the caller needs.
+
+The Comments gate checks this rule on the lines you add. It fails a comment
+block and a pointer whose path does not exist. In whole-repository scope it
+judges every comment block in the project. The project-brain check verifies
+the rest: statuses, anchors, and every pointer in the repository.
+
+## Explicit failures
+
+- Separate recovery from the happy path. Catch only what can be handled,
+  preserve causes, and never silently swallow errors without a documented
+  reason. Represent absence explicitly; documented not-found results are valid.
+- Define and test partial failure for every new I/O path. Secondary features
+  degrade without breaking the primary workflow; background failures are visible.
+- Surface disconnection; reconnect or explain that recovery is unavailable.
+  Queue offline edits or visibly refuse them; never silently lose data.
+- Name any deferral and its reason. Never defer error handling for money,
+  authorization, data integrity, or the riskiest tests.
+
+## Tests and safe change
+
+- Observe the regression test fail before fixing a bug. Match the reported
+  symptom, magnitude, and realistic inputs; a nearby defect is not proof of cause.
+- Test public behavior and the boundary beyond the fix. Call the code the
+  way its user does and check the result that user would see. Use
+  production-like values and fast, independent, deterministic tests wired
+  into CI.
+- Refactor structure only: preserve signatures, defaults, argument flow,
+  statement order, and failure behavior. Ship behavior changes separately.
+- Deliver the smallest complete fix. In reviews, report defects, then design,
+  then style; state clearly when the code is sound.

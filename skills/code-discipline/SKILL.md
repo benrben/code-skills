@@ -39,92 +39,33 @@ first run. Run the checks early. A first-run pass is a design target; it is
 never a reason to delay checks. Own the complete result until every required
 gate passes. Prefer code that a competent stranger understands quickly.
 
+## Choose the workflow
+
+Match the work to the risk. These profiles guide the agent. They are not
+CLI flags and never change saved gates, thresholds, or final evidence.
+
+| Profile | Choose when | Work before certification |
+| --- | --- | --- |
+| Light | One local fix, copy edit, or small test change | Reproduce the issue or inspect the text. Run the relevant check. Skip unrelated setup, planning prose and delegation. |
+| Standard | A feature or refactor in one area | Pin behavior with tests. Implement one change at a time and run the fast loop. |
+| Strict | A migration, public contract, permissions, money, or possible data loss | Add failure and recovery tests. Verify compatibility, rollback and any stored state in a safe test environment. |
+| Certification | A request to verify existing work | Leave source and policy untouched. Run the full report for the requested scope. Report failures with evidence. |
+
+Escalate when the change crosses a boundary or the risk becomes unclear.
+A small patch to a payment path is Strict. A label edit is usually Light.
+Use project conventions over personal design preferences. Respect user and
+repository limits on commits, delegation, and side effects.
+
 ## The eleven gates
 
-The gates run when you finish a piece of work, and they judge your change.
-With `--local-changes` or `--commit`, only the lines and functions you added
-or touched count. Whole-repository scope judges everything.
+The runner checks shortcuts, secrets, file size, comments, project commands,
+tests, coverage, complexity, duplication, dead code and vulnerable dependencies.
+Tests and coverage share one run. Fast runs defer the dependency lookup.
+A selected or fast pass never certifies a change.
 
-The gates need no project setup for common languages. They use the commands
-the repository already declares, plus pinned tools the skill installs into its
-own cache: lizard, Pygments, coverage.py, c8, cargo-llvm-cov, and JaCoCo. They
-never install project dependencies. They run in this order:
-
-1. **No shortcuts** (`--shortcuts`). The quickest ways to turn a red report
-   green without a fix:
-
-   - new suppression, ignore, skip, or focus markers on added lines of any
-     file, such as `# type: ignore`, `eslint-disable`, `pragma: no cover`,
-     `it.skip`, `.only`, and `#[ignore]`;
-   - new silent error handlers in production code;
-   - production files hidden by `source.exclude`;
-   - edits to `.quality/` policy files.
-
-   Policy edits pass only with `--allow-policy-change` after the user
-   approves. Changed lint, type, or test configuration is listed for review,
-   not failed. The gate needs no tools. It matches text, so it cannot judge
-   whether a marker is justified.
-2. **Secrets** (`--secrets`). Private keys and well-known token formats in
-   every text file of the change, including `.env`, config, tests, and docs.
-   The formats cover AWS, GitHub, GitLab, Slack, Stripe, Anthropic, OpenAI,
-   Google, npm, PyPI, and others. A touched file with an old secret still
-   fails. The gate needs no tools. It finds known formats only, not arbitrary
-   passwords.
-3. **File size** (`--loc`). A changed production file that crosses the line
-   limit, or that was already over the limit and grew. This stops one file
-   from absorbing every new feature. The gate needs no tools.
-4. **Comments** (`--comments`). A comment block on added lines of production
-   or test files: more consecutive full-line comments than the limit of 1.
-   Also a pointer comment whose path does not exist: `@brain:` from
-   `.brain/`, and `Why:` or `Example:` from the repository root. A shebang,
-   a tool directive, a doc comment, and the header block at the top of a
-   file are not judged. The gate needs no tools; it matches
-   text. See [Comments point to the brain](#comments-point-to-the-brain).
-5. **Project checks** (`--checks`). The repository's own lint, type, format,
-   and build commands. The gate reads `package.json` scripts, configured ruff
-   and mypy, `go vet` and `gofmt`, `cargo check` and `cargo fmt`,
-   `dotnet build`, `swift build`, and Makefile targets. Each command must exit
-   0. A command that fixes files or cannot fail (`--fix`, `--write`,
-   `|| true`) is rejected. With nothing declared the gate is N/A.
-6. **Tests** (`--tests`). The gate runs the test suite once and reads the
-   runner's summary. It fails on failed, skipped, or filtered-out tests, on
-   zero executed tests, and on a test count below the last full run.
-   Removing tests needs user approval and
-   `--allow-test-removal`. The gate uses the repository's own test command.
-   Output with no recognizable summary is BLOCKED.
-7. **Coverage** (`--coverage`). Line and branch coverage of the changed
-   executable lines, measured from that same test run. A changed file the
-   tests never load counts as uncovered. This proves that new code is
-   exercised, not merely compiled.
-
-   The skill wraps the test command for Python, JavaScript and TypeScript, Go,
-   Rust, JVM, Ruby, Swift, and C/C++. C/C++ needs CMake or Meson; it is built
-   with `--coverage` and read with gcov. .NET needs the `coverlet.collector`
-   package in its test projects. PHP needs pcov or Xdebug. Until coverage can
-   be measured the gate reports BLOCKED, never PASS.
-8. **Complexity** (`--complexity`). Cyclomatic complexity, cognitive
-   complexity, nesting depth, and CRAP of each touched function. New logic
-   stays readable, and it is tested in proportion to its branching. The gate
-   uses lizard; `lizard forgive` comments cannot hide a function. CRAP needs
-   coverage data.
-9. **Duplication** (`--duplication`). Copied code that touches your change,
-   compared against every production file. Copies with renamed variables or
-   inserted comments still match. The gate uses Pygments tokens; import blocks
-   are ignored.
-10. **Dead code** (`--dead-code`). Functions you added that nothing calls, and
-    functions whose callers you removed. The gate uses lizard's function list
-    and a name search across production files; a call from a test does not
-    count. Exported, decorated, and method names are reported for review, not
-    failed. They may be called from outside or registered dynamically.
-11. **Vulnerable dependencies** (`--vulnerabilities`). Known advisories (OSV)
-    for packages your change adds or upgrades in a lockfile. Whole-repository
-    scope checks every locked package. A manifest with dependencies but no
-    lockfile fails. The gate needs network access; offline it is BLOCKED.
-    `--fast` defers only this gate, and the gate is N/A when the repository
-    has no dependency manifest.
-
-Read the [quality loop reference](references/quality-loop.md) for the exact
-rules and [repository setup](references/repository-setup.md) for adapters.
+Read the [gate table](references/quality-loop.md#the-eleven-gates) for a
+specific failure, tool, or limit. Read [repository setup](references/repository-setup.md)
+when the project needs an adapter.
 
 ## Project policy
 
@@ -161,7 +102,7 @@ adapters.
 
 ## The work order
 
-Follow these thirteen steps in order for every change. The three stages are
+Follow the applicable steps in order for the chosen profile. The three stages are
 adapted from Robert C. Martin's [ub-mode](https://github.com/unclebob/ub-mode)
 (MIT).
 
@@ -235,12 +176,13 @@ adapted from Robert C. Martin's [ub-mode](https://github.com/unclebob/ub-mode)
 
 ### Certify and hand off
 
-8. **Certify the final code.** Once fast checks pass, run the
+8. **Certify the final code.** For a configured project, run the
    [full ship report](references/quality-loop.md#the-ship-report) without
    check flags. Use `--local-changes` for an existing change,
    whole-repository scope for a new project or audit, or `--commit [REF]` for
-   a requested commit. Repair and repeat until it exits `0` with
-   `QUALITY_LOOP=PASS`. Run in the foreground and capture that command's
+   a requested commit. For implementation tasks, repair and repeat until
+   the runner exits `0` with `QUALITY_LOOP=PASS`. Run in the foreground.
+   Capture that command's
    actual exit code; a pipe to `tee` can hide failure. Any later edit
    invalidates the handoff check.
 9. **Stop only on evidence.** Deliver the complete requested result plus the
@@ -259,141 +201,28 @@ adapted from Robert C. Martin's [ub-mode](https://github.com/unclebob/ub-mode)
     N/A. N/A counts only for Project checks with no declared commands and
     Vulnerable dependencies with no manifest. Any other gate that cannot
     measure is BLOCKED. Missing evidence for an enabled gate is a blocker.
-11. **Commit green features, not micro-edits.** Keep incremental runs focused
-    on new work. Empty scope proves nothing. Each commit message says why,
-    what changed, and how it was proved. Never push, amend, or rewrite history
-    unless the user asks.
-12. **Fan out by ownership; measure once.** For more than 12 items across
+11. **Commit only when authorized.** Keep incremental runs focused
+    on new work. Empty scope proves nothing. After committing, verify the
+    requested commit or run the whole repository for a series of commits.
+    Each commit message says why, what changed, and how it was proved.
+    Never push, amend, or rewrite history unless the user asks.
+12. **Delegate only when permitted.** For more than 12 items across
     more than 3 files, or for independent directories, use at most four
     sub-agents. Each sub-agent owns one production file and its tests. The
     parent owns shared contracts, configuration, measurement, and commits.
     Sub-agents never run `--init`, edit `.quality/`, or commit. Wait for all of
     them, then run one parent fast gate.
 
-    Keep the main thread small. Send bulk reading and searching to a
-    sub-agent and keep its summary.
+    Without delegation, work through those files in sequence.
 13. **Clean up.** Remove worktrees and temporary files you created once
     nothing in use needs them. Uncommitted work waits for the user's decision.
 
-## Readable design and architecture
+## Design and tests
 
-- Use honest names and established idioms. Functions do one thing at one
-  abstraction level; prefer guard clauses and a flat happy path. Prefer few
-  arguments, group related values, and name operations instead of using
-  boolean modes.
-- Model the domain so that illegal states cannot be written. Keep a glossary
-  of domain terms and use those terms in names. Leave code that is already
-  clear and local.
-- Check and parse outside data once, where it enters; trust it inside. Keep
-  business rules in pure functions.
-- Separate commands from queries. Make I/O, mutation, and complex conditions
-  explicit. Make operations idempotent: a second run, or a rerun after a
-  crash halfway through, ends in the same state.
-- Keep shared mutable state rare, owned, guarded, and isolated. Give each
-  part its own state when the parts need not share. When they must share,
-  allow one writer and enforce that in the structure.
-- Share abstractions only for genuinely shared domain rules; the third
-  occurrence is the default signal. Avoid coupling unrelated ideas.
-- Give each module one reason to change. Point dependencies toward stable
-  policy. Keep frameworks, storage, networks, and external code behind small,
-  tested interfaces. Avoid object chains; add layers for a second caller or
-  implementation.
+Follow local conventions. Keep business rules separate from I/O. Check
+inputs at the boundary and test failure paths. Use focused changes and
+preserve behavior during structural refactors.
 
-## Folders follow the logic
-
-Group files by what they do, so that the folder tree shows the design.
-
-- Give each folder one topic. Name it after the domain or the feature, such
-  as `billing/` or `search/`. Do not name it after a kind of file, such as
-  `utils/`, `helpers/`, `managers/`, or `misc/`.
-- Put files that change together in the same folder. Keep a feature's code
-  and its close helpers together.
-- Split a folder when it grows. More than about 10 source files in one folder
-  is the signal. Make sub-folders by sub-topic, along a real boundary in the
-  logic.
-- Keep the tree shallow: at most about 4 levels below the source root. Add a
-  level only when it names a real sub-topic.
-- Give shared code a folder named for what it provides, such as `http/` or
-  `money/`. Move code there on its third use.
-- Use another folder through its entry point. Do not reach into its inner
-  files.
-- Follow the project's existing layout and its framework's conventions first.
-  Put tests where the project already puts them.
-- Apply the rule to files you add or touch. Do not reorganize a project
-  unasked. Move files in a commit of their own, separate from behavior
-  changes.
-- When the project documents its folder tree, update that document in the
-  same change.
-
-## Comments point to the brain
-
-Do not explain code with comment blocks. Write the knowledge once in the
-project brain, the `.brain/` folder, and leave one comment line that points
-to it. The project-brain skill owns the folders, the templates, and the
-write-back rules.
-
-Before:
-
-```js
-// Retry three times because the billing API drops about 1% of calls.
-// Wait longer after each attempt so a slow provider can recover.
-// Never retry a 4xx response: the request itself is wrong.
-const receipt = await retry(charge, RETRY_POLICY);
-```
-
-After:
-
-```js
-// @brain: decisions/0007-billing-retry-policy.md
-const receipt = await retry(charge, RETRY_POLICY);
-```
-
-- Point only from code that looks counter-intuitive, suboptimal, or strange
-  because of a product rule, a decision, or a past failure. Code that honest
-  names make clear gets no comment and no pointer.
-- Write one comment line per place:
-
-  | Word | Points to | Path starts at |
-  | --- | --- | --- |
-  | `@brain:` | A file in `product/`, `decisions/`, or `experience/` | `.brain/` |
-  | `Why:` | A decision record, in a project with no brain | The repository root |
-  | `Example:` | A runnable example or a test that shows the usage | The repository root |
-
-- The path must exist. Write or update the target in the same change. Never
-  point to a line number; it goes stale. Point to a heading with `#anchor`.
-- Apply the rule to lines you add or touch. Leave comments in untouched code.
-  When you edit code under an old comment block, propose its knowledge as a
-  brain update, and replace the block with the one-line pointer.
-- Text that a tool or the language reads is outside this rule. Examples are
-  a shebang, a licence header, a directive, and API documentation such as a
-  docstring. Keep API documentation to what the caller needs.
-
-The Comments gate checks this rule on the lines you add. It fails a comment
-block and a pointer whose path does not exist. In whole-repository scope it
-judges every comment block in the project. The project-brain check verifies
-the rest: statuses, anchors, and every pointer in the repository.
-
-## Explicit failures
-
-- Separate recovery from the happy path. Catch only what can be handled,
-  preserve causes, and never silently swallow errors without a documented
-  reason. Represent absence explicitly; documented not-found results are valid.
-- Define and test partial failure for every new I/O path. Secondary features
-  degrade without breaking the primary workflow; background failures are visible.
-- Surface disconnection; reconnect or explain that recovery is unavailable.
-  Queue offline edits or visibly refuse them; never silently lose data.
-- Name any deferral and its reason. Never defer error handling for money,
-  authorization, data integrity, or the riskiest tests.
-
-## Tests and safe change
-
-- Observe the regression test fail before fixing a bug. Match the reported
-  symptom, magnitude, and realistic inputs; a nearby defect is not proof of cause.
-- Test public behavior and the boundary beyond the fix. Call the code the
-  way its user does and check the result that user would see. Use
-  production-like values and fast, independent, deterministic tests wired
-  into CI.
-- Refactor structure only: preserve signatures, defaults, argument flow,
-  statement order, and failure behavior. Ship behavior changes separately.
-- Deliver the smallest complete fix. In reviews, report defects, then design,
-  then style; state clearly when the code is sound.
+Read the [design guide](references/quality-loop.md#readable-design-and-architecture)
+for structural changes. Read the [pointer rules](references/quality-loop.md#comments-point-to-the-brain)
+before replacing an explanation or adding an `@brain:` comment.

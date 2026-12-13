@@ -7,7 +7,7 @@ import pathlib
 import subprocess
 from collections import defaultdict
 
-from arch_cuts import build_all_cuts
+from arch_cuts import build_all_cuts, file_cycle_cut
 from arch_issues import AnalysisFindings, build_all_issues
 from arch_layout import (
     MAX_GRAPH_NODES,
@@ -86,7 +86,7 @@ def _collect_findings(
         edges=edges,
         weights=weights,
         cycles=cycles,
-        wrappers=_detect_wrappers(scan, edges),
+        wrappers=_detect_wrappers(scan, edges) - set().union(*cycles),
         bags=_detect_grab_bags(scan, edges),
         god_mods=_detect_god_modules(scan),
         hubs=_detect_hub_modules(scan.modules, edges),
@@ -96,20 +96,95 @@ def _collect_findings(
     )
 
 
+def _internal_cycles(scan: ScanResult) -> list[tuple[str, ...]]:
+    """Only follow edges inside a module, so folder cycles count once."""
+    owners = {item.rel_path: item.module for item in scan.files}
+    edges = [
+        (item.rel_path, target)
+        for item in scan.files
+        for target in item.file_imports
+        if owners[target] == item.module
+    ]
+    return find_cycles(tuple(owners), edges)
+
+
+def _coverage(scan: ScanResult) -> tuple[str, dict[str, object], str]:
+    errors = [item.rel_path for item in scan.files if item.parse_error]
+    scanned = len(scan.files) - len(errors)
+    candidates = len(scan.files) + sum(scan.unsupported.values())
+    status = "OK" if scanned == candidates else "PARTIAL"
+    if not scanned:
+        status = "UNSUPPORTED"
+    coverage = {
+        "analyzed": scanned,
+        "candidates": candidates,
+        "parseErrors": errors,
+        "unsupported": scan.unsupported,
+    }
+    scope = (
+        f"{scan.source_root}/ · {status} · {scanned}/{candidates} source files analyzed"
+    )
+    if scan.unsupported:
+        scope += " · skipped " + ", ".join(
+            f"{n} {ext}" for ext, n in scan.unsupported.items()
+        )
+    if errors:
+        scope += f" · {len(errors)} parse errors"
+    return status, coverage, scope
+
+
+def _recommendations(
+    f: AnalysisFindings,
+) -> tuple[list[dict[str, object]], list[dict[str, str]], list[str]]:
+    scan = f.scan
+    cuts = build_all_cuts(f)
+    issues = build_all_issues(f)
+    internal = _internal_cycles(scan)
+    owners = {item.rel_path: item.module for item in scan.files}
+    for group in internal:
+        cuts.append(file_cycle_cut(len(cuts) + 1, group, owners[group[0]]))
+        issues.append(
+            {
+                "category": "Cycles",
+                "severity": "high",
+                "principle": "ADP",
+                "where": ", ".join(group),
+                "metric": "Circular Python imports within a module",
+                "suggestion": "Trace these imports and move the shared dependency out of the cycle.",
+            }
+        )
+    return cuts, issues, [owners[group[0]] for group in internal]
+
+
 def build_report_data(
     root: pathlib.Path,
     scan: ScanResult,
     use_git: bool = True,
 ) -> dict[str, object]:
     """Compute metrics, architectural smells, cuts, and visual report JSON."""
+    status, coverage, scope = _coverage(scan)
+    project = resolve_project_name(root) if use_git else root.name
+    if status == "UNSUPPORTED":
+        return {
+            "status": status,
+            "coverage": coverage,
+            "scope": scope,
+            "project": project,
+            "baseScore": None,
+            "cuts": [],
+            "issues": [],
+            "metrics": {},
+            "graphs": {},
+            "reuse": [],
+        }
     f = _collect_findings(root, scan, use_git)
-    cuts = build_all_cuts(f)
-    issues = build_all_issues(f)
+    cuts, issues, internal = _recommendations(f)
+    cycle_count = len(f.cycles) + len(internal)
     base_score = max(10, 100 - sum(int(str(c["scoreGain"])) for c in cuts))
     max_coupling = max((pct for _, _, _, pct in f.git_pairs), default=0)
 
     cycle_nodes = {node for group in f.cycles for node in group}
-    flagged = cycle_nodes | f.bags | f.god_mods | f.hubs
+    flagged = cycle_nodes | f.bags | f.god_mods | f.hubs | set(internal)
     git_edges = [(left, right, pct) for left, right, _, pct in f.git_pairs]
     current_graph = layout_current(
         scan, f.edges, cycle_nodes, f.wrappers, flagged, git_edges
@@ -118,13 +193,15 @@ def build_report_data(
 
     return {
         "illustrative": False,
-        "project": resolve_project_name(root) if use_git else root.name,
+        "project": project,
+        "coverage": coverage,
+        "status": status,
         "mode": "Codebase Audit",
-        "scope": f"{scan.source_root}/ · {len(scan.files)} files",
+        "scope": scope,
         "baseScore": base_score,
         "metrics": {
             "modules": {"now": len(scan.modules), "max": max(len(scan.modules), 1)},
-            "cycles": {"now": len(f.cycles), "max": max(len(f.cycles), 3)},
+            "cycles": {"now": cycle_count, "max": max(cycle_count, 3)},
             "wrappers": {"now": len(f.wrappers), "max": max(len(f.wrappers), 4)},
             "couplingPct": {"now": max_coupling, "max": 100},
         },
@@ -146,50 +223,41 @@ def _edge_weights(scan: ScanResult) -> dict[tuple[str, str], int]:
 def find_cycles(
     modules: tuple[str, ...], edges: list[tuple[str, str]]
 ) -> list[tuple[str, ...]]:
-    """Find strongly connected components of size >= 2 using Tarjan's algorithm."""
-    adj: dict[str, list[str]] = defaultdict(list)
+    """Kosaraju's two passes avoid a recursion limit on deep file graphs."""
+    forward: dict[str, list[str]] = defaultdict(list)
+    reverse: dict[str, list[str]] = defaultdict(list)
     for src, dst in edges:
-        adj[src].append(dst)
+        forward[src].append(dst)
+        reverse[dst].append(src)
 
-    index_map: dict[str, int] = {}
-    lowlink: dict[str, int] = {}
-    stack: list[str] = []
-    on_stack: set[str] = set()
+    seen: set[str] = set()
+    order: list[str] = []
+    for node in modules:
+        if node not in seen:
+            order.extend(_postorder(node, forward, seen))
+
+    seen.clear()
     result: list[tuple[str, ...]] = []
-    counter = [0]
-
-    def visit(node: str) -> None:
-        index_map[node] = counter[0]
-        lowlink[node] = counter[0]
-        counter[0] += 1
-        stack.append(node)
-        on_stack.add(node)
-        for nxt in adj.get(node, ()):
-            if nxt not in index_map:
-                visit(nxt)
-                lowlink[node] = min(lowlink[node], lowlink[nxt])
-            elif nxt in on_stack:
-                lowlink[node] = min(lowlink[node], index_map[nxt])
-        if lowlink[node] == index_map[node]:
-            scc = _pop_scc(stack, on_stack, node)
-            if len(scc) >= 2:
-                result.append(tuple(sorted(scc)))
-
-    for mod in modules:
-        if mod not in index_map:
-            visit(mod)
+    for node in reversed(order):
+        if node not in seen:
+            group = _postorder(node, reverse, seen)
+            if len(group) > 1:
+                result.append(tuple(sorted(group)))
     return sorted(result)
 
 
-def _pop_scc(stack: list[str], on_stack: set[str], root: str) -> list[str]:
-    group: list[str] = []
+def _postorder(start: str, graph: dict[str, list[str]], seen: set[str]) -> list[str]:
+    stack = [(start, False)]
+    finished: list[str] = []
     while stack:
-        item = stack.pop()
-        on_stack.discard(item)
-        group.append(item)
-        if item == root:
-            break
-    return group
+        node, leaving = stack.pop()
+        if leaving:
+            finished.append(node)
+        elif node not in seen:
+            seen.add(node)
+            stack.append((node, True))
+            stack.extend((child, False) for child in graph.get(node, ()))
+    return finished
 
 
 def _detect_wrappers(scan: ScanResult, edges: list[tuple[str, str]]) -> set[str]:
