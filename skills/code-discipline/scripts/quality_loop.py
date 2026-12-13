@@ -23,6 +23,7 @@ from typing import Any, TextIO
 import diff_scope
 import project_setup
 import quality_evidence
+import quality_replay
 import quality_report
 import quality_run
 from diff_scope import ChangeSet
@@ -307,6 +308,7 @@ def analyze(
         tools=tools,
         runner=runner_for(root),
     )
+    quality_replay.check_prior_tests(analysis, root, changes, config, thresholds)
     evidence.finish(
         analysis,
         key,

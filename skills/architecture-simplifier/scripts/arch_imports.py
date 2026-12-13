@@ -20,6 +20,9 @@ def python_index(base: Path, paths: list[Path]) -> dict[str, str]:
         parts = relative.with_suffix("").parts
         name = ".".join(parts[:-1] if parts[-1] == "__init__" else parts)
         index[name] = relative.as_posix()
+    for qualified, filename in list(index.items()):
+        if qualified.startswith("src."):
+            index.setdefault(qualified[4:], filename)
     return index
 
 

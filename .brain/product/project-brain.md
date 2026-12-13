@@ -3,7 +3,7 @@
 Status: Active
 Applies to: skills/project-brain/
 Source: skills/project-brain/SKILL.md
-Source SHA256: c4ef19b47f858ee61d7feb59389176b03eedbf61202ecb82829fc59932382d71
+Source SHA256: ca4bb5b0ac4bdb6a9d78a74702cb4a07aea20ddfd31924c8d9ebfd1cc75b7caa
 Decision: [0002](../decisions/0002-project-brain.md)
 
 ## Personas
@@ -54,7 +54,9 @@ warnings do not fail it.
 ### Scope and provenance
 
 The `--for-path` lookup returns explicit pointers and active scope matches.
-Only header fields define scope and provenance. Index links inside fenced
+Only header fields define scope and provenance. Reject duplicate scopes.
+Match both directions of every decision replacement. Resolve outstanding
+warnings before issuing a joint release receipt. Index links inside fenced
 examples do not count. Reject ambiguous digests and competing successors.
 Active product headers name their source. When a pinned source changes,
 warn and verify the affected requirement before using it. Keep the original

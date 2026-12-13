@@ -34,7 +34,9 @@ audit and simplify.
 Each approved cut is applied alone. Tests pin the behavior first. The
 agent checks behavior and rescans the scope after each cut. A selection
 drafts a proposal. Approval applies to the reviewed change. Verify the
-inputs again if they drift. Commit only with separate authorization.
+inputs again if they drift. Bind cut IDs to the scanned source and graph.
+A matching ID verifies freshness only. Joint verification checks the cycle
+limit on a complete scan. Commit only with separate authorization.
 
 ### Zero dependencies
 

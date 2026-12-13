@@ -35,7 +35,8 @@ STATUS = re.compile(r"^Status:\s*(\S+)", re.MULTILINE)
 SUPERSEDED_BY = re.compile(
     r"^Superseded by:[ \t]*(?:\[[^\]]*\]\()?([^)\s]+)", re.MULTILINE
 )
-APPLIES_TO = re.compile(r"^Applies to:[ \t]*(.+)$", re.MULTILINE)
+SUPERSEDES = re.compile(r"^Supersedes:[ \t]*(.*)$", re.MULTILINE)
+APPLIES_TO = re.compile(r"^Applies to:[ \t]*(.*)$", re.MULTILINE)
 HEADING = re.compile(r"^#{1,6}\s+(.*?)\s*#*\s*$")
 FENCE = re.compile(r"^ {0,3}(`{3,}|~{3,})(.*)$")
 INDEX_LINK = re.compile(r"\]\(([^)#\s]+)")
@@ -304,12 +305,24 @@ def relevant(root: Path, relative: str) -> list[str]:
     return sorted(matches)
 
 
+def scope_patterns(text: str) -> list[str]:
+    entries = APPLIES_TO.findall(metadata(text))
+    if not entries:
+        return []
+    parts = [part.strip() for part in entries[0].split(",")]
+    if len(entries) != 1 or not all(parts):
+        raise ValueError("use one nonempty Applies to line with comma-separated paths")
+    return parts
+
+
 def applies(doc: Path, relative: str) -> bool:
     text = doc.read_text(encoding="utf-8")
-    scope = APPLIES_TO.search(metadata(text))
-    if not scope or status_of(text) != "Active":
+    if status_of(text) != "Active":
         return False
-    patterns = (part.strip() for part in scope[1].split(","))
+    try:
+        patterns = scope_patterns(text)
+    except ValueError as exc:
+        raise ValueError(f"{doc.name}: {exc}") from exc
     return any(
         fnmatchcase(relative, p + "*" if p.endswith("/") else p) for p in patterns if p
     )
@@ -350,8 +363,10 @@ def experience_findings(root: Path, text: str, label: str) -> list[Finding]:
 
 
 def stale_scope_findings(root: Path, text: str, label: str) -> list[Finding]:
-    match = APPLIES_TO.search(metadata(text))
-    paths = [p.strip() for p in match.group(1).split(",")] if match else []
+    try:
+        paths = scope_patterns(text)
+    except ValueError as exc:
+        return [Finding(label, 1, str(exc))]
     return [
         Finding(label, 1, f"applies to {p}, which no longer exists", True)
         for p in paths
@@ -363,6 +378,11 @@ def document_findings(root: Path, folder: str, path: Path) -> list[Finding]:
     label = f"{BRAIN}/{folder}/{path.name}"
     text = path.read_text(encoding="utf-8", errors="replace")
     findings = lifecycle_findings(path, label, text)
+    if folder != "experience":
+        try:
+            scope_patterns(text)
+        except ValueError as exc:
+            findings.append(Finding(label, 1, str(exc)))
     if folder == "product":
         findings.extend(review_findings(text, label))
         findings.extend(source_findings(root, text, label))
@@ -371,6 +391,42 @@ def document_findings(root: Path, folder: str, path: Path) -> list[Finding]:
     if folder == "experience":
         findings.extend(experience_findings(root, text, label))
     return findings
+
+
+def decision_links(docs: list[Path]) -> list[Finding]:
+    """Compare the complete forward and reverse ADR relations, including orphans."""
+    records = {p.name: visible_text(p.read_text(encoding="utf-8")) for p in docs}
+    by_id: dict[str, list[str]] = {}
+    incoming: dict[str, set[str]] = {}
+    findings: list[Finding] = []
+    for name, text in records.items():
+        by_id.setdefault(name.split("-")[0].split(".")[0], []).append(name)
+        links = SUPERSEDED_BY.findall(text)
+        if links and status_of(text) != "Superseded":
+            findings.append(Finding(name, 1, "only Superseded decisions can point to successors"))
+        for target in links:
+            incoming.setdefault(target.removeprefix("./"), set()).add(name)
+    for name, text in records.items():
+        error = reverse_error(text, by_id, incoming.get(name, set()))
+        if error:
+            findings.append(Finding(f"{BRAIN}/decisions/{name}", 1, error))
+    return findings
+
+
+def reverse_error(text: str, by_id: dict[str, list[str]], expected: set[str]) -> str:
+    values = SUPERSEDES.findall(text)
+    actual: set[str] = set()
+    if len(values) > 1:
+        return "multiple Supersedes fields"
+    if values and values[0].strip().lower() != "none":
+        for code in values[0].split(","):
+            matches = by_id.get(code.strip(), [])
+            if len(matches) != 1 or matches[0] in actual:
+                return f"missing, repeated or ambiguous Supersedes identifier {code}"
+            actual.add(matches[0])
+    if actual != expected:
+        return f"Supersedes must match incoming Superseded by links from {sorted(expected)}"
+    return ""
 
 
 def folder_findings(root: Path, folder: str) -> list[Finding]:
@@ -382,6 +438,8 @@ def folder_findings(root: Path, folder: str) -> list[Finding]:
     findings = index_findings(directory, label, docs)
     for doc in docs:
         findings.extend(document_findings(root, folder, doc))
+    if folder == "decisions":
+        findings.extend(decision_links(docs))
     if folder == "experience" and len(docs) > CONSOLIDATE_AT:
         message = f"has {len(docs)} entries; consolidate and prune to {CONSOLIDATE_AT}"
         findings.append(Finding(label, 0, message, True))

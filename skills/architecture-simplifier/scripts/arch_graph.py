@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import dataclasses
+import hashlib
+import json
 import pathlib
 import subprocess
 from collections import defaultdict
@@ -161,6 +163,24 @@ def _recommendations(
     return cuts, issues, [owners[group[0]] for group in internal]
 
 
+def _digest(value: object) -> str:
+    return hashlib.sha256(json.dumps(value, sort_keys=True).encode()).hexdigest()
+
+
+def _bind_cuts(root: pathlib.Path, f: AnalysisFindings, cuts: list[dict[str, object]]) -> str:
+    """Bind a recommendation to its scope, actual files, dependencies and content."""
+    scan = f.scan
+    config = root / "tsconfig.json"
+    config_hash = hashlib.sha256(config.read_bytes()).hexdigest() if config.is_file() else ""
+    sources = sorted((item.rel_path, item.sha256, item.imports, item.file_imports) for item in scan.files)
+    snapshot = _digest([str(root.resolve()), scan.source_root, sources, config_hash,
+                        scan.unsupported, scan.unresolved, f.git_pairs])
+    for cut in cuts:
+        semantic = {k: v for k, v in cut.items() if k not in ("selected", "id")}
+        cut["id"] = "C-" + _digest([snapshot, semantic])[:32]
+    return snapshot
+
+
 def _history_coverage(coverage: dict[str, object], enabled: bool, count: int) -> None:
     coverage["gitCommits"] = count if enabled else None
     coverage["gitStatus"] = (
@@ -191,6 +211,7 @@ def build_report_data(
         }
     f = _collect_findings(root, scan, use_git)
     cuts, issues, internal = _recommendations(f)
+    snapshot = _bind_cuts(root, f, cuts)
     cycle_count = len(f.cycles) + len(internal)
     base_score = max(10, 100 - sum(int(str(c["scoreGain"])) for c in cuts))
     max_coupling = max((pct for _, _, _, pct in f.git_pairs), default=None)
@@ -206,6 +227,7 @@ def build_report_data(
 
     return {
         "illustrative": False,
+        "sourceSha256": snapshot,
         "project": project,
         "coverage": coverage,
         "status": status,

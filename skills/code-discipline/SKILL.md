@@ -68,6 +68,12 @@ Use the installed project-brain checker if needed. If unavailable, mark this
 check BLOCKED. A broken pointer fails the handoff even when Comments is off.
 During setup include the checker in project checks and CI with policy approval.
 
+For a release claim that uses all four skills, run the
+[joint verification](references/quality-loop.md#joint-verification) on
+the final checkout. Use `scripts/verify_handoff.py` with the approved goal,
+independent facts and proposed release record. A blocked result prevents
+the release claim. Keep ordinary single-skill tasks independent.
+
 ## The eleven gates
 
 The runner checks shortcuts, secrets, file size, comments, project commands,
@@ -167,6 +173,9 @@ adapted from Robert C. Martin's [ub-mode](https://github.com/unclebob/ub-mode)
    Inspect missing test
    names, moves and changed assertions even when the total stays constant.
    Use the same test command across scopes to preserve the comparison.
+   When code and tests change together, inspect the prior suite replay.
+   Reproduce each failure and explain the changed behavior. An intentional
+   change needs an accepted contract and a reviewed test migration.
 6. **Repair until green.** Read the terminal report and
    `quality_items.py --next`. Fix the cause, run focused tests, then rerun the
    gate. Finish one small unit and check it before you start the next.

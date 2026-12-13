@@ -45,7 +45,8 @@ it makes the answer clearer, or when the user asks for it.
 Match each completion claim to its revision, scope and evidence. Retain
 exceptions and unresolved checks. For strict JSON, check unique keys and
 finite values. Compare exact quotes and independently supplied facts before
-style review. A supplied schema needs a separate validator.
+style review. A reference cannot alias the answer. For joint release claims,
+compare facts to new measurements on the same inputs. A supplied schema needs a separate validator.
 
 ### Style check output
 

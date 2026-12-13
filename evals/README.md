@@ -1,6 +1,7 @@
 # Evaluate the four skills
 
 See the [60 stress cases](stress.md) for the failure matrix and replay commands.
+See [joint verification](joint-verification.md) for the release checks and property sweeps.
 
 ## Repeatable script checks
 

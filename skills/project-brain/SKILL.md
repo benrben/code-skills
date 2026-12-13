@@ -63,7 +63,9 @@ Never read the whole brain into context. Choose the route by the work.
 
   The lookup lists pointers and active `Applies to:` matches. A trailing slash
   covers descendants. Use repository-relative paths and comma-separated
-  patterns. Wildcards can span directories. Read the matching rules and
+  patterns in one nonempty header. Stop lookup on duplicate scope fields.
+
+  Wildcards can span directories. Read the matching rules and
   follow their relevant links. If lookup is unavailable, match headers manually.
 - **Task to brain (you build something new).** Read the three `INDEX.md`
   files. Open only the files whose one-line summary matches the task.
@@ -118,7 +120,9 @@ change. When a target is deprecated, remove its pointers.
   does not explain the choice.
 - **Never rewrite history.** To change a decision, write a new ADR with
   `Supersedes: NNNN`. In the old ADR, set `Status: Superseded` and add
-  `Superseded by:`. Those are the only edits to an accepted ADR.
+  `Superseded by:`. Both directions must agree. A merged decision can list
+  several prior numbers on one comma-separated `Supersedes:` line.
+  Those are the only edits to an accepted ADR.
 
 ### product/
 
@@ -154,6 +158,10 @@ change. When a target is deprecated, remove its pointers.
      Retain the lesson if the guard is absent or cannot distinguish the two.
 
 ## 7. Verification
+
+For a four-skill release, pass current memory findings to the joint check
+in code-discipline. Resolve source warnings before certifying the claim.
+Never rewrite the contract to silence a warning.
 
 Run the check after every brain edit and before handoff:
 

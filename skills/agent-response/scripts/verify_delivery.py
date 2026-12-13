@@ -57,6 +57,9 @@ def check_fields(actual: Any, expected: Any, exact: bool) -> None:
 
 
 def validate(args: argparse.Namespace) -> None:
+    for reference in [*args.literal, *([args.facts] if args.facts else [])]:
+        if args.answer.samefile(reference):
+            raise ValueError("answer and reference must be independent files")
     content = args.answer.read_bytes()
     for source in args.literal:
         literal = source.read_bytes()

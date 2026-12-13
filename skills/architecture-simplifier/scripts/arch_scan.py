@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import dataclasses
+import hashlib
 import pathlib
 import re
 from collections import Counter
@@ -63,6 +64,7 @@ class SourceFile:
     flag_func_names: tuple[str, ...]
     file_imports: tuple[str, ...]
     parse_error: bool
+    sha256: str = ""
 
 
 @dataclasses.dataclass(frozen=True)
@@ -187,7 +189,8 @@ def _analyze_file(
     index: dict[str, str],
     scripts: ScriptResolver,
 ) -> SourceFile:
-    text = path.read_text(encoding="utf-8", errors="replace")
+    data = path.read_bytes()
+    text = data.decode("utf-8", errors="replace")
     rel = path.relative_to(base).as_posix()
     mod = _module_for(base, path)
     ext = path.suffix.lower()
@@ -217,6 +220,7 @@ def _analyze_file(
         flag_func_names=tuple(flag_names),
         file_imports=tuple(sorted(files - {rel})),
         parse_error=failed,
+        sha256=hashlib.sha256(data).hexdigest(),
     )
 
 

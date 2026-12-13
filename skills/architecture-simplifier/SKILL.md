@@ -90,6 +90,14 @@ Run these five steps in order for an existing codebase:
    approval grants no new authority. Recheck approvals against the current
    diff and invalidate any whose relevant inputs changed.
 
+   Rerun the same
+   analyzer command with `--check-cut ID` for each approved ID before editing.
+   A changed scope, source or dependency needs a new review. Confirm
+   partial scans manually. The check never grants authorization.
+
+   For a four-skill release, use the joint check in code-discipline.
+   It scans from the repository root and checks the agreed cycle limit.
+
    For each cut,
    check one way it could harm callers, recovery or a public contract.
    Ask which cuts to apply unless the user

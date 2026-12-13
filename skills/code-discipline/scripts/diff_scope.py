@@ -151,9 +151,9 @@ def _changes_from_diff(kind: str, base: str | None, diff: str) -> ChangeSet:
     return decode_change_paths(ChangeSet(kind, base, kept, deleted))
 
 
-def local_changes(root: Path) -> ChangeSet:
-    """Staged, unstaged, and untracked changes compared with HEAD."""
-    base = _revision(root, "HEAD")
+def local_changes(root: Path, reference: str = "HEAD") -> ChangeSet:
+    """Compare the whole working tree to an explicit Git base."""
+    base = _revision(root, reference)
     tree = base or _EMPTY_TREE
     diff = _git(root, ["diff", "--no-color", "--no-ext-diff", "-M", "-U0", tree])
     changes = _changes_from_diff(LOCAL_CHANGES, base, diff)

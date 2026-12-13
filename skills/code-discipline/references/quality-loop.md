@@ -342,6 +342,64 @@ trigger review. Inspect the diff before requesting approval. Counts and
 names cannot prove that assertions, generated cases or parameters survived.
 Errors, selected checks and failed runs cannot authorize a lower baseline.
 
+### Prior tests
+
+When implementation and tests change together, full certification replays
+the base tests against the current implementation in a temporary directory.
+The usual suite supplies coverage and counts. Replay runs separately and
+cannot increase those counts. Inspect the Tests gate and its `replay`
+measurement. A failed or unmeasured replay blocks certification.
+
+Local changes compare with HEAD. A commit compares with its first parent.
+Whole-repository runs check the working diff first. If it lacks paired
+changes, compare the checkout to the parent of HEAD as well. Unrelated
+local files cannot hide the last commit from replay.
+Replay needs Git history and recognized source and test paths. A missing
+baseline or a change outside those paths gives no replay evidence. Review
+the diff manually in those cases. Use a trusted test command with relative
+project paths. The copy isolates files. It cannot isolate external services,
+absolute paths in test code or writes outside the temporary directory.
+
+## Joint verification
+
+Use the four skills from one trusted checkout. For a release, keep the
+three input JSON files outside the project. Prepare the goal, acceptance
+cases and maximum cycles with the owner before work starts. Bind that
+contract to the final inputs with the two values from the first command.
+Run both commands from the code-skills checkout.
+
+```bash
+python skills/code-discipline/scripts/verify_handoff.py --root ../project --snapshot
+python skills/code-discipline/scripts/verify_handoff.py --root ../project \
+  --contract ../contract.json --facts ../facts.json --answer ../answer.json
+```
+
+If installed separately, pass `--skills-dir` pointing to the parent of all
+four skill folders. Always use the project interpreter. The contract has
+exactly these fields.
+
+```json
+{"goal":"Keep cancellation correct","cases":["zero sum"],"max_cycles":0,
+ "revision":"<HEAD>","inputs_sha256":"<inputs>"}
+```
+
+Build the facts from independent observations. Prepare the proposed answer
+separately. Both must agree on all fields, including the required fields below.
+
+```json
+{"goal":"Keep cancellation correct","revision":"<HEAD>","inputs_sha256":"<inputs>",
+ "cases":{"zero sum":true},"cycles":0,"verified_count":3,"disabled":[],"ready":true}
+```
+
+The command runs the memory checker, strict delivery check, repository-root
+architecture scan and whole-project quality loop with installs disabled.
+It rejects warnings, partial scans, missing tests, stale inputs, inconsistent
+claims and disabled gates omitted from the record. The receipt records
+digests of all three files. Each case needs independent evidence. Boolean
+agreement cannot prove business behavior or authenticate the author.
+Use a fresh snapshot after an edit. A receipt never grants permission to
+release, edit or commit.
+
 ## The ship report
 
 Before handoff use whole-repository scope for a new project or audit,

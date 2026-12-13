@@ -103,7 +103,10 @@ failure without new evidence requires diagnosis before further edits.
 
 For multi-step tasks, check the goal, acceptance cases and permitted actions
 at handoff. A passing report covers only enabled gates. In a project with
-brain records, check the memory contracts before handoff.
+brain records, check the memory contracts before handoff. When both code
+and tests change, replay the Git base tests separately. Joint release checks
+compare independent facts with fresh results from all four skills and block
+on missing evidence or input drift.
 
 ### Project policy files
 

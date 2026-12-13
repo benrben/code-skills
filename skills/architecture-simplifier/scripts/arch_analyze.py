@@ -20,6 +20,11 @@ def main(argv: Sequence[str] | None = None) -> int:
     scan = scan_repository(root, src_subdir=args.src)
     report = build_report_data(root, scan, use_git=not args.no_git)
 
+    available = {item["id"] for item in report["cuts"]}
+    for requested in args.check_cut:
+        if report["status"] != "OK" or requested not in available:
+            print("STALE_OR_INCOMPLETE: obtain a new review before acting.", file=sys.stderr)
+            return 1
     if args.json:
         json_path = pathlib.Path(args.json)
         json_path.parent.mkdir(parents=True, exist_ok=True)
@@ -50,6 +55,8 @@ def _parse_args(argv: Sequence[str] | None) -> argparse.Namespace:
     parser.add_argument(
         "--no-git", action="store_true", help="Skip git log change-coupling analysis."
     )
+    parser.add_argument("--check-cut", action="append", default=[],
+                        help="Require this reviewed ID to survive a fresh complete scan. Repeat per ID.")
     return parser.parse_args(argv)
 
 
