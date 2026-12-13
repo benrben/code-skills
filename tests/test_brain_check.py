@@ -129,6 +129,7 @@ class BrainStructureTests(BrainTestCase):
 
     def test_superseded_needs_a_link_to_an_existing_file(self) -> None:
         self.healthy_brain()
+        self.write(".brain/decisions/0001-queue.md", ADR + "Supersedes: 0003\n")
         old = ADR.replace("Status: Active", "Status: Superseded")
         self.doc("decisions", "0002-old.md", old)
         self.doc(
@@ -224,6 +225,7 @@ class PointerTests(BrainTestCase):
             ADR.replace("Status: Active", "Status: Superseded")
             + "Superseded by: 0001-queue.md\n",
         )
+        self.write(".brain/decisions/0001-queue.md", ADR + "Supersedes: 0002\n")
         lines = [
             "x = 1",
             "# @brain: decisions/0001-queue.md",
