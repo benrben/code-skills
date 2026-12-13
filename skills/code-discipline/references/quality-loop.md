@@ -321,17 +321,26 @@ contracts and their tests, then starts one sub-agent per directory.
 
 ## Certification inputs and recovery
 
-The runner hashes HEAD, repository files from source discovery (including
-tests), policy and custom engine inputs before and after a run. It omits
-report outputs, ignored and generated files. A mismatch blocks certification.
-This compares endpoints. It cannot detect transient changes restored before
-the second measurement. Isolate checks with side effects in a disposable copy.
+Before and after each run, the runner checks HEAD, discovered files,
+policy and custom engine inputs. It compares content, file mode, inode and
+change and modification times. Report outputs and excluded files stay out
+of scope. Drift blocks certification. Editing and restoring the same bytes
+can leave a timestamp change. These snapshots can still miss changes if
+all measured values match. Isolate checks with side effects.
 
-A repository-local cache keyed by root stores verified counts by test command
-and scope. The state file mirrors the ledger for recovery. Errors, fast runs,
-selected checks and failed certification cannot lower a trusted count. A new
-command starts a separate series. Inspect command changes and watch for tests
-replaced at the same count. Counts alone cannot establish equivalent coverage.
+Each worktree has one lock and verified history in its Git directory under
+`quality-loop/`. Outside Git the runner uses `.quality/quality-loop/`.
+Moving reports or changing the cache leaves that history in place. Full
+runs of one test command share a minimum count across scopes. The report
+mirrors verified counts and case names for recovery. A new command starts
+a separate series. Review any command change.
+
+The runner compares named test declarations with the last certified suite
+and the Git base of changed test files. It recognizes Python test functions
+and methods and common JS, TS, Go and Rust forms. A rename or move can
+trigger review. Inspect the diff before requesting approval. Counts and
+names cannot prove that assertions, generated cases or parameters survived.
+Errors, selected checks and failed runs cannot authorize a lower baseline.
 
 ## The ship report
 

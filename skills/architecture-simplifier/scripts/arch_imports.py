@@ -31,6 +31,8 @@ class PythonImports(ast.NodeVisitor):
         self.targets: list[str] = []
         self.files: set[str] = set()
         self.failed = False
+        self.flags: dict[str, bool] = {"TYPE_CHECKING": False}
+        self.typing_names = {"typing"}
 
     def read(self, text: str) -> None:
         try:
@@ -40,17 +42,62 @@ class PythonImports(ast.NodeVisitor):
             return
         self.visit(tree)
 
-    def visit_If(self, node: ast.If) -> None:
-        test = node.test
+    def _guard(self, test: ast.expr) -> bool | None:
+        """Resolve typing aliases and negation without executing application code."""
+        if isinstance(test, ast.UnaryOp) and isinstance(test.op, ast.Not):
+            value = self._guard(test.operand)
+            return None if value is None else not value
+        if isinstance(test, ast.Name):
+            return self.flags.get(test.id)
         if isinstance(test, ast.Attribute) and isinstance(test.value, ast.Name):
-            name = f"{test.value.id}.{test.attr}"
-        else:
-            name = test.id if isinstance(test, ast.Name) else ""
-        if name in ("TYPE_CHECKING", "typing.TYPE_CHECKING"):
+            if test.attr == "TYPE_CHECKING" and test.value.id in self.typing_names:
+                return False
+        return None
+
+    def _rebind(self, name: str) -> None:
+        self.flags.pop(name, None)
+        self.typing_names.discard(name)
+
+    def visit_Name(self, node: ast.Name) -> None:
+        if isinstance(node.ctx, (ast.Store, ast.Del)):
+            self._rebind(node.id)
+
+    def visit_Assign(self, node: ast.Assign) -> None:
+        self.generic_visit(node)
+        if isinstance(node.value, ast.Constant) and isinstance(node.value.value, bool):
+            for target in node.targets:
+                if isinstance(target, ast.Name):
+                    self.flags[target.id] = node.value.value
+
+    def visit_FunctionDef(
+        self, node: ast.FunctionDef | ast.AsyncFunctionDef | ast.ClassDef
+    ) -> None:
+        flags, modules = self.flags.copy(), self.typing_names.copy()
+        self.generic_visit(node)
+        self.flags, self.typing_names = flags, modules
+        self._rebind(node.name)
+
+    visit_AsyncFunctionDef = visit_FunctionDef
+    visit_ClassDef = visit_FunctionDef
+
+    def visit_arg(self, node: ast.arg) -> None:
+        self._rebind(node.arg)
+
+    def visit_If(self, node: ast.If) -> None:
+        value = self._guard(node.test)
+        if value is None:
+            flags, modules = self.flags.copy(), self.typing_names.copy()
+            for child in node.body:
+                self.visit(child)
+            left, imports = self.flags, self.typing_names
+            self.flags, self.typing_names = flags, modules
             for child in node.orelse:
                 self.visit(child)
-        else:
-            self.generic_visit(node)
+            self.flags = {k: v for k, v in left.items() if self.flags.get(k) == v}
+            self.typing_names.intersection_update(imports)
+            return
+        for child in node.body if value else node.orelse:
+            self.visit(child)
 
     def _record(self, name: str) -> None:
         if name not in self.index:
@@ -61,17 +108,34 @@ class PythonImports(ast.NodeVisitor):
 
     def visit_Import(self, node: ast.Import) -> None:
         for alias in node.names:
+            name = alias.asname or alias.name.split(".")[0]
+            self._rebind(name)
+            if alias.name in ("typing", "typing_extensions"):
+                self.typing_names.add(name)
             self._record(alias.name)
 
-    def visit_ImportFrom(self, node: ast.ImportFrom) -> None:
+    def _module_name(self, node: ast.ImportFrom) -> str | None:
         module = node.module or ""
         if node.level:
             keep = len(self.parents) - node.level + 1
             if keep < 0:
-                return
+                return None
             module = ".".join((*self.parents[:keep], module)).rstrip(".")
+        return module
+
+    def visit_ImportFrom(self, node: ast.ImportFrom) -> None:
+        module = self._module_name(node)
+        if module is None:
+            return
         self._record(module)
         for alias in node.names:
+            name = alias.asname or alias.name
+            self._rebind(name)
+            if (
+                module in ("typing", "typing_extensions")
+                and alias.name == "TYPE_CHECKING"
+            ):
+                self.flags[name] = False
             member = f"{module}.{alias.name}".lstrip(".")
             if not node.module or member.removeprefix(self.package + ".") in self.index:
                 self._record(member)
@@ -85,6 +149,62 @@ _SCRIPT_SYNTAX = re.compile(
     r"""|\brequire\s*\(\s*)['"](?P<path>[^'"\n]+)['"]""",
     re.DOTALL,
 )
+
+
+# Skip literal segments but scan code inside template substitutions, including nested ones.
+_TEMPLATE_PART = re.compile(r"\\.|\$\{|`", re.DOTALL)
+_CODE_PART = re.compile(
+    r"""//[^\n]*|/\*.*?\*/|"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|[`{}]""", re.DOTALL
+)
+
+
+def _ends_expression(symbol: str, depths: list[int]) -> bool:
+    if not depths or symbol not in ("{", "}"):
+        return False
+    depths[-1] += 1 if symbol == "{" else -1
+    if depths[-1] >= 0:
+        return False
+    depths.pop()
+    return True
+
+
+def _template_code(text: str) -> str:
+    if "`" not in text:
+        return text
+    depths: list[int] = []
+    chunks = []
+    start = offset = 0
+    literal = False
+    while token := (_TEMPLATE_PART if literal else _CODE_PART).search(text, offset):
+        offset = token.end()
+        symbol = token.group()
+        if literal:
+            if symbol.startswith("\\"):
+                continue
+            if symbol != "`":
+                depths.append(0)
+            start = offset
+            literal = False
+        elif symbol == "`" or _ends_expression(symbol, depths):
+            chunks.append(text[start : token.start()])
+            literal = True
+    if not literal:
+        chunks.append(text[start:])
+    return ";".join(chunks)
+
+
+def nested_configs(root: Path, base: Path, paths: set[str]) -> list[str]:
+    folders = set()
+    for name in paths:
+        for folder in (base / name).parents:
+            if folder == root or folder in folders:
+                break
+            folders.add(folder)
+    return sorted(
+        (d / "tsconfig.json").relative_to(root).as_posix()
+        for d in folders
+        if (d / "tsconfig.json").is_file()
+    )
 
 
 def _resolve_script(source: str, target: str, paths: set[str]) -> str | None:
@@ -109,6 +229,7 @@ class ScriptResolver:
     resolved: int = 0
 
     def configure(self, root: Path, base: Path) -> None:
+        self.unresolved.extend(nested_configs(root, base, self.paths))
         cfg = root / "tsconfig.json"
         if not cfg.is_file() or not self.paths:
             return
@@ -160,7 +281,7 @@ class ScriptResolver:
     def imports(self, text: str, rel: str) -> tuple[list[str], set[str]]:
         targets = []
         files = set()
-        for match in _SCRIPT_SYNTAX.finditer(text):
+        for match in _SCRIPT_SYNTAX.finditer(_template_code(text)):
             target = match.group("path")
             if target is None:
                 continue

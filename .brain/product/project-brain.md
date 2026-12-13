@@ -3,7 +3,7 @@
 Status: Active
 Applies to: skills/project-brain/
 Source: skills/project-brain/SKILL.md
-Source SHA256: 914f6a408a5af65c63f4ff64d82812b96faa67364601e2dad5a5d6301df5515b
+Source SHA256: c4ef19b47f858ee61d7feb59389176b03eedbf61202ecb82829fc59932382d71
 Decision: [0002](../decisions/0002-project-brain.md)
 
 ## Personas
@@ -54,6 +54,8 @@ warnings do not fail it.
 ### Scope and provenance
 
 The `--for-path` lookup returns explicit pointers and active scope matches.
+Only header fields define scope and provenance. Index links inside fenced
+examples do not count. Reject ambiguous digests and competing successors.
 Active product headers name their source. When a pinned source changes,
 warn and verify the affected requirement before using it. Keep the original
 status until an authorized change. Before retiring a lesson, replay its

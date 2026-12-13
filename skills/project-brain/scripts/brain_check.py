@@ -33,7 +33,7 @@ SKIPPED_DIRECTORIES = {".git", BRAIN, "node_modules", ".venv", "__pycache__"}
 POINTER = re.compile(r"^\s*(?:#|//|/\*|\*|--|;|%|<!--)\s*@brain:\s*(\S+)")
 STATUS = re.compile(r"^Status:\s*(\S+)", re.MULTILINE)
 SUPERSEDED_BY = re.compile(
-    r"^Superseded by:\s*(?:\[[^\]]*\]\()?([^)\s]+)", re.MULTILINE
+    r"^Superseded by:[ \t]*(?:\[[^\]]*\]\()?([^)\s]+)", re.MULTILINE
 )
 APPLIES_TO = re.compile(r"^Applies to:[ \t]*(.+)$", re.MULTILINE)
 HEADING = re.compile(r"^#{1,6}\s+(.*?)\s*#*\s*$")
@@ -73,6 +73,11 @@ def visible_text(text: str) -> str:
     )
 
 
+def metadata(text: str) -> str:
+    """The document header ends at its first section heading."""
+    return re.split(r"^#{2,6}[ \t]", visible_text(text), maxsplit=1, flags=re.M)[0]
+
+
 def heading_anchors(text: str) -> set[str]:
     """The anchors GitHub gives the headings of a Markdown text."""
     anchors: set[str] = set()
@@ -83,8 +88,12 @@ def heading_anchors(text: str) -> set[str]:
             continue
         slug = re.sub(r"[^\w\- ]", "", match.group(1).lower()).replace(" ", "-")
         count = seen.get(slug, 0)
-        seen[slug] = count + 1
-        anchors.add(f"{slug}-{count}" if count else slug)
+        candidate = slug
+        while candidate in anchors:
+            count += 1
+            candidate = f"{slug}-{count}"
+        seen[slug] = count
+        anchors.add(candidate)
     return anchors
 
 
@@ -174,7 +183,8 @@ def index_findings(folder: Path, label: str, docs: list[Path]) -> list[Finding]:
     index = folder / INDEX
     if not index.is_file():
         return [Finding(f"{label}/{INDEX}", 0, "is missing")]
-    links = set(INDEX_LINK.findall(index.read_text(encoding="utf-8")))
+    index_text = visible_text(index.read_text(encoding="utf-8"))
+    links = set(INDEX_LINK.findall(index_text))
     findings = [
         Finding(f"{label}/{doc.name}", 1, f"is not listed in {INDEX}")
         for doc in docs
@@ -198,15 +208,26 @@ def lifecycle_findings(path: Path, label: str, text: str) -> list[Finding]:
     return successor_findings(path, label, text)
 
 
+def successor_path(folder: Path, targets: list[str]) -> Path | None:
+    if not targets:
+        return None
+    target = (folder / targets[0]).resolve()
+    if target.parent == folder and target.suffix == ".md" and target.is_file():
+        return target
+    return None
+
+
 def successor_findings(path: Path, label: str, text: str) -> list[Finding]:
     folder = path.parent.resolve()
     seen = {path.resolve()}
     while True:
-        match = SUPERSEDED_BY.search(visible_text(text))
-        if not match:
-            break
-        target = (folder / match.group(1)).resolve()
-        if target.parent != folder or target.suffix != ".md" or not target.is_file():
+        targets = SUPERSEDED_BY.findall(visible_text(text))
+        if len(targets) > 1:
+            return [
+                Finding(label, 1, "multiple Superseded by entries in replacement chain")
+            ]
+        target = successor_path(folder, targets)
+        if target is None:
             break
         if target in seen:
             return [Finding(label, 1, f"has a supersession cycle at {target.name}")]
@@ -237,7 +258,7 @@ def decision_findings(text: str, label: str) -> list[Finding]:
 def source_findings(root: Path, text: str, label: str) -> list[Finding]:
     if status_of(text) != "Active":
         return []
-    header = re.split(r"^##[ \t]", visible_text(text), maxsplit=1, flags=re.M)[0]
+    header = metadata(text)
     sources = re.findall(r"^Source:[ \t]*(.*)$", header, re.M)
     source = sources[0].strip() if len(sources) == 1 else ""
     if (
@@ -246,9 +267,17 @@ def source_findings(root: Path, text: str, label: str) -> list[Finding]:
         or source.lower() in {"tbd", "todo", "unknown", "none"}
     ):
         return [Finding(label, 1, "Active product requires one named Source")]
-    pin = re.search(r"^Source SHA256:[ \t]*(.*)$", header, re.M)
-    if pin:
-        return verify_source(root, source, pin[1].strip(), label)
+    pins = re.findall(r"^Source SHA256:[ \t]*(.*)$", header, re.M)
+    if len(pins) > 1:
+        return [
+            Finding(
+                label,
+                1,
+                "multiple Source SHA256 lines, provide a single verified digest",
+            )
+        ]
+    if pins:
+        return verify_source(root, source, pins[0].strip(), label)
     return []
 
 
@@ -276,8 +305,8 @@ def relevant(root: Path, relative: str) -> list[str]:
 
 
 def applies(doc: Path, relative: str) -> bool:
-    text = visible_text(doc.read_text(encoding="utf-8"))
-    scope = APPLIES_TO.search(text)
+    text = doc.read_text(encoding="utf-8")
+    scope = APPLIES_TO.search(metadata(text))
     if not scope or status_of(text) != "Active":
         return False
     patterns = (part.strip() for part in scope[1].split(","))
@@ -321,7 +350,7 @@ def experience_findings(root: Path, text: str, label: str) -> list[Finding]:
 
 
 def stale_scope_findings(root: Path, text: str, label: str) -> list[Finding]:
-    match = APPLIES_TO.search(text)
+    match = APPLIES_TO.search(metadata(text))
     paths = [p.strip() for p in match.group(1).split(",")] if match else []
     return [
         Finding(label, 1, f"applies to {p}, which no longer exists", True)

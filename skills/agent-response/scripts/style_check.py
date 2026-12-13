@@ -127,6 +127,8 @@ class _BlockReader:
     def feed(self, number: int, line: str) -> None:
         if self._skipped(number, line):
             return
+        if not self._lines and line.expandtabs(4).startswith("    "):
+            return
         if not line.strip():
             self.flush()
         elif line.lstrip().startswith("|"):
@@ -146,6 +148,8 @@ class _BlockReader:
         fence = _FENCE.match(line)
         if fence is None:
             return bool(self._fence)
+        if not self._fence and fence[1].startswith("`") and "`" in fence[2]:
+            return False
         self.flush()
         if not self._fence:
             self._fence = fence.group(1)
@@ -157,7 +161,8 @@ class _BlockReader:
         self.flush()
         if _TABLE_RULE.match(line):
             return
-        for cell in line.strip().strip("|").split("|"):
+        row = _INLINE_CODE.sub(CODE_WORD, line.strip().strip("|"))
+        for cell in re.split(r"(?<!\\)\|", row):
             if cell.strip():
                 self.blocks.append(Block(number, clean_inline(cell.strip())))
 
@@ -285,6 +290,31 @@ def _quote_placeholder(match: re.Match[str]) -> str:
     return "quote" + end + "\n" * quoted.count("\n")
 
 
+def without_quotes(text: str) -> str:
+    """Mask quoted paragraphs, including lazy continuations, retaining line numbers."""
+    lines = text.split("\n")
+    lazy = False
+    for idx, line in enumerate(lines):
+        if _QUOTE.match(line):
+            content = _QUOTE.sub("", line)
+            lazy = bool(content.strip()) and not starts_block(content)
+        elif not lazy or not line.strip() or starts_block(line):
+            lazy = False
+            continue
+        lines[idx] = ""
+    return "\n".join(lines)
+
+
+def starts_block(line: str) -> bool:
+    return bool(
+        _FENCE.match(line)
+        or _HEADING.match(line)
+        or _LIST_ITEM.match(line)
+        or line.lstrip().startswith("|")
+        or re.fullmatch(r" {0,3}(?:-{3,}|_{3,}|\*{3,})[ \t]*", line)
+    )
+
+
 def check_text(
     path: str, text: str, words: Mapping[str, str], limits: Limits | None = None
 ) -> FileReport:
@@ -292,7 +322,7 @@ def check_text(
     limits = limits or Limits()
     report = FileReport(path)
     pattern = _word_pattern(words)
-    prose = re.sub(r"^[ \t]*>.*$", "", text, flags=re.MULTILINE)
+    prose = without_quotes(text)
     for raw in prose_blocks(prose):
         block = Block(raw.line, _QUOTED.sub(_quote_placeholder, raw.text))
         _sentence_findings(path, block, limits, report)

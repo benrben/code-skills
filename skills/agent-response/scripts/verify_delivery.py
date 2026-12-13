@@ -5,7 +5,7 @@ from __future__ import annotations
 
 import argparse
 import json
-from decimal import Decimal
+from decimal import Decimal, InvalidOperation
 from pathlib import Path
 from typing import Any, NoReturn, Sequence
 
@@ -24,9 +24,12 @@ def unique(fields: list[tuple[str, Any]]) -> dict[str, Any]:
 
 
 def parse(text: str) -> Any:
-    return json.loads(
-        text, object_pairs_hook=unique, parse_constant=reject, parse_float=Decimal
-    )
+    try:
+        return json.loads(
+            text, object_pairs_hook=unique, parse_constant=reject, parse_float=Decimal
+        )
+    except InvalidOperation as exc:
+        raise ValueError("number is outside the supported decimal range") from exc
 
 
 def same_value(actual: Any, expected: Any) -> bool:

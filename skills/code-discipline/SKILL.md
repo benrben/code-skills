@@ -163,6 +163,10 @@ adapted from Robert C. Martin's [ub-mode](https://github.com/unclebob/ub-mode)
    production files to get past a gate. Edit `.quality/` policy or delete
    tests only when the user explicitly approves. Then rerun with
    `--allow-policy-change` or `--allow-test-removal`.
+
+   Inspect missing test
+   names, moves and changed assertions even when the total stays constant.
+   Use the same test command across scopes to preserve the comparison.
 6. **Repair until green.** Read the terminal report and
    `quality_items.py --next`. Fix the cause, run focused tests, then rerun the
    gate. Finish one small unit and check it before you start the next.

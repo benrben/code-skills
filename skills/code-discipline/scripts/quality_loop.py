@@ -308,7 +308,12 @@ def analyze(
         runner=runner_for(root),
     )
     evidence.finish(
-        analysis, key, before, quality_evidence.fingerprint(root, policy, outputs)
+        analysis,
+        key,
+        before,
+        quality_evidence.fingerprint(root, policy, outputs),
+        changes,
+        args.allow_test_removal,
     )
     analysis.reference = args.commit or None
     if args.commit:
@@ -406,7 +411,7 @@ def default_artifact_dir(root: Path) -> Path:
 
 def repository_lock_path(root: Path) -> Path:
     """One stable lock path per repository, whatever the report destination."""
-    return default_artifact_dir(root.resolve()) / ".run.lock"
+    return quality_evidence.state_directory(root) / ".run.lock"
 
 
 def try_lock(handle: TextIO) -> bool:

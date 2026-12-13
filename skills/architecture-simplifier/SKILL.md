@@ -107,13 +107,16 @@ Run these five steps in order for an existing codebase:
 
 ## Honest limits
 
-Python imports use the standard syntax tree. The analyzer checks cycles
+Python imports use the standard syntax tree. Check aliases, rebinding
+and runtime branches before acting on a typing guard. The scanner retains
+both branches when it cannot determine the condition. The analyzer checks cycles
 between modules and between files inside each Python module. JavaScript and
 TypeScript use pattern matching for relative imports, re-exports and
 `require` calls. The analyzer resolves file extensions and directory indexes.
 
 Root `tsconfig.json` supports plain JSON paths with exact aliases, longest
-wildcard prefix and ordered fallbacks. Verify nested configs, inherited
+wildcard prefix and ordered fallbacks. A nested config makes the scan
+partial. Check template expressions, nested configs, inherited
 settings and runtime resolution manually. Go analysis works at module level.
 Verify dynamic imports and runtime paths by hand.
 

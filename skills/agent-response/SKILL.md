@@ -88,7 +88,8 @@ numbers, negation, units, uncertainty and exclusions across every format.
 When an output contract is explicit, first compare required literal spans
 against the source. Parse structured outputs with the target parser and
 validate the requested schema, required keys, types and bounds. For strict JSON,
-reject duplicate keys and non-finite values. Check factual meaning before
+reject duplicate keys and non-finite values. If a number exceeds the
+parser’s range, report the limit and preserve the source value. Check factual meaning before
 style. State any unverified requirement without breaking the requested format.
 
 Use [delivery checks](scripts/verify_delivery.py) for strict JSON or exact

@@ -50,8 +50,9 @@ style review. A supplied schema needs a separate validator.
 ### Style check output
 
 `scripts/style_check.py` prints each finding with its line and ends with
-`STYLE_ITEMS=n`. It exits 1 when it finds anything. It skips fenced code,
-inline code, and front matter. Source: references/text.md.
+`STYLE_ITEMS=n`. It exits 1 when it finds anything. It skips fenced and indented code,
+inline code, quoted paragraphs and front matter. Keep table code intact
+when splitting cells. Reject unsupported numeric ranges cleanly. Source: references/text.md.
 
 ## Acceptance Criteria
 

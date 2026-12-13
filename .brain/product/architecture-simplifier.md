@@ -52,7 +52,9 @@ A detector flags a problem only when two signals agree. Source: commits
 - Zone of Pain: a stable, concrete module with 8 or more commits. Config,
   types, and schema modules are exempt.
 - Flag arguments: 2 or more positional booleans, or 3 or more in total.
-- Import cycles: imports inside `if TYPE_CHECKING:` do not count.
+- Exclude typing-only imports. Respect aliases, local overrides and negation.
+  Count runtime imports in template expressions. Report nested TypeScript
+  configuration as partial until verified.
 
 ## Contracts
 

@@ -131,6 +131,8 @@ change. When a target is deprecated, remove its pointers.
   it.
 - Never invent a business rule or reason. Write only what a source says,
   and name the source: the user, a ticket, or a specification.
+- Put scope and provenance before the first section. Use a visible index
+  link, a single successor for each replacement and at most one digest.
 - Include one `Source:` line in each active product header. For a local
   contract, pin its bytes with `Source SHA256:` at verification. When the
   source changes, verify affected claims before relying on them. An overdue

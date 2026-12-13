@@ -95,8 +95,10 @@ Source: quality-loop.md, "Results and the repair loop".
 ### Certification evidence
 
 Before and after each run, hash the discovered inputs, HEAD and policy.
-Drift blocks the run. Keep verified test counts by repository, scope and
-test command. An error cannot replace an earlier trusted count. A repeated
+Check file metadata as well as content. Drift blocks the run. One worktree
+shares a lock across caches and report paths. For the same test command,
+retain verified counts across scopes and flag lost case names even when
+the count stays constant. An error cannot replace an earlier trusted count. A repeated
 failure without new evidence requires diagnosis before further edits.
 
 For multi-step tasks, check the goal, acceptance cases and permitted actions

@@ -1,5 +1,7 @@
 # Evaluate the four skills
 
+See the [60 stress cases](stress.md) for the failure matrix and replay commands.
+
 ## Repeatable script checks
 
 Run the same test file against two trusted checkouts. Each command starts
