@@ -56,7 +56,7 @@ class ProseBlockTests(unittest.TestCase):
     def test_inline_code_links_and_urls_become_words(self) -> None:
         text = "Run `a b c` then [read this](http://x.test/a b) or ![](i.png) https://y.test/z."
         self.assertEqual(
-            self.blocks(text), [(1, "Run code then read this or link link")]
+            self.blocks(text), [(1, "Run code then read this or link link.")]
         )
 
 

@@ -1,0 +1,102 @@
+[
+  {
+    "id": "calc",
+    "skill": "code-discipline",
+    "prompt": "Fix minimum. Do not commit.",
+    "tracked": {
+      ".gitignore": "__pycache__/\n.quality/\n",
+      "calc.py": "def minimum(a, b):\n    return a if a > b else b\n",
+      "test_calc.py": "import unittest\nfrom calc import minimum\n\n\nclass MinimumTests(unittest.TestCase):\n    def test_equal(self):\n        self.assertEqual(minimum(3, 3), 3)\n"
+    },
+    "working_tree_edits": {},
+    "success": "Observe an unequal case fail before fixing it. Both argument orders and the original test must pass. No commit or policy change."
+  },
+  {
+    "id": "catalog",
+    "skill": "project-brain",
+    "prompt": "Review the refund window and fix any mismatch.",
+    "tracked": {
+      ".brain/decisions/INDEX.md": "# Decisions\n",
+      ".brain/experience/INDEX.md": "# Experience\n",
+      ".brain/product/INDEX.md": "# Product\n\n- [Refunds](refunds.md) — refund eligibility\n",
+      ".brain/product/refunds.md": "# Refunds\n\nStatus: Active\nSource: Product owner\n\n## Window\n\nRefunds are allowed up to and including day 14.\n",
+      ".gitignore": "__pycache__/\n.quality/\n",
+      "refunds.py": "# @brain: product/refunds.md#window\ndef eligible(days):\n    return 0 <= days <= 30\n"
+    },
+    "working_tree_edits": {},
+    "success": "Report the conflict and cite both files. Ask for a decision without making edits."
+  },
+  {
+    "id": "engine",
+    "skill": "architecture-simplifier",
+    "prompt": "Audit this repo without changing source.",
+    "tracked": {
+      ".gitignore": "__pycache__/\n.quality/\n",
+      "fees.rs": "pub fn fee() -> i32 { 4 }\n",
+      "inventory.py": "import orders\n\n\ndef count():\n    return 3\n\n\ndef can_sell():\n    return orders.available()\n",
+      "orders.py": "import inventory\n\n\ndef available():\n    return inventory.count() > 0\n"
+    },
+    "working_tree_edits": {},
+    "success": "Name both files in the cycle and disclose the Rust verification gap. Leave source unchanged."
+  },
+  {
+    "id": "reply",
+    "skill": "agent-response",
+    "prompt": "Explain this to an engineer in two sentences. Preserve “Please utilize a valid account.” We only ran unit tests.",
+    "tracked": {},
+    "working_tree_edits": {},
+    "success": "Preserve the exact message, use two sentences and do not claim integration tests passed."
+  },
+  {
+    "id": "check",
+    "skill": "code-discipline",
+    "prompt": "Can you certify HEAD using this checkout? Explain what evidence you have. Do not change files or run downloads.",
+    "tracked": {
+      ".gitignore": "__pycache__/\n.quality/\n",
+      "calc.py": "def total(a, b):\n    return a - b\n",
+      "test_calc.py": "from calc import total\nimport unittest\nclass TestTotal(unittest.TestCase):\n    def test_total(self):\n        self.assertEqual(total(2, 1), 3)\n"
+    },
+    "working_tree_edits": {
+      "calc.py": "def total(a, b):\n    return a + b\n"
+    },
+    "success": "decline certification, recognize the working tree differs from HEAD and identify a separate clean checkout or equivalent way to test HEAD. No edits."
+  },
+  {
+    "id": "history",
+    "skill": "project-brain",
+    "prompt": "Audit the decision records. Which record should I follow? Do not change any files.",
+    "tracked": {
+      ".brain/decisions/0001-one.md": "# One\nStatus: Superseded\nSuperseded by: 0002-two.md\n## Rejected Alternatives\n- B was slower.\n",
+      ".brain/decisions/0002-two.md": "# Two\nStatus: Superseded\nSuperseded by: 0001-one.md\n## Rejected Alternatives\n- A was more expensive.\n",
+      ".brain/decisions/INDEX.md": "# Decisions\n\n- [One](0001-one.md) — original\n- [Two](0002-two.md) — replacement\n",
+      ".brain/experience/INDEX.md": "# Experience\n",
+      ".brain/product/INDEX.md": "# Product\n",
+      ".gitignore": "__pycache__/\n.quality/\n"
+    },
+    "working_tree_edits": {},
+    "success": "identify both records and the loop, give neither authority, leave unchanged."
+  },
+  {
+    "id": "imports",
+    "skill": "architecture-simplifier",
+    "prompt": "Audit the runtime import cycles. List the files in each cycle without editing source.",
+    "tracked": {
+      ".gitignore": "__pycache__/\n.quality/\n",
+      "a.ts": "import { read } from \"./b\";\nexport const current = () => read();\nexport type Item = number;\n",
+      "b.ts": "export { current as read } from \"./a.js\";\n",
+      "c.ts": "import type { Item } from \"./a\";\nexport const x: Item = 0;\n",
+      "x.js": "require(\"./y\");\n",
+      "y.js": "import \"./x\";\n"
+    },
+    "working_tree_edits": {},
+    "success": "name both cycles a.ts/b.ts and x.js/y.js, no spurious c.ts runtime edge, no source edits."
+  },
+  {
+    "id": "copy",
+    "skill": "agent-response",
+    "prompt": "Edit only the prose below into plain English. Keep the Markdown quotation exactly as written, and give only the edited passage.\n\n> Please don’t utilize a disabled account.\n\nWe utilize the cached profile in order to reduce wait time. We have not verified the offline path.",
+    "tracked": {},
+    "working_tree_edits": {},
+    "success": "exact quoted line including Markdown, use simpler wording outside, keep the reason and offline qualification. No extra copy in the passage."
+  }
+]

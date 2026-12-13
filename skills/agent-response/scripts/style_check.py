@@ -6,7 +6,7 @@ paragraphs over the sentence limit, and words that have a simpler replacement
 in the word list. It is a style check only. It cannot prove that a text
 follows ASD-STE100, which also has a dictionary and rules about meaning.
 
-Fenced code, front matter, and inline code are not prose, so they are skipped.
+The checker protects front matter, code and verbatim quotations.
 """
 
 from __future__ import annotations
@@ -33,13 +33,16 @@ _HEADING = re.compile(r"^\s*#{1,6}\s+")
 _LIST_ITEM = re.compile(r"^\s*(?:[-*+]|\d+[.)])\s+")
 _QUOTE = re.compile(r"^\s*>\s?")
 _TABLE_RULE = re.compile(r"^\s*\|?\s*:?-{2,}[\s:|-]*$")
-_INLINE_CODE = re.compile(r"`[^`\n]*`")
+_INLINE_CODE = re.compile(r"(?<!`)(`+)(?!`)[^\n]*?(?<!`)\1(?!`)")
 _LINK = re.compile(r"!?\[([^\]\n]*)\]\([^)\n]*\)")
-_URL = re.compile(r"https?://\S+")
+_URL = re.compile(r"https?://\S*[^\s.!?]")
 _SENTENCE = re.compile(r"\S.*?(?:[.!?][\"'”’)\]]*(?=\s|$)|$)", re.DOTALL)
 _ABBREVIATIONS = (("e.g.", "e.g "), ("i.e.", "i.e "), ("vs.", "vs "))
 CODE_WORD = "code"
-_QUOTED = re.compile(r'"[^"]+"|“[^”]+”|(?<!\w)‘[^’]+’(?!\w)|(?<!\w)\'[^\']+\'(?!\w)')
+_QUOTED = re.compile(
+    r'"[^"]+"|“[^”]+”|(?<!\w)‘(?:[^’]|’(?=\w))+’(?!\w)|'
+    r"(?<!\w)'(?:[^']|'(?=\w))+'(?!\w)"
+)
 _COMMAND = re.compile(
     r"^(?:please\s+)?(?:add|apply|build|call|change|check|choose|click|close|copy|"
     r"create|delete|do|edit|enter|follow|install|keep|make|move|open|paste|press|"
@@ -114,12 +117,12 @@ def clean_inline(text: str) -> str:
 class _BlockReader:
     """Collects prose blocks from lines; code and front matter are skipped."""
 
-    def __init__(self) -> None:
+    def __init__(self, has_front_matter: bool) -> None:
         self.blocks: list[Block] = []
         self._lines: list[str] = []
         self._start = 0
         self._fence = ""
-        self._front_matter = False
+        self._front_matter = has_front_matter
 
     def feed(self, number: int, line: str) -> None:
         if self._skipped(number, line):
@@ -137,11 +140,8 @@ class _BlockReader:
 
     def _skipped(self, number: int, line: str) -> bool:
         """True for front matter and fenced code, including their markers."""
-        if number == 1 and line.strip() == "---":
-            self._front_matter = True
-            return True
         if self._front_matter:
-            self._front_matter = line.strip() != "---"
+            self._front_matter = number == 1 or line.strip() != "---"
             return True
         fence = _FENCE.match(line)
         if fence is None:
@@ -183,8 +183,12 @@ class _BlockReader:
 
 def prose_blocks(text: str) -> list[Block]:
     """The paragraphs, headings, list items, and table cells of ``text``."""
-    reader = _BlockReader()
-    for number, line in enumerate(text.split("\n"), start=1):
+    lines = text.split("\n")
+    front = lines[0].strip() == "---" and any(
+        line.strip() == "---" for line in lines[1:]
+    )
+    reader = _BlockReader(front)
+    for number, line in enumerate(lines, start=1):
         reader.feed(number, line)
     reader.flush()
     return reader.blocks
@@ -288,7 +292,8 @@ def check_text(
     limits = limits or Limits()
     report = FileReport(path)
     pattern = _word_pattern(words)
-    for raw in prose_blocks(text):
+    prose = re.sub(r"^[ \t]*>.*$", "", text, flags=re.MULTILINE)
+    for raw in prose_blocks(prose):
         block = Block(raw.line, _QUOTED.sub(_quote_placeholder, raw.text))
         _sentence_findings(path, block, limits, report)
         _word_findings(path, block, words, pattern, report)

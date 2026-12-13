@@ -47,3 +47,22 @@ pair,skill,revision,model,enabled,success,regressions,unrelated_files,tokens,sec
 Report the number of wins, ties and losses by skill. Report median paired
 differences in tokens, elapsed time and unrelated edits separately. A faster
 run that fails a required check still fails the task.
+
+## Reproduce the December 2026 evaluation
+
+[Results and limitations](2026-12-13.md) cover two rounds. The
+[scenario manifest](scenarios.json) includes the eight prompts, starting
+files, local edits and criteria. Keep the criteria hidden from the agent.
+
+1. Create an empty temporary folder for each case and each run.
+2. Write the paths in `tracked` as UTF-8. If there are any, create a Git
+   repository there and commit those files.
+3. Apply `working_tree_edits` after the commit. Leave them unstaged.
+4. Give each agent only its own folder, the prompt and the assigned resources.
+   For an enabled case, supply the named skill and its bundled files.
+   For a control, supply no skill. Keep the work local.
+5. Compare answers with the criteria. Inspect Git state and rerun available
+   tests independently. Keep the outcome even if it contradicts expectations.
+
+The script suite has ten checks per skill. To isolate one, append
+`CodeDiscipline`, `Brain`, `Architecture` or `Response` to the command above.

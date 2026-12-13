@@ -38,7 +38,8 @@ The rules in short:
   [style check](scripts/style_check.py) before you send it.
 
 Preserve requested schemas, exact quotations, code, and other verbatim content.
-Apply the prose style around them; do not rewrite their content.
+Apply the style to the surrounding prose. Keep quoted text exactly as given,
+including contractions, punctuation and Markdown block quotes.
 
 ## Choose the medium
 

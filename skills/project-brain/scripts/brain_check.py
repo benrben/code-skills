@@ -51,15 +51,32 @@ class Finding:
         return f"{self.path}:{self.line}: {kind}: {self.message}"
 
 
+def visible_text(text: str) -> str:
+    """Keep physical lines while hiding Markdown examples and comments."""
+    lines = []
+    fence = ""
+    for line in text.splitlines():
+        marker = FENCE.match(line)
+        if marker:
+            if not fence:
+                fence = marker.group(1)
+            elif marker.group(1) == fence:
+                fence = ""
+        lines.append("" if marker or fence else line)
+    return re.sub(
+        r"<!--.*?-->",
+        lambda m: "\n" * m.group().count("\n"),
+        "\n".join(lines),
+        flags=re.DOTALL,
+    )
+
+
 def heading_anchors(text: str) -> set[str]:
     """The anchors GitHub gives the headings of a Markdown text."""
     anchors: set[str] = set()
     seen: dict[str, int] = {}
-    fenced = False
-    for line in text.splitlines():
-        if FENCE.match(line):
-            fenced = not fenced
-        match = None if fenced else HEADING.match(line)
+    for line in visible_text(text).splitlines():
+        match = HEADING.match(line)
         if match is None:
             continue
         slug = re.sub(r"[^\w\- ]", "", match.group(1).lower()).replace(" ", "-")
@@ -70,8 +87,8 @@ def heading_anchors(text: str) -> set[str]:
 
 
 def status_of(text: str) -> str | None:
-    match = STATUS.search(text)
-    return match.group(1).rstrip(".") if match else None
+    statuses = STATUS.findall(visible_text(text))
+    return statuses[0].rstrip(".") if len(statuses) == 1 else None
 
 
 def is_inside(base: Path, path: Path) -> bool:
@@ -88,7 +105,7 @@ def target_problem(brain: Path, target: str) -> str | None:
     if relative.split("/", 1)[0] not in FOLDERS:
         return f"is outside {', '.join(f + '/' for f in FOLDERS)}"
     path = brain / relative
-    if not is_inside(brain, path) or not path.is_file():
+    if ".." in Path(relative).parts or not is_inside(brain, path) or not path.is_file():
         return "does not exist"
     text = path.read_text(encoding="utf-8", errors="replace")
     status = status_of(text)
@@ -176,22 +193,34 @@ def lifecycle_findings(path: Path, label: str, text: str) -> list[Finding]:
         return [Finding(label, 1, f"{found}; use {', '.join(STATUSES)}")]
     if status != "Superseded":
         return []
-    match = SUPERSEDED_BY.search(text)
-    if match and (path.parent / match.group(1)).is_file():
-        return []
+    return successor_findings(path, label, text)
+
+
+def successor_findings(path: Path, label: str, text: str) -> list[Finding]:
+    folder = path.parent.resolve()
+    seen = {path.resolve()}
+    while True:
+        match = SUPERSEDED_BY.search(visible_text(text))
+        if not match:
+            break
+        target = (folder / match.group(1)).resolve()
+        if target.parent != folder or target.suffix != ".md" or not target.is_file():
+            break
+        if target in seen:
+            return [Finding(label, 1, f"has a supersession cycle at {target.name}")]
+        seen.add(target)
+        text = target.read_text(encoding="utf-8", errors="replace")
+        status = status_of(text)
+        if status == "Active":
+            return []
+        if status != "Superseded":
+            return [Finding(label, 1, f"successor {target.name} is not Active")]
     return [Finding(label, 1, "is Superseded without a Superseded by: file")]
 
 
 def decision_findings(text: str, label: str) -> list[Finding]:
-    visible = re.sub(r"<!--.*?-->", "", text, flags=re.DOTALL)
     section = 0
-    fenced = False
-    for number, line in enumerate(visible.splitlines(), 1):
-        if FENCE.match(line):
-            fenced = not fenced
-            continue
-        if fenced:
-            continue
+    for number, line in enumerate(visible_text(text).splitlines(), 1):
         if line.strip() == ADR_SECTION:
             section = number
         elif section and re.match(r"^#{1,2}\s", line):
@@ -205,7 +234,7 @@ def decision_findings(text: str, label: str) -> list[Finding]:
 
 def review_findings(text: str, label: str) -> list[Finding]:
     """A review date prompts a source check. It never invalidates a contract."""
-    match = re.search(r"^Review by:[ \t]*(.*)$", text, re.MULTILINE)
+    match = re.search(r"^Review by:[ \t]*(.*)$", visible_text(text), re.MULTILINE)
     if not match or status_of(text) != "Active":
         return []
     line = text.count("\n", 0, match.start()) + 1
@@ -220,10 +249,13 @@ def review_findings(text: str, label: str) -> list[Finding]:
 
 def experience_findings(root: Path, text: str, label: str) -> list[Finding]:
     lines = text.rstrip().splitlines()
+    visible = visible_text(text).splitlines()
     findings = [
         Finding(label, 1, f"has no {name} line")
         for name in EXPERIENCE_LABELS
-        if not any(line.startswith(name) for line in lines)
+        if not any(
+            line.startswith(name) and line[len(name) :].strip() for line in visible
+        )
     ]
     if len(lines) > EXPERIENCE_MAX_LINES:
         message = f"has {len(lines)} lines; the limit is {EXPERIENCE_MAX_LINES}"

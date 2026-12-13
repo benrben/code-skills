@@ -149,7 +149,7 @@ def _recommendations(
                 "severity": "high",
                 "principle": "ADP",
                 "where": ", ".join(group),
-                "metric": "Circular Python imports within a module",
+                "metric": "Circular imports within a module",
                 "suggestion": "Trace these imports and move the shared dependency out of the cycle.",
             }
         )

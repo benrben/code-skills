@@ -320,7 +320,7 @@ def file_cycle_cut(idx: int, group: tuple[str, ...], owner: str) -> dict[str, ob
         "scoreGain": min(40, 12 + len(group) * 2),
         "delta": {"cycles": -1},
         "title": "Circular imports in " + ", ".join(group),
-        "stat": f"{len(group)} Python files in {owner}",
+        "stat": f"{len(group)} files in {owner}",
         "risk": "Med risk",
         "nodes": [owner],
         "diagram": "files",

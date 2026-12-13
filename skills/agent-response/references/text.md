@@ -162,7 +162,8 @@ use a 20-word limit. The checker guesses from the opening verb. It can miss
 commands or flag descriptions. Use `--instruction-words N` to tune that limit
 or `--max-words 20` for a whole procedure. The lower limit applies.
 
-The checker skips front matter and fenced code. It counts inline code and
+The checker skips closed front matter, Markdown block quotes and fenced code.
+It counts inline code and
 paired quotations as one word each. Check technical terms and quoted material
 by eye. Keep the original when a suggestion changes the meaning.
 

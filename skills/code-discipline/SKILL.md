@@ -180,7 +180,10 @@ adapted from Robert C. Martin's [ub-mode](https://github.com/unclebob/ub-mode)
    [full ship report](references/quality-loop.md#the-ship-report) without
    check flags. Use `--local-changes` for an existing change,
    whole-repository scope for a new project or audit, or `--commit [REF]` for
-   a requested commit. For implementation tasks, repair and repeat until
+   a requested commit. Verify the requested commit in a clean checkout at
+   that revision. Never discard someone else's work to prepare it.
+
+   For implementation tasks, repair and repeat until
    the runner exits `0` with `QUALITY_LOOP=PASS`. Run in the foreground.
    Capture that command's
    actual exit code; a pipe to `tee` can hide failure. Any later edit

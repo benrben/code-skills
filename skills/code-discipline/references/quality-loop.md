@@ -153,6 +153,12 @@ a runtime, a dependency cache, a tool, or a network connection.
 - `--commit [REF]` selects a committed diff; omitted `REF` means `HEAD`.
 - Omitting both selects the whole repository.
 
+Commit checks read files from disk. The requested revision must resolve to
+the commit at HEAD. The runner stops with exit 2 if tracked files differ or
+if it finds untracked source files. Ignored build output is outside this
+check. Use a separate clean worktree for a historical commit. Use
+`--local-changes` only when you intend to judge the current edits.
+
 Incremental scope limits every gate to the change:
 
 - added lines for shortcuts, comments, coverage, and duplication;

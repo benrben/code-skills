@@ -91,9 +91,11 @@ Run these five steps in order for an existing codebase:
 ## Honest limits
 
 Python imports use the standard syntax tree. The analyzer checks cycles
-between modules and between files inside each Python module. Dynamic imports
-and runtime paths can escape detection. JavaScript, TypeScript and Go use
-pattern matching at module level. Verify aliases and any unusual imports.
+between modules and between files inside each Python module. JavaScript and
+TypeScript use pattern matching for relative imports, re-exports and
+`require` calls. The analyzer resolves file extensions and directory indexes.
+Go analysis works at module level. Verify aliases, dynamic imports and
+runtime paths by hand.
 
 The analyzer script measures import cycles, fan-in, fan-out, instability,
 thin pass-through files, folder layout, and git change coupling. It cannot

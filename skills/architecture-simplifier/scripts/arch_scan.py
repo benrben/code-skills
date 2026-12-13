@@ -8,14 +8,14 @@ import re
 from collections import Counter
 from collections.abc import Iterable
 
-from arch_imports import PythonImports, python_index
+from arch_imports import SCRIPT_SUFFIXES, PythonImports, python_index, script_imports
 
 OTHER_SOURCE = frozenset(
     ".rs .java .kt .kts .swift .cs .php .rb .c .cpp .cc .cxx .h .hpp .scala .dart "
-    ".lua .ex .exs .clj .vue .svelte .cjs .mts .cts .m .mm .jl .zig .hs .fs .r".split()
+    ".lua .ex .exs .clj .vue .svelte .m .mm .jl .zig .hs .fs .r".split()
 )
 
-SOURCE_EXTS = frozenset({".py", ".js", ".jsx", ".ts", ".tsx", ".mjs", ".go"})
+SOURCE_EXTS = frozenset({".py", ".go", *SCRIPT_SUFFIXES})
 SKIP_DIRS = frozenset(
     ".git .venv venv node_modules __pycache__ dist build .agents .claude "
     ".quality .mypy_cache .ruff_cache tests test spec __tests__ vendor".split()
@@ -94,10 +94,17 @@ def scan_repository(root: pathlib.Path, src_subdir: str = "") -> ScanResult:
     )
     raw_paths = [p for p in candidates if p.suffix.lower() in SOURCE_EXTS]
     index = python_index(base, raw_paths)
+    scripts = {
+        p.relative_to(base).as_posix()
+        for p in raw_paths
+        if p.suffix.lower() in SCRIPT_SUFFIXES
+    }
     module_names = sorted({_module_for(base, p) for p in raw_paths})
     module_set = set(module_names)
 
-    files = tuple(_analyze_file(base, path, module_set, index) for path in raw_paths)
+    files = tuple(
+        _analyze_file(base, path, module_set, index, scripts) for path in raw_paths
+    )
     smells = tuple(_find_folder_smells(base, raw_paths))
     return ScanResult(
         source_root=rel_base,
@@ -168,18 +175,25 @@ def _module_for(base: pathlib.Path, path: pathlib.Path) -> str:
 
 
 def _analyze_file(
-    base: pathlib.Path, path: pathlib.Path, module_set: set[str], index: dict[str, str]
+    base: pathlib.Path,
+    path: pathlib.Path,
+    module_set: set[str],
+    index: dict[str, str],
+    scripts: set[str],
 ) -> SourceFile:
     text = path.read_text(encoding="utf-8", errors="replace")
     rel = path.relative_to(base).as_posix()
     mod = _module_for(base, path)
-    reader = PythonImports(rel, base.name, index)
     ext = path.suffix.lower()
+    failed = False
     if ext == ".py":
+        reader = PythonImports(rel, base.name, index)
         reader.read(text)
-        targets = reader.targets
+        targets, files, failed = reader.targets, reader.files, reader.failed
+    elif ext == ".go":
+        targets, files = _go_imports(text), set()
     else:
-        targets = _go_imports(text) if ext == ".go" else JS_IMPORT_RE.findall(text)
+        targets, files = script_imports(text, rel, scripts)
     imports, deep_targets = _extract_module_imports(targets, mod, module_set)
     code_lines, forward_lines = _count_lines(text)
     classes, abstracts, flag_names = _count_design_signals(text)
@@ -195,8 +209,8 @@ def _analyze_file(
         abstracts=abstracts,
         flag_funcs=len(flag_names),
         flag_func_names=tuple(flag_names),
-        file_imports=tuple(sorted(reader.files - {rel})),
-        parse_error=reader.failed,
+        file_imports=tuple(sorted(files - {rel})),
+        parse_error=failed,
     )
 
 

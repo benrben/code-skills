@@ -39,12 +39,16 @@ Use the [templates](references/templates.md). Every file follows one.
 
 ## 2. Lifecycle
 
-Every file has a status line near the top: `Status: Active`,
+Each record has exactly one status line near the top: `Status: Active`,
 `Status: Superseded`, or `Status: Deprecated`.
 
 - **Active:** current. Follow it.
 - **Superseded:** replaced. Add `Superseded by: <file>`, and follow that file.
 - **Deprecated:** no longer applies, and nothing replaces it.
+
+Follow each replacement within the same folder until you reach an Active
+record. A loop, a missing file or a Deprecated endpoint breaks the chain.
+Status lines inside examples and HTML comments do not count.
 
 A pointer must target an Active file. Delete Deprecated `experience/`
 entries at the next consolidation; git keeps the history.
@@ -151,7 +155,7 @@ It exits 1 on an error and prints `BRAIN_ITEMS=n` and `BRAIN_WARNINGS=n`.
 | A file with no valid status, or Superseded with no existing `Superseded by:` file | An `Applies to:` path that no longer exists |
 | A file missing from its `INDEX.md`, or an index link to a missing file | A Deprecated `experience/` entry: delete it |
 | A missing or empty `## Rejected Alternatives` section | An overdue or malformed review date on an Active product file |
-| An `experience/` entry over 15 lines, or without its three labels | |
+| An `experience/` entry over 15 lines, or with a missing or empty field | |
 
 Add the check to the project's own check commands and CI, so it runs on
 every change. The script is one file with no dependencies; a project can

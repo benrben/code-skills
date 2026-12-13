@@ -1,8 +1,10 @@
-"""Resolve static Python imports against source files without importing the project."""
+"""Resolve static imports against source files without importing the project."""
 
 from __future__ import annotations
 
 import ast
+import posixpath
+import re
 from pathlib import Path
 
 
@@ -70,3 +72,44 @@ class PythonImports(ast.NodeVisitor):
             member = f"{module}.{alias.name}".lstrip(".")
             if not node.module or member.removeprefix(self.package + ".") in self.index:
                 self._record(member)
+
+
+SCRIPT_SUFFIXES = (".js", ".jsx", ".ts", ".tsx", ".mjs", ".cjs", ".mts", ".cts")
+_SCRIPT_SYNTAX = re.compile(
+    r"""//[^\n]*|/\*.*?\*/"""
+    r"""|"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|`(?:\\.|[^`\\])*`"""
+    r"""|(?:\b(?:import|export)\s+(?!type\b)(?:[^;'"]*?\bfrom\s*)?"""
+    r"""|\brequire\s*\(\s*)['"](?P<path>[^'"\n]+)['"]""",
+    re.DOTALL,
+)
+
+
+def _resolve_script(source: str, target: str, paths: set[str]) -> str | None:
+    if not target.startswith(("./", "../")):
+        return None
+    path = posixpath.normpath(posixpath.join(posixpath.dirname(source), target))
+    if path in paths:
+        return path
+    stem, ext = posixpath.splitext(path)
+    candidates = [path + suffix for suffix in SCRIPT_SUFFIXES]
+    candidates.extend(f"{path}/index{suffix}" for suffix in SCRIPT_SUFFIXES)
+    if ext in (".js", ".mjs", ".cjs"):
+        candidates.extend(stem + suffix for suffix in (".ts", ".tsx", ".mts", ".cts"))
+    return next((name for name in candidates if name in paths), None)
+
+
+def script_imports(text: str, rel: str, paths: set[str]) -> tuple[list[str], set[str]]:
+    """Skip comments and strings. Keep unresolved imports as module-level leads."""
+    targets = []
+    files = set()
+    for match in _SCRIPT_SYNTAX.finditer(text):
+        target = match.group("path")
+        if target is None:
+            continue
+        resolved = _resolve_script(rel, target, paths)
+        if resolved:
+            files.add(resolved)
+            targets.append(resolved.rsplit(".", 1)[0] if "/" in resolved else "root")
+        else:
+            targets.append(target)
+    return targets, files

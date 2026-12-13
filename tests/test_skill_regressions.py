@@ -45,7 +45,7 @@ class Project(unittest.TestCase):
         subprocess.run(["git", *args], cwd=self.root, capture_output=True, check=True)
 
 
-class GitPaths(Project):
+class CodeDiscipline(Project):
     def setUp(self):
         super().setUp()
         self.git("init", "-q")
@@ -87,6 +87,47 @@ class GitPaths(Project):
         self.write(name, "x = 0\n")
         self.assertEqual(diff_scope.local_changes(self.root).paths, (name,))
 
+    def test_checkout_must_match_requested_commit(self):
+        self.write(self.name, "x = 4\n")
+        self.git("commit", "-qam", "other revision")
+        with self.assertRaisesRegex(ValueError, "HEAD"):
+            diff_scope.commit_changes(self.root, "HEAD^")
+
+    def test_uncommitted_changes_cannot_certify_head(self):
+        self.write(self.name, "x = 4\n")
+        with self.assertRaisesRegex(ValueError, "tracked"):
+            diff_scope.commit_changes(self.root)
+        self.assertTrue(diff_scope.local_changes(self.root).includes(self.name))
+
+    def test_staged_changes_cannot_certify_head(self):
+        self.write(self.name, "x = 4\n")
+        self.git("add", ".")
+        with self.assertRaisesRegex(ValueError, "tracked"):
+            diff_scope.commit_changes(self.root)
+
+    def test_untracked_source_changes_commit_evidence(self):
+        self.write("new_test.py", "assert False\n")
+        with self.assertRaisesRegex(ValueError, "untracked"):
+            diff_scope.commit_changes(self.root)
+
+    def test_annotated_tag_resolves_to_head(self):
+        self.git("tag", "-a", "release", "-m", "First build")
+        self.assertEqual(
+            diff_scope.commit_changes(self.root, "release"),
+            diff_scope.commit_changes(self.root),
+        )
+
+    def test_non_commit_reference_is_rejected(self):
+        with self.assertRaisesRegex(ValueError, "commit"):
+            diff_scope.commit_changes(self.root, "HEAD^{tree}")
+
+    def test_ignored_build_outputs_do_not_invalidate_commit(self):
+        self.write(".gitignore", "out/\n")
+        self.git("add", ".")
+        self.git("commit", "-qm", "ignore generated outputs")
+        self.write("out/generated.py", "generated = True\n")
+        self.assertEqual(diff_scope.commit_changes(self.root).paths, (".gitignore",))
+
 
 class Brain(Project):
     def test_empty_sections_are_errors(self):
@@ -112,6 +153,51 @@ class Brain(Project):
             )
             self.assertEqual(len(findings), count)
             self.assertTrue(all(item.warning for item in findings))
+
+    def lifecycle(self, links):
+        for name, value in links.items():
+            text = (
+                "Status: Superseded\nSuperseded by: " + value
+                if value
+                else "Status: Active"
+            )
+            self.write("decisions/" + name, text)
+        path = self.root / "decisions" / "one.md"
+        return brain_check.lifecycle_findings(path, path.name, path.read_text())
+
+    def test_self_reference_is_rejected(self):
+        self.assertTrue(self.lifecycle({"one.md": "one.md"}))
+
+    def test_indirect_cycle_is_rejected(self):
+        self.assertTrue(
+            self.lifecycle(
+                {"one.md": "two.md", "two.md": "three.md", "three.md": "one.md"}
+            )
+        )
+
+    def test_chain_can_reach_an_active_successor(self):
+        self.assertFalse(
+            self.lifecycle(
+                {"one.md": "[next](two.md)", "two.md": "three.md", "three.md": None}
+            )
+        )
+
+    def test_successor_stays_in_its_own_collection(self):
+        self.write("unrelated.md", "Status: Active")
+        self.assertTrue(self.lifecycle({"one.md": "../unrelated.md"}))
+
+    def test_status_inside_an_example_has_no_authority(self):
+        text = "```md\nStatus: Active\n```\nStatus: Deprecated"
+        self.assertEqual(brain_check.status_of(text), "Deprecated")
+
+    def test_conflicting_statuses_have_no_authority(self):
+        self.assertIsNone(brain_check.status_of("Status: Active\nStatus: Deprecated"))
+
+    def test_missing_guardrail_text_is_an_error(self):
+        text = "Status: Active\n**Trigger:** bug\n**What Broke:** test\n**Rule:**  \n"
+        findings = brain_check.experience_findings(self.root, text, "lesson.md")
+        self.assertEqual(len(findings), 1)
+        self.assertIn("Rule", findings[0].message)
 
 
 class Architecture(Project):
@@ -208,6 +294,19 @@ class Architecture(Project):
         self.assertIn("b.py", data["coverage"]["parseErrors"])
         self.assertEqual(data["coverage"]["unsupported"], {".rs": 1})
 
+    def test_local_script_imports_resolve_without_type_or_comment_edges(self):
+        self.write("app.ts", 'import { start } from "./lib";\n')
+        self.write(
+            "lib/index.ts", 'import type { App } from "../app";\n// import "../app";\n'
+        )
+        self.write("lib/other.ts", "const note = \"require(\\'../app\\')\";\n")
+        self.assertEqual(self.report()["metrics"]["cycles"]["now"], 0)
+        self.write("lib/index.ts", 'export { entry } from "../app.js";\n')
+        self.assertEqual(self.report()["metrics"]["cycles"]["now"], 1)
+        self.write("left.js", 'require("./right");\n')
+        self.write("right.js", 'import "./left";\n')
+        self.assertEqual(self.report()["metrics"]["cycles"]["now"], 2)
+
 
 class Response(unittest.TestCase):
     def test_instruction_limit_and_explanation_are_distinct(self):
@@ -231,6 +330,38 @@ class Response(unittest.TestCase):
         result = style_check.check_text("-", "Please open it. It is ready.", {}, limits)
         self.assertEqual(len(result.findings), 1)
         self.assertIn("limit 2", result.findings[0].message)
+
+    def flagged(self, text):
+        report = style_check.check_text("note", text, {"utilize": "use"})
+        return [item.line for item in report.findings]
+
+    def test_block_quotes_are_verbatim(self):
+        self.assertEqual(
+            self.flagged("> Please utilize this.\n> utilize\n\nWe utilize it."), [4]
+        )
+
+    def test_contraction_in_quoted_text(self):
+        self.assertEqual(
+            self.flagged("She said ‘don’t utilize it.’ We utilize it."), [1]
+        )
+
+    def test_apostrophes_in_normal_prose(self):
+        self.assertEqual(self.flagged("Don't utilize what isn't needed."), [1])
+
+    def test_markdown_rule_does_not_hide_a_document(self):
+        self.assertEqual(self.flagged("---\n\nPlease utilize this."), [3])
+
+    def test_inline_code_with_backticks(self):
+        self.assertEqual(
+            self.flagged("Use ``a `utilize` token``.\nThen utilize it."), [2]
+        )
+
+    def test_command_after_a_quote_keeps_its_limit(self):
+        self.assertEqual(self.flagged('He said "ok."\nRun' + " word" * 20 + "."), [2])
+
+    def test_url_at_end_does_not_join_two_sentences(self):
+        first = "We" + " word" * 15 + " https://example.org."
+        self.assertEqual(self.flagged(first + " We" + " word" * 12 + "."), [])
 
 
 if __name__ == "__main__":

@@ -20,6 +20,8 @@ import subprocess
 from collections.abc import Iterable, Mapping
 from pathlib import Path
 
+from source_files import SOURCE_EXTENSIONS
+
 REPOSITORY = "repository"
 LOCAL_CHANGES = "local_changes"
 COMMIT = "commit"
@@ -164,11 +166,30 @@ def local_changes(root: Path) -> ChangeSet:
     return dataclasses.replace(changes, files=files)
 
 
+def _verify_checkout(root: Path, revision: str) -> None:
+    """A commit diff and the files being measured must describe the same code."""
+    if revision != _revision(root, "HEAD"):
+        raise ValueError(
+            "Requested commit differs from HEAD. Use a clean worktree at that commit."
+        )
+    if _git(root, ["diff", "--name-only", "-z", revision, "--"]):
+        raise ValueError(
+            "The checkout has tracked changes. Use --local-changes or a clean worktree."
+        )
+    names = _git(root, ["ls-files", "--others", "--exclude-standard", "-z"])
+    for name in names.split("\0"):
+        if Path(name).suffix.lower() in SOURCE_EXTENSIONS:
+            raise ValueError(
+                f"Found untracked source {name!r}. Use --local-changes or a clean worktree."
+            )
+
+
 def commit_changes(root: Path, reference: str = "HEAD") -> ChangeSet:
     """The changes introduced by one commit compared with its first parent."""
-    revision = _revision(root, reference)
+    revision = _revision(root, reference + "^{commit}")
     if revision is None:
         raise ValueError(f"Git commit does not exist: {reference}")
+    _verify_checkout(root, revision)
     parent = _revision(root, f"{revision}^1")
     diff = _git(
         root,
