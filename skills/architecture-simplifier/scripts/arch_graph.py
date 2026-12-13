@@ -14,6 +14,7 @@ from arch_issues import AnalysisFindings, build_all_issues
 from arch_layout import (
     MAX_GRAPH_NODES,
     build_reuse_items,
+    bulk,
     degrees,
     file_count,
     instability_map,
@@ -312,11 +313,7 @@ def _detect_god_modules(scan: ScanResult) -> set[str]:
     total = len(scan.files)
     if len(scan.modules) < 3 or total < 50:
         return set()
-    return {
-        mod
-        for mod in scan.modules
-        if file_count(scan, mod) >= 50 and (file_count(scan, mod) / total) > 0.5
-    }
+    return {mod for mod in scan.modules if bulk(scan, mod)}
 
 
 def _detect_grab_bags(scan: ScanResult, edges: list[tuple[str, str]]) -> set[str]:

@@ -5,7 +5,7 @@ from __future__ import annotations
 from collections import defaultdict
 
 from arch_issues import AnalysisFindings
-from arch_layout import degrees, file_count, rank_cycle_back_edges
+from arch_layout import bulk, degrees, file_count, rank_cycle_back_edges
 from arch_scan import FolderSmell, ScanResult
 
 
@@ -113,9 +113,9 @@ def _wrapper_cut(idx: int, names: list[str]) -> dict[str, object]:
 
 
 def _god_cut(idx: int, scan: ScanResult, mod: str) -> dict[str, object]:
-    count = file_count(scan, mod)
+    path, count = bulk(scan, mod) or (mod, file_count(scan, mod))
     pct = int(round((count / max(len(scan.files), 1)) * 100))
-    sub = f"{scan.source_root}/{mod}" if scan.source_root != "." else mod
+    sub = f"{scan.source_root}/{path}" if scan.source_root != "." else path
     return {
         "id": f"C{idx}",
         "selected": False,
@@ -124,7 +124,7 @@ def _god_cut(idx: int, scan: ScanResult, mod: str) -> dict[str, object]:
         "principle": "SRP · Slices",
         "scoreGain": 12,
         "delta": {},
-        "title": f"Audit & split dominant module {mod}/",
+        "title": f"Audit & split dominant module {path}/",
         "stat": f"{count} files ({pct}% of codebase)",
         "risk": "Med risk",
         "nodes": [mod],

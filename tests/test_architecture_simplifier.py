@@ -97,6 +97,51 @@ class ScanTests(unittest.TestCase):
             )
 
 
+class DominantFolderTests(unittest.TestCase):
+    def _cuts(self, files: dict[str, str]) -> list[dict[str, object]]:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            for name, text in files.items():
+                _write(root, name, text)
+            _write(root, "tools/t.py", "x = 1\n")
+            _write(root, "docs/d.py", "x = 1\n")
+            scan = arch_scan.scan_repository(root)
+            report = arch_graph.build_report_data(root, scan, use_git=False)
+            cuts = report["cuts"]
+            assert isinstance(cuts, list)
+            return [c for c in cuts if c["action"] == "Split Monolith"]
+
+    def test_independent_small_parts_are_not_a_monolith(self) -> None:
+        files = {
+            f"kits/{part}/f{idx}.py": "x = 1\n"
+            for part in ("a", "b", "c")
+            for idx in range(20)
+        }
+        self.assertEqual(self._cuts(files), [])
+
+    def test_names_the_part_that_holds_the_bulk(self) -> None:
+        files = {f"kits/big/scripts/f{idx}.py": "x = 1\n" for idx in range(55)}
+        files.update({f"kits/small/f{idx}.py": "x = 1\n" for idx in range(5)})
+        (cut,) = self._cuts(files)
+        self.assertEqual(
+            cut["title"], "Audit & split dominant module kits/big/scripts/"
+        )
+        self.assertEqual(cut["stat"], "55 files (89% of codebase)")
+        self.assertEqual(cut["nodes"], ["kits"])
+        self.assertIn("--src kits/big/scripts ", str(cut["fence"]))
+
+    def test_linked_parts_stay_one_monolith(self) -> None:
+        files = {
+            f"kits/{part}/f{idx}.py": "x = 1\n"
+            for part in ("a", "b", "c")
+            for idx in range(20)
+        }
+        files["kits/a/f0.py"] = "import kits.b.f1\n"
+        (cut,) = self._cuts(files)
+        self.assertEqual(cut["title"], "Audit & split dominant module kits/")
+        self.assertEqual(cut["stat"], "60 files (97% of codebase)")
+
+
 class GraphAndCouplingTests(unittest.TestCase):
     def test_tarjan_cycles_wrappers_bags_and_score(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:

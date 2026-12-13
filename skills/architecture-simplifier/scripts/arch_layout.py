@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from collections import defaultdict
 
-from arch_scan import GRAB_BAG_NAMES, ScanResult
+from arch_scan import GRAB_BAG_NAMES, ScanResult, SourceFile
 
 MAX_GRAPH_NODES = 9
 
@@ -48,6 +48,43 @@ def rank_cycle_back_edges(
 
 def file_count(scan: ScanResult, module: str) -> int:
     return sum(1 for item in scan.files if item.module == module)
+
+
+BULK_FILES = 50
+BULK_SHARE = 0.5
+
+
+def _parts(members: list[SourceFile], depth: int) -> dict[str, list[SourceFile]]:
+    """Group files by the folder at this depth; files that sit above it share the empty key."""
+    parts: dict[str, list[SourceFile]] = defaultdict(list)
+    for item in members:
+        names = item.rel_path.split("/")
+        parts[names[depth] if len(names) > depth + 1 else ""].append(item)
+    return parts
+
+
+def _linked(parts: dict[str, list[SourceFile]]) -> bool:
+    owner = {item.rel_path: name for name, items in parts.items() for item in items}
+    return any(
+        owner.get(target, name) != name
+        for name, items in parts.items()
+        for item in items
+        for target in item.file_imports
+    )
+
+
+def bulk(scan: ScanResult, module: str) -> tuple[str, int] | None:
+    """Find the folder that holds a dominant module's bulk; independent small parts give None."""
+    total = len(scan.files)
+    members = [item for item in scan.files if item.module == module]
+    path = module
+    while len(members) >= BULK_FILES and len(members) / total > BULK_SHARE:
+        parts = _parts(members, path.count("/") + 1)
+        if "" in parts or _linked(parts):
+            return path, len(members)
+        name, members = max(parts.items(), key=lambda part: len(part[1]))
+        path = f"{path}/{name}"
+    return None
 
 
 def layout_current(

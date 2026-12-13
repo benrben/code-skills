@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import dataclasses
 
-from arch_layout import degrees, file_count, rank_cycle_back_edges
+from arch_layout import bulk, degrees, file_count, rank_cycle_back_edges
 from arch_scan import ScanResult, SourceFile
 
 MAX_FILE_ISSUES = 30
@@ -81,14 +81,14 @@ def _add_module_issues(items: list[dict[str, str]], findings: AnalysisFindings) 
     scan = findings.scan
     in_deg, out_deg = degrees(findings.edges)
     for mod in sorted(findings.god_mods):
-        count = file_count(scan, mod)
-        sub = f"{scan.source_root}/{mod}" if scan.source_root != "." else mod
+        path, count = bulk(scan, mod) or (mod, file_count(scan, mod))
+        sub = f"{scan.source_root}/{path}" if scan.source_root != "." else path
         items.append(
             _issue(
                 "Monolith",
                 "high",
                 "SRP",
-                f"{mod}/",
+                f"{path}/",
                 f"{count} files ({round(count * 100 / max(len(scan.files), 1))}%)",
                 f"Run arch_analyze.py --src {sub} and split by top-level feature domain.",
             )
