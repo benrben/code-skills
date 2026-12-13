@@ -3,7 +3,7 @@
 Status: Active
 Applies to: skills/project-brain/
 Source: skills/project-brain/SKILL.md
-Source SHA256: 8260bd7912e7d5fb09168ed823700160666b3b9f2c466bab7df3c7488e230afa
+Source SHA256: 3550651064745f2b33abf0b2efe7e6e01a77ae122f1e13eb5a8ebf0baf5702f3
 Decision: [0002](../decisions/0002-project-brain.md)
 
 ## Personas
@@ -45,6 +45,25 @@ invariant, or a rejected major alternative. It writes after the user approves.
 
 ## Contracts
 
+### Citation checks
+
+`check_handoff.py` checks inline path and locator pairs in standalone notes.
+Require two distinct sources by default. Check repository containment,
+line bounds or literal presence and the requested word limit. The author
+must still inspect whether each source supports its claim.
+
+Count hard links to the same source once. Trace the proposed test through
+early returns. Distinguish unavailable actions from pending decisions.
+
+For ordered choices, verify the complete eligible set after each state
+change. Preserve the outcome of every requested branch after trimming.
+
+### Requested handoffs
+
+A handoff uses the requested destination and word limit. Verify the cited
+locators, evidence, open decisions and conditions for review. A request for
+a standalone note leaves approved memory unchanged.
+
 ### Brain check output
 
 `scripts/brain_check.py --root <repo>` prints one finding per line and ends
@@ -75,3 +94,10 @@ The path starts at `.brain/`.
 ### A clean brain
 
 Given this repository, when the brain check runs, then it exits 0.
+
+### Time-dependent handoffs
+
+Compare offset-aware instants and distinguish UTC days from local dates.
+Confirm the actual cutoff and persisted state before predicting a retry.
+Check citations against the supplied source directory and trace shared cleanup.
+For a serial daily guard, simulate the saved day after success and write failure.

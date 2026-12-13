@@ -80,6 +80,23 @@ Source: README.md, "Default limits".
 
 ## Contracts
 
+### Failure after success
+
+Verify a secondary failure against a successful control. Preserve the
+primary outcome unless the contract requires rollback. Assert the separate
+warning and test a real primary failure.
+
+Required publication can fail after computation. For shared work, verify
+failure propagation to waiters, release before callbacks and immediate retry.
+Bound waits on both revisions. Verify that failed writes preserve prior
+values and accounting.
+
+### Browser focus
+
+For focus and scrolling regressions, verify the active element's position
+relative to its visible owner. Exercise keyboard and pointer input. Check
+the surrounding layout as well as the reported symptom.
+
 ### Command output
 
 Every run prints each gate, a `To fix` list, the next command,
@@ -130,3 +147,8 @@ Given an enabled gate fails, when the agent can act, then it keeps repairing.
 It hands off only after a full run exits 0 with `QUALITY_LOOP=PASS`, or it
 reports BLOCKED with the exact missing dependency. Source: SKILL.md, steps 6
 to 9.
+
+### Boundary evidence
+
+Test threshold neighbors and state across failure and retry. For skill
+comparisons, seal inputs and score fresh pairs separately from replays.

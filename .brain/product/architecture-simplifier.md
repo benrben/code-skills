@@ -62,6 +62,17 @@ A detector flags a problem only when two signals agree. Source: commits
 
 ## Contracts
 
+### Direct Python imports
+
+For a scoped file graph, `scripts/arch_direct.py --root <repo> --src <dir>`
+reports local imports, edge count, incoming counts and cyclic components.
+It uses repository-relative paths and prefers explicit submodules over
+implicit package loads. This view leaves the normal audit unchanged.
+
+Evaluate compound boolean guards when the runtime result is certain.
+Keep both possibilities for unknown conditions. For migrations, verify
+edge changes and cross-check path counts independently.
+
 ### Analyzer command
 
 `scripts/arch_analyze.py --root <repo>` takes `--src <dir>`, `--html <path>`,
@@ -77,3 +88,10 @@ parts. Show the current map and selection preview, current heuristic score,
 ranked cuts and reuse quadrant. A rescan measures the actual impact.
 Missing history yields unknown coupling. Unresolved local imports make the
 scan partial. Source: SKILL.md, steps 1 to 5.
+
+### Scoped graph output
+
+Use the requested path base on both passes. Check closed keys and original
+file or edge membership against the scan. Verify transformed graphs and
+ordering independently.
+Exclude self-reachability from distinct pairs, even through cycles.

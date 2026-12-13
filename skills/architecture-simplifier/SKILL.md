@@ -5,9 +5,79 @@ description: Audit a codebase or review a design plan to cut accidental complexi
 
 # Architecture simplifier
 
+## Evidence and disputed results
+
+For each material claim, retain a compact record of the source path,
+revision or digest, input and observed result in your check output.
+Use a reproducible probe or source locator. Invalidate the record when
+any dependency changes. Keep these records outside the deliverable.
+
+Check the requested format, actual behavior and the reader's decision
+separately. For disagreements, identify the requirement, disputed statement,
+source evidence and deciding test. Run that test before rejecting a result.
+Missing evidence calls for a check. It cannot settle the dispute.
+
+For a repair, change only what failed. Rerun the failed check and every
+previously passing check on the saved output. Preserve every branch outcome
+when shortening. Report a block for any unmet mandatory condition.
+
 For a design proposal, read [plan review](references/plan-review.md).
 Challenge speculative boundaries before coding. For existing modules,
 audit coupling and validate proposed changes before editing.
+
+## Scoped file analysis
+
+For a narrow request, use only the requested scope and output. Skip HTML
+and refactoring unless requested. Resolve the delivery path before changing
+directories. A sibling file belongs in the named directory’s parent.
+
+For direct Python file imports, run this read-only command first.
+Use the folder containing this guide as `<skill-directory>`.
+
+```bash
+python3 <skill-directory>/scripts/arch_direct.py --root <repo> --src <import-root>
+```
+
+It prints JSON to stdout and scans all Python files under one import root.
+Convert every scanner path to the requested ID before graph calculations.
+For relative paths use `Path(id).relative_to(import_root).as_posix()`
+when both paths are repository-relative. Round-trip every saved ID back
+to its source. Check the exact requested field types, including maps
+versus lists of pairs.
+
+Each distinct pair counts once in `edge_count`. A named
+submodule takes precedence over its package. Self and implicit parent
+edges are excluded.
+
+Check these assumptions against the request. Inspect local imports for
+aliases, missing modules or dynamic loading. For advice, verify the caller
+and target in source. Name the behavior at risk and a specific check to run
+before editing.
+
+Use the scanner's `imports` as the input to every graph calculation.
+An unfiltered AST walk can reintroduce type-only edges. If another parser
+disagrees, inspect the differing pairs in source before proceeding.
+
+```python
+# Load the scanner's JSON output into report.
+before = {path: set(deps) for path, deps in report["imports"].items()}
+assert sum(map(len, before.values())) == report["edge_count"]
+after = {path: deps.copy() for path, deps in before.items()}
+```
+
+For a proposed migration, apply changes to `after` only.
+Verify the exact added and removed pairs. Recompute reachability and
+components on the new graph. For simple paths, keep visited nodes per path
+and stop at the target. Check counts independently by traversing the
+reversed graph from the target.
+
+For minimum cuts, rule out smaller sets
+and check all ties against protected edges. State any search limit.
+
+Reopen the requested destination. Check the exact requested keys, types,
+sorting and path base. Leave diagnostic fields out of a closed schema.
+Check isolated files and ties. Verify identifiers remain unique before
+shortening paths.
 
 ## Core principles
 

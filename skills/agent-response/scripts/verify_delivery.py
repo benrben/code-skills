@@ -49,6 +49,8 @@ def same_value(actual: Any, expected: Any) -> bool:
 def check_fields(actual: Any, expected: Any, exact: bool) -> None:
     if not isinstance(actual, dict) or not isinstance(expected, dict):
         raise ValueError("field comparison needs two objects")
+    if not expected and not exact:
+        raise ValueError("empty evidence selects no facts")
     if exact and actual.keys() != expected.keys():
         raise ValueError("unexpected or missing fields")
     for key, value in expected.items():
@@ -56,11 +58,24 @@ def check_fields(actual: Any, expected: Any, exact: bool) -> None:
             raise ValueError(f"evidence mismatch: {key}")
 
 
+def check_text(content: bytes, args: argparse.Namespace) -> None:
+    if args.max_words is None and not args.require:
+        return
+    text = content.decode("utf-8")
+    count = len(text.split())
+    if not count or (args.max_words is not None and count > args.max_words):
+        raise ValueError(f"Word count {count} outside the requested range")
+    for phrase in args.require:
+        if not phrase.strip() or phrase not in text:
+            raise ValueError(f"Missing or blank required text: {phrase!r}")
+
+
 def validate(args: argparse.Namespace) -> None:
     for reference in [*args.literal, *([args.facts] if args.facts else [])]:
         if args.answer.samefile(reference):
             raise ValueError("answer and reference must be independent files")
     content = args.answer.read_bytes()
+    check_text(content, args)
     for source in args.literal:
         literal = source.read_bytes()
         if not literal or literal not in content:
@@ -90,11 +105,19 @@ def main(argv: Sequence[str] | None = None) -> int:
         default=[],
         help="require exact bytes in delivered text",
     )
+    parser.add_argument(
+        "--max-words", type=int, help="limit whitespace-separated words"
+    )
+    parser.add_argument(
+        "--require", action="append", default=[], help="required exact text, repeatable"
+    )
     args = parser.parse_args(argv)
     if args.exact and not args.facts:
         parser.error("--exact requires --facts")
-    if not (args.json or args.facts or args.literal):
-        parser.error("choose --json, --facts or --literal")
+    if not any(
+        (args.json, args.facts, args.literal, args.require, args.max_words is not None)
+    ):
+        parser.error("choose --json, --facts, --literal, --max-words or --require")
     try:
         validate(args)
     except (OSError, ValueError, RecursionError) as error:

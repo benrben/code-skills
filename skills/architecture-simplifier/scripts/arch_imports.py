@@ -27,7 +27,15 @@ def python_index(base: Path, paths: list[Path]) -> dict[str, str]:
 
 
 class PythonImports(ast.NodeVisitor):
-    def __init__(self, relative: str, package: str, index: dict[str, str]):
+    def __init__(
+        self,
+        relative: str,
+        package: str,
+        index: dict[str, str],
+        *,
+        direct: bool = False,
+    ):
+        self.direct = direct
         self.parents = Path(relative).parent.parts
         self.package = package
         self.index = index
@@ -47,11 +55,25 @@ class PythonImports(ast.NodeVisitor):
 
     def _guard(self, test: ast.expr) -> bool | None:
         """Resolve typing aliases and negation without executing application code."""
+        if isinstance(test, ast.BoolOp):
+            return self._compound(test)
+        if isinstance(test, ast.Constant) and isinstance(test.value, bool):
+            return test.value
         if isinstance(test, ast.UnaryOp) and isinstance(test.op, ast.Not):
             value = self._guard(test.operand)
             return None if value is None else not value
         if isinstance(test, ast.Name):
             return self.flags.get(test.id)
+        return self._typing_flag(test)
+
+    def _compound(self, test: ast.BoolOp) -> bool | None:
+        decisive = isinstance(test.op, ast.Or)
+        values = {self._guard(term) for term in test.values}
+        if decisive in values:
+            return decisive
+        return None if None in values else not decisive
+
+    def _typing_flag(self, test: ast.expr) -> bool | None:
         if isinstance(test, ast.Attribute) and isinstance(test.value, ast.Name):
             if test.attr == "TYPE_CHECKING" and test.value.id in self.typing_names:
                 return False
@@ -130,7 +152,8 @@ class PythonImports(ast.NodeVisitor):
         module = self._module_name(node)
         if module is None:
             return
-        self._record(module)
+        if not self.direct:
+            self._record(module)
         for alias in node.names:
             name = alias.asname or alias.name
             self._rebind(name)
@@ -139,9 +162,14 @@ class PythonImports(ast.NodeVisitor):
                 and alias.name == "TYPE_CHECKING"
             ):
                 self.flags[name] = False
-            member = f"{module}.{alias.name}".lstrip(".")
-            if not node.module or member.removeprefix(self.package + ".") in self.index:
-                self._record(member)
+            self._record_member(module, alias.name, bool(node.module))
+
+    def _record_member(self, module: str, name: str, explicit: bool) -> None:
+        member = f"{module}.{name}".lstrip(".")
+        if self.direct:
+            self._record(member if member in self.index else module)
+        elif not explicit or member.removeprefix(self.package + ".") in self.index:
+            self._record(member)
 
 
 SCRIPT_SUFFIXES = (".js", ".jsx", ".ts", ".tsx", ".mjs", ".cjs", ".mts", ".cts")

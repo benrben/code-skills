@@ -40,6 +40,27 @@ it makes the answer clearer, or when the user asks for it.
 
 ## Contracts
 
+### Bounded text
+
+`verify_delivery.py` accepts a positive word ceiling and repeatable required
+text. It checks the saved UTF-8 file by whitespace and exact case. Check
+the meaning of the conditions separately against source.
+
+Check derived quantities against source inputs and threshold neighbors.
+A partial JSON comparison needs at least one field. An exact comparison
+may require an empty object.
+
+For additive comparisons, `compare_totals.py` checks weighted totals
+and their difference. For a substitution, it reports the first strict
+reversal and the previous case, or states that none exists. Verify input
+units and the final wording independently.
+
+### Behavior explanations
+
+Verify relevant defaults, examples, effective settings and exceptions
+against the supplied revision. Distinguish preview from execution. Check
+the destination, wording and length on the final saved artifact.
+
 ### Material claims and structured delivery
 
 Match each completion claim to its revision, scope and evidence. Retain
@@ -63,3 +84,9 @@ when splitting cells. Reject unsupported numeric ranges cleanly. Source: referen
 
 Given a finished coding task, when the agent reports, then it states the
 resulting behavior and only the checks it really ran. Source: SKILL.md.
+
+### Saved output
+
+Derive closed JSON keys and literal labels from the task. Check the saved
+answer against them. Trace each item across retries and partial failures.
+Reconcile per-run totals with persisted state and identify each cache owner.
