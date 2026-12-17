@@ -228,6 +228,37 @@ class Knowledge(Workspace):
             {"product/refunds.md", "product/limits.md#maximum"},
         )
 
+    def test_lookup_takes_several_paths_and_lists_each_record_once(self):
+        self.product("Source: PO\nApplies to: src/cart/**\n")
+        self.put(
+            ".brain/experience/retry.md", "Status: Active\nApplies to: src/pay.py\n"
+        )
+        self.put("src/cart/a.py", "x = 1\n")
+        self.put("src/cart/b.py", "# @brain: experience/retry.md\n")
+        self.put("src/pay.py", "y = 2\n")
+        self.put("src/other.py", "z = 3\n")
+        self.put("docs/guide.md", "```js\n// @brain: decisions/0007-example.md\n```\n")
+        lookup = [
+            sys.executable,
+            brain.__file__,
+            "--root",
+            str(self.root),
+            "--for-path",
+        ]
+        several = subprocess.run(
+            lookup + ["src/cart/a.py", "src/cart/b.py", "src/pay.py"],
+            capture_output=True,
+            text=True,
+        )
+        self.assertEqual(several.returncode, 0, several.stderr)
+        self.assertEqual(
+            several.stdout.splitlines(), ["experience/retry.md", "product/refunds.md"]
+        )
+        none = subprocess.run(
+            lookup + ["src/other.py", "docs/guide.md"], capture_output=True, text=True
+        )
+        self.assertEqual((none.returncode, none.stdout), (0, ""))
+
 
 class Architecture(Workspace):
     def project(self):

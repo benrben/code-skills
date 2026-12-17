@@ -558,6 +558,8 @@ const receipt = await retry(charge, RETRY_POLICY);
   | `Why:` | A decision record, in a project with no brain | The repository root |
   | `Example:` | A runnable example or a test that shows the usage | The repository root |
 
+- A record that covers a whole file or folder needs no pointer. Its
+  `Applies to:` header lets the project-brain lookup find it.
 - The path must exist. Write or update the target in the same change. Never
   point to a line number; it goes stale. Point to a heading with `#anchor`.
 - Apply the rule to lines you add or touch. Leave comments in untouched code.

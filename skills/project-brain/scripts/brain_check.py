@@ -295,7 +295,8 @@ def relevant(root: Path, relative: str) -> list[str]:
     """Combine explicit pointers with active path rules without loading them into the prompt."""
     path = (root / relative).resolve()
     relative = path.relative_to(root.resolve()).as_posix()
-    code = code_text(path) if path.is_file() else ""
+    is_code = path.is_file() and not relative.lower().endswith(PROSE_SUFFIXES)
+    code = code_text(path) if is_code else ""
     matches = {m[1] for line in (code or "").splitlines() if (m := POINTER.match(line))}
     brain = root / BRAIN
     for folder in FOLDERS:
@@ -460,16 +461,18 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument(
         "--for-path",
         metavar="PATH",
-        help="List relevant documents for a repository path, then exit",
+        nargs="+",
+        help="List the documents that cover these repository paths, then exit",
     )
     args = parser.parse_args(argv)
     root = args.root.resolve()
     if args.for_path:
         try:
-            for match in relevant(root, args.for_path):
-                print(match)
+            matches = {m for path in args.for_path for m in relevant(root, path)}
         except ValueError as exc:
             parser.error(str(exc))
+        for match in sorted(matches):
+            print(match)
         return 0
     findings = check(root)
     for finding in findings:

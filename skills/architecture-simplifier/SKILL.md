@@ -21,8 +21,8 @@ pass-through layers. Share business rules, but wait for three uses before
 extracting technical helpers. Inline misleading abstractions.
 
 Group by feature and point dependencies toward stable policy. Investigate
-cycles and files that change together. Read the relevant `@brain:` targets
-before proposing removal. Treat a static edge as an inference until checked
+cycles and files that change together. Before proposing a removal, run the
+project-brain lookup on the files it touches and read what it lists. Treat a static edge as an inference until checked
 against source. Try to disprove it with a type-only import or runtime branch.
 
 ## Audit workflow
@@ -56,9 +56,10 @@ Run these five steps in order for an existing codebase:
 2. **Verify every lead.** Static metrics point to suspects, not proof. Read
    the flagged modules. Check whether a wrapper is a public contract or a
    shared helper holds a true business rule. When the project has a
-   `.brain/` folder, read its `INDEX.md` files and the matching ADRs. Drop a
-   cut that brings back a rejected alternative, or show the conflict in the
-   report.
+   `.brain/` folder, run the project-brain lookup on the flagged files and
+   read what it lists. Drop a cut that brings back a rejected alternative,
+   breaks a product rule or removes a guard from a past failure. Otherwise
+   show the conflict in the report.
 3. **Refine the visual report.** Keep the report visual and light on prose.
    Show the current map, conceptual preview, observed score, ranked cuts, and
    reuse quadrant. Open or hand off the HTML file with a clickable link.

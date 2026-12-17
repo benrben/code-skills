@@ -5,9 +5,11 @@ refactor. The goal is to remove accidental complexity while it is still cheap.
 
 ## Five questions to ask every proposal
 
-When the project has `.brain/`, read its `INDEX.md` files first. A product
-contract or an ADR can justify a boundary that looks speculative. Never
-propose a design that an ADR lists under Rejected Alternatives.
+When the project has `.brain/`, read its `INDEX.md` files first. For a plan
+that changes existing files, also run the project-brain lookup on them. A
+product contract, an ADR or an experience note can justify a boundary that
+looks speculative. Never propose a design that an ADR lists under Rejected
+Alternatives.
 
 1. **What real change axis earns each boundary?**
    Keep an interface only when two implementations exist, or when it isolates

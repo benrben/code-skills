@@ -1,6 +1,6 @@
 ---
 name: project-brain
-description: Keep the project brain in `.brain/`. `product/` holds the current truth (personas, contracts, acceptance criteria, invariants), `decisions/` holds append-only ADRs, and `experience/` holds short guardrails from past failures. Code points into it with `@brain:` comments. Use when you edit code that has a pointer, start a feature, find the brain and the code in conflict, or finish a task that fixed a non-trivial bug, changed an invariant, or rejected a major alternative.
+description: Keep the project brain in `.brain/`. `product/` holds the current truth (personas, contracts, acceptance criteria, invariants), `decisions/` holds append-only ADRs, and `experience/` holds short guardrails from past failures. Code reaches it through `@brain:` comments and `Applies to:` headers. Use before you edit code in a project with `.brain/`, start a feature, find the brain and the code in conflict, or finish a task that fixed a non-trivial bug, changed an invariant, or rejected a major alternative.
 ---
 
 # Project brain
@@ -42,11 +42,14 @@ entries at the next consolidation; git keeps the history.
 
 Never read the whole brain into context. Choose the route by the work.
 
-- **Code to brain (you edit existing code).** Before you change a line under
-  an `@brain:` pointer, read its target. For every affected path, including
-  unmarked code, run `python3 <skill-directory>/scripts/brain_check.py --root . --for-path <path>`.
+- **Code to brain (you edit existing code).** You reach the code before the
+  brain, so let the code lead you there. Before you edit a file, even one
+  with no comments, run `python3 <skill-directory>/scripts/brain_check.py --root . --for-path <path>...`.
+  Pass every file you will change in one call. Read every record it lists. Also read the target of any `@brain:`
+  pointer you meet while reading code.
 
-  The lookup lists pointers and active `Applies to:` matches. A trailing slash
+  The lookup lists the pointers in that file and every Active record in any
+  folder whose `Applies to:` covers it. A trailing slash
   covers descendants. Use repository-relative paths and comma-separated
   patterns in one nonempty header. Stop lookup on duplicate scope fields.
 
@@ -75,8 +78,20 @@ on a silent compromise.
 
 ## 5. Pointers
 
-Add one comment like `// @brain: decisions/0004-optimistic-ui.md` only when
-a recorded reason explains surprising code. Paths start under `.brain/`.
+Code reaches the brain in two ways, and both work for all three folders:
+
+- **`Applies to:` in the record's header.** Use it for a record that covers
+  a whole file or folder. The code needs no comment, and the lookup finds it.
+- **An `@brain:` comment on one line.** Add one only where a recorded reason
+  explains surprising code:
+  - `decisions/`: code that looks odd because of a recorded choice, such as
+    `// @brain: decisions/0004-optimistic-ui.md`.
+  - `product/`: the line that enforces a rule the code alone does not
+    explain, such as `# @brain: product/refunds.md#refund-window-30-days`.
+  - `experience/`: the guard from a past failure that looks like a mistake
+    someone would "fix", such as `# @brain: experience/retry-needs-jitter.md`.
+
+Paths start under `.brain/`.
 Target a heading with `#anchor`, using lowercase, hyphens for spaces and
 no punctuation. Move pointers when superseding a target and remove them
 when deprecating it. Do both in the same change.
@@ -132,10 +147,6 @@ when deprecating it. Do both in the same change.
 
 ## 7. Verification
 
-For a four-skill release, pass current memory findings to the joint check
-in code-discipline. Resolve source warnings before certifying the claim.
-Never rewrite the contract to silence a warning.
-
 Run the check after every brain edit and before handoff:
 
 ```bash
@@ -156,6 +167,11 @@ Add the check to the project's own check commands and CI, so it runs on
 every change. The script is one file with no dependencies; a project can
 copy it.
 
+Before a release is certified with code-discipline's
+[joint verification](../code-discipline/references/quality-loop.md#joint-verification),
+clear every brain warning, including source warnings. Never rewrite a
+product file to silence a warning.
+
 ## 8. Gated write-back
 
 Do not write to the brain after every task, and do not leave all updates to
@@ -171,8 +187,9 @@ true:
 - You rejected a major alternative, or made a cross-cutting trade-off.
   Propose an ADR.
 
-Otherwise, propose nothing. A proposal gives the folder, the file name, the
-full text, and the pointers to add. Write only after the user approves. Commit only when authorized. Consolidation is a write-back
+Otherwise, propose nothing. A proposal gives the folder, the file name and
+the full text. It also says how code reaches the record: its `Applies to:`
+line, the pointers to add, or both. Write only after the user approves. Commit only when authorized. Consolidation is a write-back
 too, so propose it the same way.
 
 ## 9. Setup

@@ -3,14 +3,15 @@
 Status: Active
 Applies to: skills/project-brain/
 Source: skills/project-brain/SKILL.md
-Source SHA256: 3550651064745f2b33abf0b2efe7e6e01a77ae122f1e13eb5a8ebf0baf5702f3
+Source SHA256: ce2ba0f18b0a876f9a5a34c2b8bcfd42becd78d3dbe1e71b911d54cc32880031
 Decision: [0002](../decisions/0002-project-brain.md)
 
 ## Personas
 
 ### Agent editing existing code
 
-Meets an `@brain:` pointer and reads only its target before the change.
+Runs the brain lookup on every file it will change and reads only the records
+it lists, from pointers and `Applies to:` matches.
 
 ### Agent building something new
 
@@ -73,6 +74,7 @@ warnings do not fail it.
 ### Scope and provenance
 
 The `--for-path` lookup returns explicit pointers and active scope matches.
+It takes several paths in one call and ignores example pointers in prose files.
 Only header fields define scope and provenance. Reject duplicate scopes.
 Match both directions of every decision replacement. Resolve outstanding
 warnings before issuing a joint release receipt. Index links inside fenced

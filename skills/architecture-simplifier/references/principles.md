@@ -58,7 +58,8 @@ quadrant, and the sources behind `architecture-simplifier`.
 - **Rule:** Files in distant folders that change together in git history
   share a leaked secret. Grow complex systems from simple working ones. Always
   learn why a boundary exists before removing it. In a project with
-  `.brain/`, the reason is the target of an `@brain:` pointer or an ADR.
+  `.brain/`, the project-brain lookup finds the reason: a pointer target or
+  a record whose `Applies to:` covers the file.
 
 ## Reuse decision quadrant
 

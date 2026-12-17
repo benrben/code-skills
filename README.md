@@ -7,7 +7,7 @@ plugin.
 | Skill | What it does |
 |---|---|
 | [code-discipline](skills/code-discipline/SKILL.md) | Eleven quality gates judge every change, and the agent repairs until they pass |
-| [project-brain](skills/project-brain/SKILL.md) | `.brain/` keeps product truth, decisions, and past failures; code points to them with `@brain:` |
+| [project-brain](skills/project-brain/SKILL.md) | `.brain/` keeps product truth, decisions, and past failures; a lookup finds the ones that cover the code you change |
 | [architecture-simplifier](skills/architecture-simplifier/SKILL.md) | Audits structure, cuts accidental complexity, and draws a visual report |
 | [agent-response](skills/agent-response/SKILL.md) | Clear, plain replies, with a diagram, page, or video when it helps |
 
@@ -255,9 +255,18 @@ folders with strict roles:
 | `.brain/decisions/` | ADRs, each with its Rejected Alternatives | Append-only; superseded, never rewritten |
 | `.brain/experience/` | Scars from past failures: Trigger, What Broke, Rule | 15 lines at most; merged and pruned |
 
-Code points into it with one line, `// @brain: decisions/0004-optimistic-ui.md`,
-and only where the code looks strange for a reason. The agent reads only the
-pointer targets it needs, or the `INDEX.md` of each folder for new work. It
+An agent reaches the code first, so the code leads it to the brain in two
+ways. A record names the files it covers in an `Applies to:` line. Code that
+looks strange for a reason carries one pointer line, such as
+`// @brain: decisions/0004-optimistic-ui.md`. A pointer can name a file in
+any of the three folders. Before an edit, the agent runs the lookup on the
+files it will change and reads only what it lists:
+
+```bash
+python3 skills/project-brain/scripts/brain_check.py --root . --for-path src/billing.py src/cart.py
+```
+
+For new work, it reads the `INDEX.md` of each folder. It
 stops when the brain and the code conflict, and it proposes brain updates for
 your approval instead of writing them on its own. A checker verifies the
 whole brain and every pointer:

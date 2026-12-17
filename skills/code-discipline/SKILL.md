@@ -121,9 +121,9 @@ adapted from Robert C. Martin's [ub-mode](https://github.com/unclebob/ub-mode)
    features. Use whole-repository scope for new projects.
 2. **Plan the smallest change.**
 
-   - Read the brain, but only what the work needs. Read the target of every
-     `@brain:` pointer in code you will change. Also match active `Applies to:`
-     paths with the project-brain lookup, even in files without pointers. For new work, read the
+   - Read the brain, but only what the work needs. Run the project-brain
+     lookup on every file you will change, even files without pointers. It
+     lists `@brain:` targets and active `Applies to:` matches. For new work, read the
      `INDEX.md` files in `.brain/` and open only the matching files. If the
      brain and the code conflict, stop and report both sides.
    - Keep each decision in one place. Design the data first. Remove obsolete

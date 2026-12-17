@@ -13,8 +13,9 @@ brief replies brief and preserve required formats, verbatim content, and code.
 
 # Project brain
 
-Before you edit code under an `@brain:` pointer, read its target. For new
-work, read the `INDEX.md` files in `.brain/`. Follow the
+Before you edit a file, run the brain lookup on it and read what it lists:
+`.venv/bin/python skills/project-brain/scripts/brain_check.py --root . --for-path <path>...`.
+For new work, read the `INDEX.md` files in `.brain/`. Follow the
 [project-brain skill](skills/project-brain/SKILL.md), and propose brain
 updates for approval instead of writing them on your own.
 
