@@ -1,7 +1,7 @@
 # Skill commands use the skill directory
 
 Status: Active
-Applies to: skills/architecture-simplifier/SKILL.md, skills/agent-response/references/text.md
+Applies to: skills/*/SKILL.md, skills/*/references/*.md
 
 **Trigger:** When a SKILL.md or a reference tells the agent to run a bundled script.
 

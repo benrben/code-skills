@@ -38,6 +38,26 @@ claims compliance with the standard.
 Text is the default. A diagram, interactive HTML, or a video is used only when
 it makes the answer clearer, or when the user asks for it.
 
+### An explicit format comes first
+
+When the user asks for a format, the reply uses it. The medium rules apply
+only when the user did not ask for one. A missing tool never changes an
+explicit format silently. Source: SKILL.md, "Choose the medium" and
+"Produce and verify the answer".
+
+### The artifact itself is delivered
+
+When a request needs a working page, a diagram or a video, the reply delivers
+a usable one. A plan or unrendered source does not finish the request.
+Source: SKILL.md, "Produce and verify the answer".
+
+### Unverified is never called verified
+
+An artifact that was not rendered or tested is not called verified. When a
+needed tool is missing, the agent finishes the independent work and states
+exactly which deliverable is still incomplete.
+Source: SKILL.md, "Produce and verify the answer".
+
 ## Contracts
 
 ### Bounded text

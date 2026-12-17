@@ -4,7 +4,7 @@ Status: Active
 Applies to: skills/project-brain/
 Source: skills/project-brain/SKILL.md
 Source SHA256: 1e84e23d5ed8e81e165b5d32cf658749f56764732d5bc9b2c919f9b4c9b3c69f
-Decision: [0002](../decisions/0002-project-brain.md)
+Decisions: [0002](../decisions/0002-project-brain.md), [0013](../decisions/0013-lookup-before-every-edit.md)
 
 ## Personas
 
@@ -31,7 +31,12 @@ is short, merged, and pruned.
 
 ### Every file has a status
 
-`Active`, `Superseded`, or `Deprecated`. A pointer targets only Active files.
+`Active`, `Superseded`, or `Deprecated`, in exactly one visible status line.
+A status inside a code example or an HTML comment does not count. A pointer
+targets only Active files. A Superseded record names its replacement, and
+the replacements, followed inside the same folder, must end at an Active
+record. A loop, a missing file or a Deprecated end is an error.
+Source: SKILL.md, section 2.
 
 ### Conflicts stop the work
 

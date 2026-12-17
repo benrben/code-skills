@@ -1,7 +1,7 @@
 # code-discipline
 
 Status: Active
-Applies to: skills/code-discipline/
+Applies to: skills/code-discipline/, docs/release-check.md
 Source: README.md, skills/code-discipline/SKILL.md, skills/code-discipline/references/quality-loop.md
 
 ## Personas
@@ -39,6 +39,13 @@ manifest. Source: SKILL.md, work order step 10.
 Only a full run prints `QUALITY_LOOP=PASS`. A fast or selected run cannot
 authorize a handoff. Source: README.md, quality-loop.md.
 
+### A run that measured nothing never certifies
+
+A full run certifies only when at least one gate ran. When every gate is
+OFF, SKIPPED or DEFERRED, the run fails, even though no gate failed.
+Source: quality-loop.md, "Entrypoint and configuration"; `passed` in
+quality_model.py.
+
 ### The change is judged, not the repository
 
 With `--local-changes` or `--commit`, only added or touched lines and
@@ -46,6 +53,18 @@ functions count. A folder counts when the change adds files to it.
 Whole-repository scope judges everything.
 Decisions: [0003](../decisions/0003-ten-generic-gates.md),
 [0010](../decisions/0010-folder-size-gate.md).
+
+### A commit is checked only in a clean checkout of that commit
+
+`--commit [REF]` takes the changed lines from the commit and reads the files
+from disk, so both must describe the same code. The runner stops with exit 2
+when REF is not the commit at HEAD. It also stops when a tracked file
+differs from that commit, or when an untracked source file exists. Ignored
+build output is not checked.
+
+A historical commit needs its own clean worktree. Never discard someone's
+work to make a checkout clean.
+Source: quality-loop.md, "Scope"; commit bd1bdfb.
 
 ### Project dependencies are never installed
 
@@ -124,7 +143,8 @@ failure without new evidence requires diagnosis before further edits.
 For multi-step tasks, check the goal, acceptance cases and permitted actions
 at handoff. A passing report covers only enabled gates. In a project with
 brain records, check the memory contracts before handoff. When both code
-and tests change, replay the Git base tests separately. Joint release checks
+and tests change, replay the Git base tests separately
+([0012](../decisions/0012-replay-prior-tests.md)). Joint release checks
 compare independent facts with fresh results from all four skills and block
 on missing evidence or input drift.
 

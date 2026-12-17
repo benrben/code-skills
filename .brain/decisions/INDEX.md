@@ -10,3 +10,6 @@
 - [0008 Fan out by file](0008-fan-out-by-file.md) — why repair uses at most four sub-agents and one measurement
 - [0009 Python 3.9](0009-python-3-9.md) — before you use a Python 3.10 feature
 - [0010 The Folder size gate](0010-folder-size-gate.md) — what counts as a full folder, and why the groups come from another skill
+- [0011 Short skill entry files](0011-short-skill-entry-files.md) — before you add a long section to a SKILL.md or link one skill to another
+- [0012 Replay prior tests](0012-replay-prior-tests.md) — before you drop or soften the prior-test replay, or when it goes red
+- [0013 Lookup before every edit](0013-lookup-before-every-edit.md) — why agents run the brain lookup on each file, not only follow pointers

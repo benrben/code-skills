@@ -2,7 +2,7 @@
 
 Status: Active
 Applies to: skills/architecture-simplifier/
-Source: skills/architecture-simplifier/SKILL.md, commits d3c70b6, 1a1ded5, cd672f3
+Source: skills/architecture-simplifier/SKILL.md, commits d3c70b6, 1a1ded5, cd672f3, 37a9655, 65d10d2
 
 ## Personas
 
@@ -44,6 +44,15 @@ Treat static edges as inferences and try to disprove them against the source bef
 
 The analyzer uses only the Python standard library. Source: commit d3c70b6.
 
+### No evidence, no score
+
+A score needs usable source. When the scan finds none, the status is
+`UNSUPPORTED`: the command exits 2 and JSON has `baseScore: null`. When the
+scan skips some files, the status is `PARTIAL`, and any score comes with the
+omissions named. A score of 100 means the scanner found nothing it measures.
+It is not proof of a sound design.
+Source: SKILL.md, "Audit workflow"; commit 37a9655.
+
 ### Detector thresholds
 
 A detector flags a problem only when two signals agree. Source: commits
@@ -51,8 +60,18 @@ A detector flags a problem only when two signals agree. Source: commits
 
 - Git coupling: at least 6 shared commits and a 60% ratio. A commit that
   touches 8 or more modules is a bulk sweep and is ignored.
-- God hub: fan-in of 6 or more and fan-out of 6 or more. Entry layers and
-  low fan-in composition roots are exempt.
+- God hub: fan-in of 6 or more and fan-out of 6 or more. The two signals
+  together keep entry layers and composition roots out, because their
+  fan-in is low. No list of names exempts a module.
+- Grab bag: a folder with a grab-bag name, such as `utils`, needs a second
+  signal. It is flagged with 8 or more files. It is also flagged with 5 or
+  more files, fan-in of 3 or more and fan-out of 1 or more.
+- Dominant module: the scan needs at least 3 modules and 50 files. A module
+  is flagged when it has at least 50 files and more than half of all files.
+  The finding names the folder inside it that holds the bulk. Independent
+  parts with no imports between them are not flagged.
+- Cycle cuts: upward back-edges come first, meaning an edge from a stable
+  module to a less stable one. Among equals, fewer imports come first.
 - Zone of Pain: a stable, concrete module with 8 or more commits. Config,
   types, and schema modules are exempt.
 - Flag arguments: 2 or more positional booleans, or 3 or more in total.

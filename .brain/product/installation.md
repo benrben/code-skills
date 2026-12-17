@@ -2,7 +2,7 @@
 
 Status: Active
 Applies to: skills/code-discipline/scripts/install.py, skills/code-discipline/scripts/install_local.py, .claude-plugin/plugin.json, .codex-plugin/plugin.json
-Source: README.md, project-setup-chat.md, commits 3a5cfde, 864a4ac, 2861058
+Source: README.md, project-setup-chat.md, commits cfa2037, edb3c97, 3a5cfde, 864a4ac, 2861058
 
 ## Personas
 
@@ -33,8 +33,23 @@ install, and skips the rest. Source: commit 3a5cfde.
 
 ### Old installers can still update
 
-An installer from any earlier version can update to the current one.
-Decision: [0006](../decisions/0006-installer-handoff.md).
+An installer from any earlier version can update to the current one. The
+handoff to the downloaded installer covers both `--update-current` and
+`--update-all`. Decision: [0006](../decisions/0006-installer-handoff.md).
+Source: commit 3a5cfde; `update_flag` in install.py.
+
+### One install uses one revision
+
+The installer first turns the requested ref into one full commit hash. It
+then downloads every skill file from that commit. Every file of one install
+comes from the same commit, even when the branch moves meanwhile.
+Source: commit edb3c97; `resolve_reference` in install.py.
+
+### Downloads survive a broken Python HTTPS
+
+When Python cannot fetch a URL, the installer retries with `curl` under the
+same size limit. An install does not fail only because the system Python
+cannot do HTTPS. Source: commit cfa2037; `download_with_curl` in install.py.
 
 ### An unmanaged path is never replaced
 
