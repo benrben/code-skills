@@ -6,7 +6,8 @@ JSON or exact text.
 Check the requested format, the real behavior and the reader's decision
 as three separate questions. To repair a reply, change only the part that
 failed. Then rerun the failed check and each check that passed before, on
-the saved output. Report a block for any required condition you cannot meet.
+the saved output, because a repair can break a check that passed. Report
+a block for any required condition you cannot meet.
 
 ## Saved replies, word caps and labels
 
@@ -38,14 +39,14 @@ text. Run `python3 <skill-directory>/scripts/verify_delivery.py answer.json --js
 Use `--facts expected.json` for fields derived independently from the source.
 
 Select at least one fact for partial comparisons. Never derive a reference
-by copying the answer. The checker rejects shared
-file identities. It cannot establish the origin of a separate copy.
+by copying the answer, because then the check compares the answer with
+itself. The checker rejects shared file identities. It cannot establish
+the origin of a separate copy.
 
-For a four-skill release, run the joint check in code-discipline before
-making a success claim. Preserve the goal, input digest, revision, case
-results, verified count, cycles and disabled gates in the evidence JSON.
-Add `--exact` to reject extra keys. Compare quotes inside JSON as decoded
-fields. For raw text, use `--literal quote.txt` to compare exact bytes.
+Add `--exact` to reject keys that the facts file does not list. Compare
+quotes inside JSON as decoded fields, because JSON escapes can change the
+raw bytes of a quote. For raw text, use `--literal quote.txt` to compare
+exact bytes.
 
 These checks cover supplied evidence only. Use a schema validator separately
 when the user supplies a schema.

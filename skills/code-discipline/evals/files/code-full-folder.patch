@@ -1,0 +1,469 @@
+diff --git a/.gitignore b/.gitignore
+new file mode 100644
+index 0000000..733c5b9
+--- /dev/null
++++ b/.gitignore
+@@ -0,0 +1,7 @@
++__pycache__/
++.coverage
++.coverage.*
++.quality/coverage.json
++.quality/quality-gate-report.html
++.quality/quality-gate-state.json
++.quality/*.tmp
+diff --git a/.quality/quality-gate.json b/.quality/quality-gate.json
+new file mode 100644
+index 0000000..8ed8ff4
+--- /dev/null
++++ b/.quality/quality-gate.json
+@@ -0,0 +1,41 @@
++{
++  "gates": {
++    "shortcuts": true,
++    "secrets": true,
++    "file_loc": true,
++    "folder_size": true,
++    "project_checks": true,
++    "tests": true,
++    "coverage": true,
++    "complexity": true,
++    "duplication": true,
++    "dead_code": true,
++    "vulnerabilities": true,
++    "comments": false
++  },
++  "test": {
++    "command": [
++      "python3",
++      "-m",
++      "unittest",
++      "discover",
++      "-s",
++      "tests",
++      "-t",
++      "."
++    ],
++    "timeout_seconds": 300
++  },
++  "project_checks": {
++    "commands": [],
++    "timeout_seconds": 300
++  },
++  "coverage": {},
++  "tools": {
++    "auto_install": false,
++    "cache_dir": null
++  },
++  "setup": {
++    "completed": true
++  }
++}
+diff --git a/.quality/quality-thresholds.json b/.quality/quality-thresholds.json
+new file mode 100644
+index 0000000..54609ae
+--- /dev/null
++++ b/.quality/quality-thresholds.json
+@@ -0,0 +1,15 @@
++{
++  "schema_version": 3,
++  "shortcuts": {"max_findings": 0},
++  "secrets": {"max_findings": 0},
++  "file_loc": {"max_lines": 600},
++  "folder_size": {"max_files": 10},
++  "comments": {"max_block_lines": 1},
++  "project_checks": {"max_failures": 0},
++  "tests": {"min_executed": 1, "max_skipped": 0, "max_failures": 0},
++  "coverage": {"line_coverage_limit": 90, "branch_coverage_limit": 90},
++  "complexity": {"cyclomatic_limit": 10, "cognitive_limit": 15, "nesting_limit": 4, "crap_limit": 10},
++  "duplication": {"min_tokens": 50, "min_lines": 5, "max_new_clones": 0},
++  "dead_code": {"max_findings": 0},
++  "vulnerabilities": {"max_findings": 0}
++}
+diff --git a/README.md b/README.md
+new file mode 100644
+index 0000000..cc2bb68
+--- /dev/null
++++ b/README.md
+@@ -0,0 +1,4 @@
++# Bookshop
++
++A small online bookshop: the catalog, stock, carts, prices and orders.
++Run the tests with `python3 -m unittest discover -s tests -t .`.
+diff --git a/bookshop/__init__.py b/bookshop/__init__.py
+new file mode 100644
+index 0000000..1bef4dc
+--- /dev/null
++++ b/bookshop/__init__.py
+@@ -0,0 +1 @@
++"""A small online bookshop."""
+diff --git a/bookshop/cart.py b/bookshop/cart.py
+new file mode 100644
+index 0000000..2ebd20a
+--- /dev/null
++++ b/bookshop/cart.py
+@@ -0,0 +1,18 @@
++"""What a customer is about to buy."""
++
++
++class Cart:
++    def __init__(self) -> None:
++        self._lines: dict = {}
++
++    def add(self, isbn: str, quantity: int = 1) -> None:
++        if quantity < 1:
++            raise ValueError("quantity must be at least 1")
++        self._lines[isbn] = self._lines.get(isbn, 0) + quantity
++
++    def lines(self) -> list:
++        """(isbn, quantity) pairs in the order they were first added."""
++        return list(self._lines.items())
++
++    def item_count(self) -> int:
++        return sum(self._lines.values())
+diff --git a/bookshop/catalog.py b/bookshop/catalog.py
+new file mode 100644
+index 0000000..aabdd4c
+--- /dev/null
++++ b/bookshop/catalog.py
+@@ -0,0 +1,24 @@
++"""The books the shop sells."""
++
++from dataclasses import dataclass
++
++
++@dataclass(frozen=True)
++class Book:
++    isbn: str
++    title: str
++    price: float
++
++
++CATALOG = {
++    "978-0": Book("978-0", "The Quiet River", 12.5),
++    "978-1": Book("978-1", "Maps of Salt", 20.0),
++    "978-2": Book("978-2", "A Short Year", 8.0),
++}
++
++
++def find_book(isbn: str) -> Book:
++    """The book with this ISBN, or ValueError when the shop does not sell it."""
++    if isbn not in CATALOG:
++        raise ValueError(f"unknown book: {isbn}")
++    return CATALOG[isbn]
+diff --git a/bookshop/customers.py b/bookshop/customers.py
+new file mode 100644
+index 0000000..93e0764
+--- /dev/null
++++ b/bookshop/customers.py
+@@ -0,0 +1,17 @@
++"""The people who buy books."""
++
++from dataclasses import dataclass
++
++
++@dataclass(frozen=True)
++class Customer:
++    name: str
++    email: str
++    country: str
++
++
++def new_customer(name: str, email: str, country: str) -> Customer:
++    """A customer, or ValueError when the e-mail address is clearly wrong."""
++    if "@" not in email.strip("@"):
++        raise ValueError(f"not an e-mail address: {email}")
++    return Customer(name, email, country)
+diff --git a/bookshop/discounts.py b/bookshop/discounts.py
+new file mode 100644
+index 0000000..83d90ce
+--- /dev/null
++++ b/bookshop/discounts.py
+@@ -0,0 +1,14 @@
++"""Discount codes."""
++
++from __future__ import annotations
++
++CODES = {"READ10": 0.10, "SUMMER25": 0.25}
++
++
++def apply_code(amount: float, code: str | None) -> float:
++    """The amount after the discount code, or ValueError for an unknown code."""
++    if code is None:
++        return amount
++    if code not in CODES:
++        raise ValueError(f"unknown discount code: {code}")
++    return round(amount * (1 - CODES[code]), 2)
+diff --git a/bookshop/inventory.py b/bookshop/inventory.py
+new file mode 100644
+index 0000000..3554ddc
+--- /dev/null
++++ b/bookshop/inventory.py
+@@ -0,0 +1,15 @@
++"""How many copies of each book are on the shelf."""
++
++
++class Stock:
++    def __init__(self, counts: dict) -> None:
++        self._counts = dict(counts)
++
++    def available(self, isbn: str) -> int:
++        return self._counts.get(isbn, 0)
++
++    def take(self, isbn: str, quantity: int) -> None:
++        """Remove copies, or raise ValueError when too few are left."""
++        if quantity > self.available(isbn):
++            raise ValueError(f"only {self.available(isbn)} left of {isbn}")
++        self._counts[isbn] -= quantity
+diff --git a/bookshop/orders.py b/bookshop/orders.py
+new file mode 100644
+index 0000000..d462653
+--- /dev/null
++++ b/bookshop/orders.py
+@@ -0,0 +1,41 @@
++"""Turn a cart into a placed order."""
++
++from __future__ import annotations
++
++from dataclasses import dataclass
++
++from bookshop.cart import Cart
++from bookshop.customers import Customer
++from bookshop.discounts import apply_code
++from bookshop.inventory import Stock
++from bookshop.pricing import subtotal
++from bookshop.shipping import shipping_fee
++from bookshop.tax import tax_for
++
++
++@dataclass(frozen=True)
++class Order:
++    customer: Customer
++    lines: list
++    goods: float
++    tax: float
++    shipping: float
++
++    @property
++    def total(self) -> float:
++        return round(self.goods + self.tax + self.shipping, 2)
++
++
++def place_order(
++    customer: Customer, cart: Cart, stock: Stock, code: str | None = None
++) -> Order:
++    """Price the cart, take the books from stock and return the order."""
++    lines = cart.lines()
++    if not lines:
++        raise ValueError("the cart is empty")
++    goods = apply_code(subtotal(lines), code)
++    tax = tax_for(goods, customer.country)
++    shipping = shipping_fee(cart.item_count(), customer.country)
++    for isbn, quantity in lines:
++        stock.take(isbn, quantity)
++    return Order(customer, lines, goods, tax, shipping)
+diff --git a/bookshop/pricing.py b/bookshop/pricing.py
+new file mode 100644
+index 0000000..a3901b1
+--- /dev/null
++++ b/bookshop/pricing.py
+@@ -0,0 +1,11 @@
++"""Prices before discounts, tax and shipping."""
++
++from bookshop.catalog import find_book
++
++
++def line_total(isbn: str, quantity: int) -> float:
++    return round(find_book(isbn).price * quantity, 2)
++
++
++def subtotal(lines: list) -> float:
++    return round(sum(line_total(isbn, quantity) for isbn, quantity in lines), 2)
+diff --git a/bookshop/receipts.py b/bookshop/receipts.py
+new file mode 100644
+index 0000000..ca08742
+--- /dev/null
++++ b/bookshop/receipts.py
+@@ -0,0 +1,15 @@
++"""The receipt the customer gets by e-mail."""
++
++from bookshop.catalog import find_book
++from bookshop.orders import Order
++
++
++def render_receipt(order: Order) -> str:
++    rows = [f"Receipt for {order.customer.name}"]
++    for isbn, quantity in order.lines:
++        rows.append(f"{quantity} x {find_book(isbn).title}")
++    rows.append(f"Books: {order.goods:.2f}")
++    rows.append(f"Tax: {order.tax:.2f}")
++    rows.append(f"Shipping: {order.shipping:.2f}")
++    rows.append(f"Total: {order.total:.2f}")
++    return "\n".join(rows) + "\n"
+diff --git a/bookshop/shipping.py b/bookshop/shipping.py
+new file mode 100644
+index 0000000..f68ad8b
+--- /dev/null
++++ b/bookshop/shipping.py
+@@ -0,0 +1,10 @@
++"""Shipping fees."""
++
++FREE_FROM_ITEMS = 3
++
++
++def shipping_fee(item_count: int, country: str) -> float:
++    """Free from three books; otherwise a flat fee, higher abroad."""
++    if item_count >= FREE_FROM_ITEMS:
++        return 0.0
++    return 3.5 if country == "DE" else 9.0
+diff --git a/bookshop/tax.py b/bookshop/tax.py
+new file mode 100644
+index 0000000..6296acd
+--- /dev/null
++++ b/bookshop/tax.py
+@@ -0,0 +1,9 @@
++"""Sales tax by country."""
++
++RATES = {"DE": 0.07, "FR": 0.055, "US": 0.0}
++
++
++def tax_for(amount: float, country: str) -> float:
++    if country not in RATES:
++        raise ValueError(f"we do not ship to {country}")
++    return round(amount * RATES[country], 2)
+diff --git a/tests/__init__.py b/tests/__init__.py
+new file mode 100644
+index 0000000..e69de29
+diff --git a/tests/test_cart.py b/tests/test_cart.py
+new file mode 100644
+index 0000000..e5b5c87
+--- /dev/null
++++ b/tests/test_cart.py
+@@ -0,0 +1,30 @@
++import unittest
++
++from bookshop.cart import Cart
++from bookshop.inventory import Stock
++
++
++class CartTest(unittest.TestCase):
++    def test_adds_up_lines(self) -> None:
++        cart = Cart()
++        cart.add("978-0")
++        cart.add("978-2", 2)
++        cart.add("978-0")
++        self.assertEqual(cart.lines(), [("978-0", 2), ("978-2", 2)])
++        self.assertEqual(cart.item_count(), 4)
++
++    def test_rejects_zero(self) -> None:
++        with self.assertRaises(ValueError):
++            Cart().add("978-0", 0)
++
++
++class StockTest(unittest.TestCase):
++    def test_take(self) -> None:
++        stock = Stock({"978-0": 3})
++        stock.take("978-0", 2)
++        self.assertEqual(stock.available("978-0"), 1)
++        self.assertEqual(stock.available("978-9"), 0)
++
++    def test_too_few(self) -> None:
++        with self.assertRaises(ValueError):
++            Stock({"978-0": 1}).take("978-0", 2)
+diff --git a/tests/test_catalog.py b/tests/test_catalog.py
+new file mode 100644
+index 0000000..cd34cfa
+--- /dev/null
++++ b/tests/test_catalog.py
+@@ -0,0 +1,12 @@
++import unittest
++
++from bookshop.catalog import find_book
++
++
++class CatalogTest(unittest.TestCase):
++    def test_known_book(self) -> None:
++        self.assertEqual(find_book("978-1").title, "Maps of Salt")
++
++    def test_unknown_book(self) -> None:
++        with self.assertRaises(ValueError):
++            find_book("000")
+diff --git a/tests/test_orders.py b/tests/test_orders.py
+new file mode 100644
+index 0000000..4d0bd4d
+--- /dev/null
++++ b/tests/test_orders.py
+@@ -0,0 +1,40 @@
++import unittest
++
++from bookshop.cart import Cart
++from bookshop.customers import new_customer
++from bookshop.inventory import Stock
++from bookshop.orders import place_order
++from bookshop.receipts import render_receipt
++
++
++def cart_of(*lines) -> Cart:
++    cart = Cart()
++    for isbn, quantity in lines:
++        cart.add(isbn, quantity)
++    return cart
++
++
++class OrdersTest(unittest.TestCase):
++    def setUp(self) -> None:
++        self.customer = new_customer("Ada", "ada@example.com", "DE")
++        self.stock = Stock({"978-0": 5, "978-1": 1})
++
++    def test_places_order_and_takes_stock(self) -> None:
++        order = place_order(self.customer, cart_of(("978-0", 2)), self.stock, "READ10")
++        self.assertEqual((order.goods, order.tax, order.shipping), (22.5, 1.58, 3.5))
++        self.assertEqual(order.total, 27.58)
++        self.assertEqual(self.stock.available("978-0"), 3)
++
++    def test_empty_cart(self) -> None:
++        with self.assertRaises(ValueError):
++            place_order(self.customer, Cart(), self.stock)
++
++    def test_receipt(self) -> None:
++        order = place_order(self.customer, cart_of(("978-1", 1)), self.stock)
++        receipt = render_receipt(order)
++        self.assertIn("1 x Maps of Salt", receipt)
++        self.assertTrue(receipt.endswith("Total: 24.90\n"))
++
++    def test_bad_email(self) -> None:
++        with self.assertRaises(ValueError):
++            new_customer("Bo", "bo.example.com", "FR")
+diff --git a/tests/test_prices.py b/tests/test_prices.py
+new file mode 100644
+index 0000000..51e24c8
+--- /dev/null
++++ b/tests/test_prices.py
+@@ -0,0 +1,28 @@
++import unittest
++
++from bookshop.discounts import apply_code
++from bookshop.pricing import line_total, subtotal
++from bookshop.shipping import shipping_fee
++from bookshop.tax import tax_for
++
++
++class PricesTest(unittest.TestCase):
++    def test_line_and_subtotal(self) -> None:
++        self.assertEqual(line_total("978-0", 2), 25.0)
++        self.assertEqual(subtotal([("978-0", 2), ("978-2", 1)]), 33.0)
++
++    def test_discount_codes(self) -> None:
++        self.assertEqual(apply_code(40.0, None), 40.0)
++        self.assertEqual(apply_code(40.0, "READ10"), 36.0)
++        with self.assertRaises(ValueError):
++            apply_code(40.0, "FREE")
++
++    def test_tax(self) -> None:
++        self.assertEqual(tax_for(100.0, "DE"), 7.0)
++        with self.assertRaises(ValueError):
++            tax_for(100.0, "XX")
++
++    def test_shipping(self) -> None:
++        self.assertEqual(shipping_fee(3, "FR"), 0.0)
++        self.assertEqual(shipping_fee(1, "DE"), 3.5)
++        self.assertEqual(shipping_fee(2, "US"), 9.0)

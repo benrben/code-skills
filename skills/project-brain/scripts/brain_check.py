@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Check the project brain in ``.brain/`` and every ``@brain:`` pointer.
+"""Check the project brain in ``.brain/`` and every pointer and link to it.
 
 Errors fail the check (exit 1). Warnings ask for consolidation and do not
 fail. The last two lines are ``BRAIN_ITEMS=<errors>`` and
@@ -14,11 +14,13 @@ import hashlib
 from fnmatch import fnmatchcase
 import re
 import subprocess
+import sys
 from dataclasses import dataclass
 from datetime import date
 from pathlib import Path
+from urllib.parse import unquote
 
-DESCRIPTION = "Check the project brain and every @brain: pointer."
+DESCRIPTION = "Check the project brain and every pointer and link to it."
 BRAIN = ".brain"
 FOLDERS = ("product", "decisions", "experience")
 INDEX = "INDEX.md"
@@ -27,6 +29,7 @@ ADR_SECTION = "## Rejected Alternatives"
 EXPERIENCE_LABELS = ("**Trigger:**", "**What Broke:**", "**Rule:**")
 EXPERIENCE_MAX_LINES = 15
 CONSOLIDATE_AT = 30
+SHOWN_PLACES = 3
 PROSE_SUFFIXES = (".md", ".markdown", ".rst", ".txt")
 SKIPPED_DIRECTORIES = {".git", BRAIN, "node_modules", ".venv", "__pycache__"}
 
@@ -37,9 +40,18 @@ SUPERSEDED_BY = re.compile(
 )
 SUPERSEDES = re.compile(r"^Supersedes:[ \t]*(.*)$", re.MULTILINE)
 APPLIES_TO = re.compile(r"^Applies to:[ \t]*(.*)$", re.MULTILINE)
-HEADING = re.compile(r"^#{1,6}\s+(.*?)\s*#*\s*$")
+HEADING = re.compile(r"^#{1,6}\s+(.*?)\s*#*\s*$", re.MULTILINE)
 FENCE = re.compile(r"^ {0,3}(`{3,}|~{3,})(.*)$")
 INDEX_LINK = re.compile(r"\]\(([^)#\s]+)")
+INDEX_ENTRY = re.compile(r"\]\((?:\./)?([^)#\s]+)[^)]*\)\s*(?:[—–:-]+\s*)?(.*)")
+RETIRED = re.compile(
+    r"(?i)\W*(Superseded|Deprecated)\b(?=\W*$|\W*by\b|\s*[.:;,(—–]|\s+-)"
+)
+CODE_SPAN = re.compile(r"(`+)(?!`).*?(?<!`)\1(?!`)")
+LINK = re.compile(  # An inline or reference link to a path, not to a URL or an anchor.
+    r"(?i)(?:\]\(|^ {0,3}\[(?!\^)[^\]]+\]:)\s*"
+    r"(?!<?(?:#|//|[a-z][a-z0-9+.-]*:))(?:<([^>]+)>|([^)\s]+))"
+)
 
 
 @dataclass(frozen=True)
@@ -141,6 +153,20 @@ def pointer_findings(brain: Path, relative: str, text: str) -> list[Finding]:
     return findings
 
 
+def link_findings(root: Path, label: str, text: str) -> list[Finding]:
+    """Relative Markdown links that lead into the brain and reach nothing."""
+    findings = []
+    for number, line in enumerate(visible_text(text).splitlines(), 1):
+        for match in LINK.finditer(CODE_SPAN.sub("", line)):
+            target = (match[1] or match[2]).partition("#")[0]
+            base = root if target.startswith("/") else (root / label).parent
+            linked = base / unquote(target).lstrip("/")
+            if is_inside(root / BRAIN, linked) and not linked.exists():
+                message = f"links to {target}, which does not exist"
+                findings.append(Finding(label, number, message))
+    return findings
+
+
 def tracked_files(root: Path) -> list[str]:
     """Files git tracks or would track; every file when git is unavailable."""
     command = ["git", "ls-files", "-co", "--exclude-standard", "-z"]
@@ -159,7 +185,6 @@ def tracked_files(root: Path) -> list[str]:
         name
         for name in listed
         if not SKIPPED_DIRECTORIES.intersection(name.split("/"))
-        and not name.lower().endswith(PROSE_SUFFIXES)
         and (root / name).is_file()
     )
 
@@ -171,12 +196,50 @@ def code_text(path: Path) -> str | None:
     return data.decode("utf-8", errors="replace")
 
 
-def all_pointer_findings(root: Path) -> list[Finding]:
+def project_findings(root: Path) -> list[Finding]:
+    """Code reaches the brain through pointers, and Markdown through links."""
     findings = []
     for relative in tracked_files(root):
-        text = code_text(root / relative)
-        if text is not None:
+        text = code_text(root / relative) or ""
+        if relative.lower().endswith((".md", ".markdown")):
+            findings.extend(link_findings(root, relative, text))
+        elif not relative.lower().endswith(PROSE_SUFFIXES):
             findings.extend(pointer_findings(root / BRAIN, relative, text))
+    return findings
+
+
+def index_entries(folder: Path) -> dict[str, tuple[int, str]]:
+    """The line number and the summary that INDEX.md gives each record."""
+    text = code_text(folder / INDEX) if (folder / INDEX).is_file() else ""
+    return {
+        match[1]: (number, match[2].strip())
+        for number, line in enumerate(visible_text(text or "").splitlines(), 1)
+        if (match := INDEX_ENTRY.search(line))
+    }
+
+
+def index_status_findings(folder: Path, label: str) -> list[Finding]:
+    """An agent skips a record its index calls retired, so the two must agree."""
+    findings = []
+    for name, (number, summary) in index_entries(folder).items():
+        if (retired := RETIRED.match(summary)) and (folder / name).is_file():
+            word = retired[1].capitalize()
+            status = status_of(code_text(folder / name) or "")
+            if status in STATUSES and status != word:
+                message = f"calls {name} {word}, but its status is {status}"
+                findings.append(Finding(f"{label}/{INDEX}", number, message))
+    return findings
+
+
+def misplaced_findings(brain: Path) -> list[Finding]:
+    """Records no lookup or check would read. A plain note at the top is fine."""
+    message = f"is never read there; move it directly into {'/, '.join(FOLDERS)}/"
+    findings = []
+    for path in sorted(brain.rglob("*.md")):
+        name = path.relative_to(brain).as_posix()
+        folder = name.rpartition("/")[0]
+        if folder not in FOLDERS and (folder or status_of(code_text(path) or "")):
+            findings.append(Finding(f"{BRAIN}/{name}", 1, message))
     return findings
 
 
@@ -270,13 +333,8 @@ def source_findings(root: Path, text: str, label: str) -> list[Finding]:
         return [Finding(label, 1, "Active product requires one named Source")]
     pins = re.findall(r"^Source SHA256:[ \t]*(.*)$", header, re.M)
     if len(pins) > 1:
-        return [
-            Finding(
-                label,
-                1,
-                "multiple Source SHA256 lines, provide a single verified digest",
-            )
-        ]
+        message = "multiple Source SHA256 lines, provide a single verified digest"
+        return [Finding(label, 1, message)]
     if pins:
         return verify_source(root, source, pins[0].strip(), label)
     return []
@@ -291,19 +349,72 @@ def verify_source(root: Path, source: str, digest: str, label: str) -> list[Find
     return []
 
 
-def relevant(root: Path, relative: str) -> list[str]:
-    """Combine explicit pointers with active path rules without loading them into the prompt."""
-    path = (root / relative).resolve()
-    relative = path.relative_to(root.resolve()).as_posix()
+def relevant(root: Path, relative: str) -> list[tuple[str, str, str]]:
+    """Each record for a path, the scope that covers it or "", and the place."""
+    path = root / relative
     is_code = path.is_file() and not relative.lower().endswith(PROSE_SUFFIXES)
-    code = code_text(path) if is_code else ""
-    matches = {m[1] for line in (code or "").splitlines() if (m := POINTER.match(line))}
-    brain = root / BRAIN
+    code = (code_text(path) if is_code else "") or ""
+    matches = [
+        (match[1].rstrip(".,;:)"), "", f"{relative}:{number}")
+        for number, line in enumerate(code.splitlines(), 1)
+        if (match := POINTER.match(line))
+    ]
     for folder in FOLDERS:
-        for doc in (brain / folder).glob("*.md"):
-            if doc.name != INDEX and applies(doc, relative):
-                matches.add(doc.relative_to(brain).as_posix())
-    return sorted(matches)
+        for doc in (root / BRAIN / folder).glob("*.md"):
+            if doc.name != INDEX and (scope := covering_scope(doc, relative)):
+                matches.append((f"{folder}/{doc.name}", scope, relative))
+    return matches
+
+
+def summary_of(brain: Path, target: str) -> str:
+    """Why a record is unusable, or its index summary, or its title."""
+    if problem := target_problem(brain, target):
+        return problem
+    path = brain / target.partition("#")[0]
+    title = HEADING.search(visible_text(path.read_text(encoding="utf-8")))
+    summary = index_entries(path.parent).get(path.name, (0, ""))[1]
+    return summary or (title[1] if title else f"no summary in {INDEX}")
+
+
+def reason_line(scope: str, places: list[str]) -> str:
+    more = len(places) - SHOWN_PLACES
+    shown = ", ".join(places[:SHOWN_PLACES]) + (f" and {more} more" if more > 0 else "")
+    if not scope:
+        return f"  @brain: {shown}"
+    return f"  Applies to: {scope}" + ("" if places == [scope] else f" ({shown})")
+
+
+def path_note(root: Path, path: str) -> tuple[str, str]:
+    """The path relative to the root, and what may make its lookup misleading."""
+    full = (root / path).resolve()
+    name = full.relative_to(root).as_posix()
+    if full.is_dir():
+        return f"{name}/", f"note: {name}/ is a folder; pass the files you will change"
+    note = f"note: {name} does not exist; check the spelling unless it is new"
+    return name, "" if full.exists() else note
+
+
+def lookup(root: Path, paths: list[str]) -> list[str]:
+    """Each record to read with its reasons, then notes on paths that need care."""
+    if not (root / BRAIN).is_dir():
+        return [f"note: {root} has no {BRAIN}/ folder; check --root"]
+    found: dict[str, dict[str, list[str]]] = {}
+    uncovered = []
+    notes = dict(path_note(root, path) for path in paths)
+    for relative in notes:
+        matches = relevant(root, relative)
+        if not matches:
+            uncovered.append(relative)
+        for target, scope, place in matches:
+            found.setdefault(target, {}).setdefault(scope, []).append(place)
+    lines = []
+    for target, reasons in sorted(found.items()):
+        lines.append(f"{target} — {summary_of(root / BRAIN, target)}")
+        lines.extend(reason_line(*reason) for reason in reasons.items())
+    lines.extend(filter(None, notes.values()))
+    if uncovered:
+        lines.append(f"note: no record covers {', '.join(uncovered)}")
+    return lines
 
 
 def scope_patterns(text: str) -> list[str]:
@@ -316,17 +427,17 @@ def scope_patterns(text: str) -> list[str]:
     return parts
 
 
-def applies(doc: Path, relative: str) -> bool:
+def covering_scope(doc: Path, relative: str) -> str:
+    """The first Applies to pattern of an Active record that covers the path."""
     text = doc.read_text(encoding="utf-8")
     if status_of(text) != "Active":
-        return False
+        return ""
     try:
         patterns = scope_patterns(text)
     except ValueError as exc:
         raise ValueError(f"{doc.name}: {exc}") from exc
-    return any(
-        fnmatchcase(relative, p + "*" if p.endswith("/") else p) for p in patterns if p
-    )
+    globs = ((p, p + "*" if p.endswith("/") else p) for p in patterns)
+    return next((p for p, glob in globs if fnmatchcase(relative, glob)), "")
 
 
 def review_findings(text: str, label: str) -> list[Finding]:
@@ -379,11 +490,11 @@ def document_findings(root: Path, folder: str, path: Path) -> list[Finding]:
     label = f"{BRAIN}/{folder}/{path.name}"
     text = path.read_text(encoding="utf-8", errors="replace")
     findings = lifecycle_findings(path, label, text)
+    findings.extend(link_findings(root, label, text))
     if folder != "experience":
-        try:
-            scope_patterns(text)
-        except ValueError as exc:
-            findings.append(Finding(label, 1, str(exc)))
+        scopes = stale_scope_findings(root, text, label)
+        active = status_of(text) == "Active"
+        findings.extend(found for found in scopes if active or not found.warning)
     if folder == "product":
         findings.extend(review_findings(text, label))
         findings.extend(source_findings(root, text, label))
@@ -437,6 +548,7 @@ def folder_findings(root: Path, folder: str) -> list[Finding]:
         return [Finding(label, 0, "folder is missing")]
     docs = sorted(p for p in directory.glob("*.md") if p.name != INDEX)
     findings = index_findings(directory, label, docs)
+    findings.extend(index_status_findings(directory, label))
     for doc in docs:
         findings.extend(document_findings(root, folder, doc))
     if folder == "decisions":
@@ -452,7 +564,8 @@ def check(root: Path) -> list[Finding]:
     if (root / BRAIN).is_dir():
         for folder in FOLDERS:
             findings.extend(folder_findings(root, folder))
-    return findings + all_pointer_findings(root)
+        findings.extend(misplaced_findings(root / BRAIN))
+    return findings + project_findings(root)
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -462,17 +575,17 @@ def main(argv: list[str] | None = None) -> int:
         "--for-path",
         metavar="PATH",
         nargs="+",
-        help="List the documents that cover these repository paths, then exit",
+        help="List the records that cover these repository paths and why, then exit",
     )
     args = parser.parse_args(argv)
     root = args.root.resolve()
+    if hasattr(sys.stdout, "reconfigure"):
+        sys.stdout.reconfigure(errors="backslashreplace")
     if args.for_path:
         try:
-            matches = {m for path in args.for_path for m in relevant(root, path)}
+            print("\n".join(lookup(root, args.for_path)))
         except ValueError as exc:
             parser.error(str(exc))
-        for match in sorted(matches):
-            print(match)
         return 0
     findings = check(root)
     for finding in findings:

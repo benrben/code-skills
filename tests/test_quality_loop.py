@@ -101,6 +101,20 @@ class MainTests(LoopTestCase):
             (code, state["scope"], state["reference"]), (1, "commit HEAD", "HEAD")
         )
 
+    def test_a_crowded_folder_fails_until_the_project_keeps_it_flat(self) -> None:
+        for number in range(10):
+            (self.root / f"part{number}.py").write_text(f"PART = {number}\n")
+        code, out, _ = self.loop("--local-changes", "--folders")
+        self.assertEqual(code, 1)
+        self.assertIn("./: source files 11 (was 1) (limit 10)", out)
+        settings = self.root / ".quality" / "quality-gate.json"
+        settings.write_text(json.dumps({"folder_size": {"flat": ["."]}}))
+        self.assertEqual(self.loop("--local-changes", "--folders")[0], 0)
+        settings.write_text(json.dumps({"folder_size": {"flat": "."}}))
+        code, out, err = self.loop("--local-changes", "--folders")
+        self.assertEqual(code, 2)
+        self.assertIn("folder_size.flat must be a list", out + err)
+
     def test_policy_change_needs_approval(self) -> None:
         policy = self.root / ".quality-policy"
         thresholds = self.root / "policy" / "quality-thresholds.json"

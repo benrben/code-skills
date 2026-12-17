@@ -1,6 +1,6 @@
 interface:
   display_name: "Architecture Simplifier"
   short_description: "Visual architecture audits, reuse discipline, and safe simplification"
-  default_prompt: "Use $architecture-simplifier to audit the architecture or simplify a design plan, generate the visual HTML report, and hand off approved cuts to code-discipline."
+  default_prompt: "Use $architecture-simplifier to audit the architecture or review a design plan. For a full audit, generate the visual HTML report; for a narrow question, answer directly. Hand off approved cuts to code-discipline."
 policy:
   allow_implicit_invocation: true

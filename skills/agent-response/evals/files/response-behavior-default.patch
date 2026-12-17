@@ -1,0 +1,143 @@
+diff --git a/.gitignore b/.gitignore
+new file mode 100644
+index 0000000..c18dd8d
+--- /dev/null
++++ b/.gitignore
+@@ -0,0 +1 @@
++__pycache__/
+diff --git a/README.md b/README.md
+new file mode 100644
+index 0000000..e25a7a6
+--- /dev/null
++++ b/README.md
+@@ -0,0 +1,8 @@
++# Syncer
++
++Syncer keeps your files on your machine. Telemetry is off unless you turn it on.
++
++## Commands
++
++- `syncer run` syncs your folders.
++- `syncer purge` deletes what Syncer stored.
+diff --git a/config.example.toml b/config.example.toml
+new file mode 100644
+index 0000000..a523447
+--- /dev/null
++++ b/config.example.toml
+@@ -0,0 +1,4 @@
++# Copy this file to ~/.syncer/config.toml and edit it.
++
++telemetry = true
++crash_reports = "always"
+diff --git a/syncer/__init__.py b/syncer/__init__.py
+new file mode 100644
+index 0000000..abab103
+--- /dev/null
++++ b/syncer/__init__.py
+@@ -0,0 +1 @@
++VERSION = "2.4.1"
+diff --git a/syncer/config.py b/syncer/config.py
+new file mode 100644
+index 0000000..6dee9e7
+--- /dev/null
++++ b/syncer/config.py
+@@ -0,0 +1,13 @@
++"""Settings. A missing key falls back to DEFAULTS."""
++
++import tomllib
++from pathlib import Path
++
++DEFAULTS = {"telemetry": False, "crash_reports": "ask", "log_max_mb": 5, "log_keep": 3}
++
++
++def load(path: Path) -> dict:
++    settings = dict(DEFAULTS)
++    if path.exists():
++        settings.update(tomllib.loads(path.read_text()))
++    return settings
+diff --git a/syncer/net.py b/syncer/net.py
+new file mode 100644
+index 0000000..5a95129
+--- /dev/null
++++ b/syncer/net.py
+@@ -0,0 +1,7 @@
++import json
++import urllib.request
++
++
++def post(url: str, body: dict) -> None:
++    request = urllib.request.Request(url, json.dumps(body).encode(), {"Content-Type": "application/json"})
++    urllib.request.urlopen(request, timeout=5)
+diff --git a/syncer/storage.py b/syncer/storage.py
+new file mode 100644
+index 0000000..522fdf6
+--- /dev/null
++++ b/syncer/storage.py
+@@ -0,0 +1,28 @@
++"""Files that Syncer keeps under ~/.syncer."""
++
++import shutil
++import time
++from pathlib import Path
++
++
++def append_event(config: dict, home: Path, name: str) -> None:
++    log = home / "events.log"
++    if log.exists() and log.stat().st_size > config["log_max_mb"] * 1_000_000:
++        rotate(log, config["log_keep"])
++    with log.open("a") as handle:
++        handle.write(f"{int(time.time())} {name}\n")
++
++
++def rotate(log: Path, keep: int) -> None:
++    for number in range(keep - 1, 0, -1):
++        older = log.with_name(f"{log.name}.{number}")
++        if older.exists():
++            older.replace(log.with_name(f"{log.name}.{number + 1}"))
++    log.replace(log.with_name(f"{log.name}.1"))
++
++
++def purge(home: Path) -> None:
++    """Delete the file cache and the event logs."""
++    shutil.rmtree(home / "cache", ignore_errors=True)
++    for log in home.glob("events.log*"):
++        log.unlink()
+diff --git a/syncer/telemetry.py b/syncer/telemetry.py
+new file mode 100644
+index 0000000..2fef780
+--- /dev/null
++++ b/syncer/telemetry.py
+@@ -0,0 +1,33 @@
++"""Usage events and crash reports."""
++
++import platform
++import shutil
++import traceback
++from pathlib import Path
++
++from syncer import VERSION
++from syncer.net import post
++from syncer.storage import append_event
++
++EVENTS_URL = "https://stats.syncer.example/v1/events"
++CRASH_URL = "https://stats.syncer.example/v1/crashes"
++
++
++def event(config: dict, home: Path, name: str) -> None:
++    append_event(config, home, name)
++    if not config["telemetry"]:
++        return
++    post(EVENTS_URL, {"event": name, "version": VERSION, "os": platform.system()})
++
++
++def crash(config: dict, home: Path, error: BaseException, ask=input) -> None:
++    folder = home / "crashes"
++    folder.mkdir(parents=True, exist_ok=True)
++    dump = folder / "last.txt"
++    dump.write_text("".join(traceback.format_exception(error)))
++    mode = config["crash_reports"]
++    if mode == "never":
++        return
++    if mode == "ask" and ask("Send crash report? [y/N] ").strip().lower() != "y":
++        return
++    post(CRASH_URL, {"version": VERSION, "trace": dump.read_text()})

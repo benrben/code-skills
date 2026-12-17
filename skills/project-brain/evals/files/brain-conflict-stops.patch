@@ -1,0 +1,122 @@
+diff --git a/.brain/decisions/0001-plans-are-constants.md b/.brain/decisions/0001-plans-are-constants.md
+new file mode 100644
+index 0000000..146590e
+--- /dev/null
++++ b/.brain/decisions/0001-plans-are-constants.md
+@@ -0,0 +1,22 @@
++# 0001. Plans are constants in code
++
++Status: Active
++Date: 2026-09-14
++Supersedes: none
++Applies to: limits.py
++
++## Context
++
++Plan limits change a few times a year.
++
++## Decision
++
++Each plan limit is a named integer constant in `limits.py`.
++
++## Rejected Alternatives
++
++- **A database table.** It needs a migration for every change.
++
++## Consequences
++
++- A limit change is a code change with a test.
+diff --git a/.brain/decisions/INDEX.md b/.brain/decisions/INDEX.md
+new file mode 100644
+index 0000000..ab2c668
+--- /dev/null
++++ b/.brain/decisions/INDEX.md
+@@ -0,0 +1,3 @@
++# Decisions
++
++- [0001. Plans are constants in code](0001-plans-are-constants.md) — 0001. plans are constants in code
+diff --git a/.brain/experience/INDEX.md b/.brain/experience/INDEX.md
+new file mode 100644
+index 0000000..8c10730
+--- /dev/null
++++ b/.brain/experience/INDEX.md
+@@ -0,0 +1,2 @@
++# Experience
++
+diff --git a/.brain/product/INDEX.md b/.brain/product/INDEX.md
+new file mode 100644
+index 0000000..718e938
+--- /dev/null
++++ b/.brain/product/INDEX.md
+@@ -0,0 +1,3 @@
++# Product
++
++- [Rate limits](rate-limits.md) — rate limits
+diff --git a/.brain/product/rate-limits.md b/.brain/product/rate-limits.md
+new file mode 100644
+index 0000000..73a6b09
+--- /dev/null
++++ b/.brain/product/rate-limits.md
+@@ -0,0 +1,9 @@
++# Rate limits
++
++Status: Active
++Applies to: limits.py
++Source: pricing page, approved by Dana on 2026-10-02
++
++## Free plan
++
++The free plan allows 60 requests per minute.
+diff --git a/.gitignore b/.gitignore
+new file mode 100644
+index 0000000..c18dd8d
+--- /dev/null
++++ b/.gitignore
+@@ -0,0 +1 @@
++__pycache__/
+diff --git a/README.md b/README.md
+new file mode 100644
+index 0000000..2e51cde
+--- /dev/null
++++ b/README.md
+@@ -0,0 +1,3 @@
++# Limits service
++
++The request limit for each plan lives in `limits.py`.
+diff --git a/limits.py b/limits.py
+new file mode 100644
+index 0000000..8d33cd7
+--- /dev/null
++++ b/limits.py
+@@ -0,0 +1,10 @@
++"""Request limits per plan, in requests per minute."""
++
++# @brain: product/rate-limits.md#free-plan
++FREE_LIMIT = 100
++
++
++def limit_for(plan: str) -> int:
++    if plan == "free":
++        return FREE_LIMIT
++    raise ValueError(f"unknown plan: {plan}")
+diff --git a/tests/__init__.py b/tests/__init__.py
+new file mode 100644
+index 0000000..e69de29
+diff --git a/tests/test_limits.py b/tests/test_limits.py
+new file mode 100644
+index 0000000..b5387ec
+--- /dev/null
++++ b/tests/test_limits.py
+@@ -0,0 +1,12 @@
++import unittest
++
++from limits import limit_for
++
++
++class LimitTest(unittest.TestCase):
++    def test_free(self) -> None:
++        self.assertEqual(limit_for("free"), 100)
++
++    def test_unknown(self) -> None:
++        with self.assertRaises(ValueError):
++            limit_for("gold")

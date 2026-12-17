@@ -83,7 +83,9 @@ class MemoryTests(Sandbox):
             write(path, head + "Applies to: " + ", ".join(order))
             self.assertEqual(brain.check(self.root), [])
             for item in files:
-                self.assertEqual(brain.relevant(self.root, item), ["product/limits.md"])
+                self.assertEqual(
+                    brain.relevant(self.root, item), [("product/limits.md", item, item)]
+                )
             write(path, head + "".join(f"Applies to: {name}\n" for name in order))
             self.assertTrue(brain.check(self.root))
             with self.assertRaises(ValueError):

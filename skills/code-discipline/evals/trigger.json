@@ -1,0 +1,42 @@
+[
+  {
+    "query": "add a --dry-run flag to sync.py so it just prints which files it would upload, nothing else should change",
+    "should_trigger": true
+  },
+  {
+    "query": "test_export_handles_unicode in tests/test_export.py passes on my mac but fails on CI with a UnicodeEncodeError, can you fix it",
+    "should_trigger": true
+  },
+  {
+    "query": "parse_invoice() in billing/parse.py is like 200 lines with 6 levels of ifs, please break it up without changing behaviour",
+    "should_trigger": true
+  },
+  {
+    "query": "can you look over my changes on this branch before I open the PR? mostly api/handlers.py and the new tests",
+    "should_trigger": true
+  },
+  {
+    "query": "users with an apostrophe in their name crash the signup form, stack trace points at accounts/validate.py line 41",
+    "should_trigger": true
+  },
+  {
+    "query": "I want every change in this repo checked for coverage and complexity automatically, set that up and pick sensible limits",
+    "should_trigger": true
+  },
+  {
+    "query": "explain in plain words what the regex in utils/dates.py matches, I don't want to change it, just understand it",
+    "should_trigger": false
+  },
+  {
+    "query": "write release notes for v2.3 from CHANGELOG.md, short and friendly, for the blog",
+    "should_trigger": false
+  },
+  {
+    "query": "for a new python project in 2026, pytest or unittest? just want your opinion, no code",
+    "should_trigger": false
+  },
+  {
+    "query": "turn bugs.csv into a spreadsheet grouped by severity with a count per team",
+    "should_trigger": false
+  }
+]

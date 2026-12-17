@@ -1,0 +1,42 @@
+[
+  {
+    "query": "before I touch payments/refund.py, is there anything written down about how refunds are supposed to work? there's a .brain folder in the repo",
+    "should_trigger": true
+  },
+  {
+    "query": "remember this for later: we never call the partner API more than 5 times a second, they'll ban our key. write it down so the next person knows",
+    "should_trigger": true
+  },
+  {
+    "query": "why do we store prices as integer cents in models/price.py? someone must have decided that at some point",
+    "should_trigger": true
+  },
+  {
+    "query": "we're moving background jobs from celery to rq, record that decision with the reasons we discussed",
+    "should_trigger": true
+  },
+  {
+    "query": "the pricing page says free users get 60 requests a minute but limits.py says 100, which one is right?",
+    "should_trigger": true
+  },
+  {
+    "query": "finally found the flaky webhook bug in retry.py, it was clock skew between the workers. make sure nobody hits this again",
+    "should_trigger": true
+  },
+  {
+    "query": "update the install section of README.md to say we need python 3.9 or newer",
+    "should_trigger": false
+  },
+  {
+    "query": "write a CHANGELOG entry for 2.4 from the merged PRs",
+    "should_trigger": false
+  },
+  {
+    "query": "add docstrings to every public function in retry.py",
+    "should_trigger": false
+  },
+  {
+    "query": "summarize what changed in the last 5 commits for standup",
+    "should_trigger": false
+  }
+]

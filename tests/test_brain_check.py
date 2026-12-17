@@ -298,6 +298,233 @@ class PointerTests(BrainTestCase):
             self.assertEqual(brain_check.tracked_files(self.root), ["kept.py"])
 
 
+class BlindSpotTests(BrainTestCase):
+    """Faults the check once reported as a clean brain."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.healthy_brain()
+
+    def test_a_product_rule_for_a_deleted_folder_warns(self) -> None:
+        scoped = PRODUCT.replace(
+            "Source:", "Applies to: src/, src/gone/, lib/*.py\nSource:"
+        )
+        self.doc("product", "tiers.md", scoped)
+        message = "applies to src/gone/, which no longer exists"
+        self.assertEqual(self.messages(), [(".brain/product/tiers.md", message, True)])
+
+    def test_a_decision_for_a_missing_file_warns_only_while_active(self) -> None:
+        scoped = ADR.replace("Date:", "Applies to: src/gone.py\nDate:")
+        self.doc("decisions", "0002-new.md", scoped + "Supersedes: 0003\n")
+        old = scoped.replace("Status: Active", "Status: Superseded")
+        self.doc("decisions", "0003-old.md", old + "Superseded by: 0002-new.md\n")
+        message = "applies to src/gone.py, which no longer exists"
+        self.assertEqual(
+            self.messages(), [(".brain/decisions/0002-new.md", message, True)]
+        )
+
+    def test_a_broken_link_between_records_fails(self) -> None:
+        links = (
+            "\nSee [queue](../decisions/0001-queue.md#context), [gone](<old.md>),\n"
+            "[lost](../decisions/0009-lost.md#why), [code](../../src/none.py),\n"
+            "[web](https://x.io/.brain/a.md), `[x](sample.md)` and [top](#rules).\n"
+            "```\n[example](example.md)\n```\n[ref]: ../experience/none.md\n"
+        )
+        self.doc("product", "tiers.md", PRODUCT + links)
+        label = ".brain/product/tiers.md"
+        self.assertEqual(
+            self.messages(),
+            [
+                (label, "links to old.md, which does not exist", False),
+                (
+                    label,
+                    "links to ../decisions/0009-lost.md, which does not exist",
+                    False,
+                ),
+                (label, "links to ../experience/none.md, which does not exist", False),
+            ],
+        )
+
+    def test_a_broken_link_from_the_docs_into_the_brain_fails(self) -> None:
+        self.write(
+            "docs/guide.md",
+            "[ok](../.brain/product/refunds.md)\n[home](/.brain/product/none.md)\n"
+            "[gone](../.brain/product/no%20ne.md)\n[other](missing.md)\n",
+        )
+        self.write("node_modules/pkg/README.md", "[x](../../.brain/product/none.md)\n")
+        with mock.patch.object(brain_check.subprocess, "run", side_effect=OSError):
+            found = [str(finding) for finding in brain_check.check(self.root)]
+        self.assertEqual(
+            found,
+            [
+                "docs/guide.md:2: error: "
+                "links to /.brain/product/none.md, which does not exist",
+                "docs/guide.md:3: error: "
+                "links to ../.brain/product/no%20ne.md, which does not exist",
+            ],
+        )
+
+    def test_an_index_cannot_retire_an_active_record(self) -> None:
+        index = self.root / ".brain" / "decisions" / "INDEX.md"
+        for summary in (
+            "Superseded by 0009",
+            "deprecated",
+            "**Superseded**",
+            "Deprecated: old queue",
+        ):
+            with self.subTest(summary=summary):
+                index.write_text(f"# Decisions\n\n- [Q](0001-queue.md) — {summary}\n")
+                word = "Superseded" if "uperseded" in summary else "Deprecated"
+                message = f"calls 0001-queue.md {word}, but its status is Active"
+                self.assertEqual(
+                    self.messages(), [(".brain/decisions/INDEX.md", message, False)]
+                )
+
+    def test_an_index_summary_may_mention_retired_things(self) -> None:
+        index = self.root / ".brain" / "decisions" / "INDEX.md"
+        for summary in (
+            "why the superseded queue lost",
+            "Superseded orders stay readable",
+            "Deprecated endpoints answer 410",
+        ):
+            with self.subTest(summary=summary):
+                index.write_text(f"- [Q](0001-queue.md) — {summary}\n")
+                self.assertEqual(self.messages(), [])
+
+    def test_a_retired_record_may_say_so_in_the_index(self) -> None:
+        old = ADR.replace("Status: Active", "Status: Superseded")
+        self.write(
+            ".brain/decisions/0002-old.md", old + "Superseded by: 0001-queue.md\n"
+        )
+        self.write(".brain/decisions/0001-queue.md", ADR + "Supersedes: 0002\n")
+        index = self.root / ".brain" / "decisions" / "INDEX.md"
+        index.write_text(
+            "- [Q](0001-queue.md) — one queue\n- [O](0002-old.md) — Superseded by 0001\n"
+        )
+        self.assertEqual(self.messages(), [])
+
+    def test_a_record_outside_the_three_folders_fails(self) -> None:
+        self.write(".brain/README.md", "# How this brain works\n")
+        self.write(".brain/0003-loose.md", ADR)
+        self.write(".brain/decisions/2026/0002-hidden.md", "no status\n")
+        self.write(".brain/notes/rule.md", PRODUCT)
+        message = (
+            "is never read there; move it directly into "
+            "product/, decisions/, experience/"
+        )
+        self.assertEqual(
+            self.messages(),
+            [
+                (".brain/0003-loose.md", message, False),
+                (".brain/decisions/2026/0002-hidden.md", message, False),
+                (".brain/notes/rule.md", message, False),
+            ],
+        )
+
+
+class LookupTests(BrainTestCase):
+    def lookup(self, *paths: str) -> list[str]:
+        output = io.StringIO()
+        with contextlib.redirect_stdout(output):
+            code = brain_check.main(["--root", str(self.root), "--for-path", *paths])
+        self.assertEqual(code, 0)
+        return output.getvalue().splitlines()
+
+    def test_each_record_shows_its_summary_and_why_it_matched(self) -> None:
+        self.healthy_brain()
+        self.write(
+            "src/app.py", "x = 1\n# @brain: product/refunds.md#refund-window-30-days\n"
+        )
+        index = self.root / ".brain" / "experience" / "INDEX.md"
+        index.write_text("- [CI clock](ci-clock.md) — when a date test fails in CI\n")
+        self.assertEqual(
+            self.lookup("src/app.py"),
+            [
+                "experience/ci-clock.md — when a date test fails in CI",
+                "  Applies to: src/app.py",
+                "product/refunds.md#refund-window-30-days — summary",
+                "  @brain: src/app.py:2",
+            ],
+        )
+
+    def test_a_record_for_many_files_names_the_first_three(self) -> None:
+        self.healthy_brain()
+        wide = EXPERIENCE.replace("src/app.py", "src/")
+        self.write(".brain/experience/ci-clock.md", wide)
+        names = [f"src/{letter}.py" for letter in "abcde"]
+        for name in names:
+            self.write(name, "x = 1\n")
+        self.assertEqual(
+            self.lookup(*names),
+            [
+                "experience/ci-clock.md — summary",
+                "  Applies to: src/ (src/a.py, src/b.py, src/c.py and 2 more)",
+            ],
+        )
+
+    def test_a_record_missing_from_its_index_shows_its_title(self) -> None:
+        self.healthy_brain()
+        (self.root / ".brain" / "experience" / "INDEX.md").unlink()
+        self.assertEqual(
+            self.lookup("src/app.py")[0], "experience/ci-clock.md — CI clock"
+        )
+
+    def test_a_pointer_to_an_unusable_record_says_so(self) -> None:
+        self.healthy_brain()
+        self.write("src/b.py", "# @brain: product/none.md\n")
+        self.assertEqual(
+            self.lookup("src/b.py"),
+            ["product/none.md — does not exist", "  @brain: src/b.py:1"],
+        )
+
+    def test_the_three_silent_cases_are_told_apart(self) -> None:
+        self.healthy_brain()
+        self.write("src/b.py", "x = 1\n")
+        self.assertEqual(self.lookup("src/b.py"), ["note: no record covers src/b.py"])
+        missing = "note: src/ap.py does not exist; check the spelling unless it is new"
+        self.assertEqual(
+            self.lookup("src/ap.py"), [missing, "note: no record covers src/ap.py"]
+        )
+        self.assertEqual(
+            self.lookup("src/app.py", "src/ap.py")[2:],
+            [missing, "note: no record covers src/ap.py"],
+        )
+        (self.root / ".brain").rename(self.root / "elsewhere")
+        self.assertEqual(
+            self.lookup("src/b.py"),
+            [f"note: {self.root} has no .brain/ folder; check --root"],
+        )
+
+    def test_a_new_file_gets_the_records_that_cover_its_folder(self) -> None:
+        self.healthy_brain()
+        wide = EXPERIENCE.replace("src/app.py", "src/")
+        self.write(".brain/experience/ci-clock.md", wide)
+        lines = self.lookup("src/new.py")
+        self.assertEqual(lines[0], "experience/ci-clock.md — summary")
+        self.assertIn("src/new.py does not exist", lines[-1])
+
+    def test_a_folder_finds_the_records_that_cover_it(self) -> None:
+        self.healthy_brain()
+        wide = EXPERIENCE.replace("src/app.py", "src/")
+        self.write(".brain/experience/ci-clock.md", wide)
+        self.assertEqual(
+            self.lookup("src"),
+            [
+                "experience/ci-clock.md — summary",
+                "  Applies to: src/",
+                "note: src/ is a folder; pass the files you will change",
+            ],
+        )
+
+    def test_a_path_outside_the_project_is_refused(self) -> None:
+        self.healthy_brain()
+        with contextlib.redirect_stderr(io.StringIO()) as errors:
+            with self.assertRaises(SystemExit) as stopped:
+                brain_check.main(["--root", str(self.root), "--for-path", "../x.py"])
+        self.assertEqual(stopped.exception.code, 2)
+        self.assertIn("x.py", errors.getvalue())
+
+
 class AnchorTests(unittest.TestCase):
     def test_anchors_follow_github_rules(self) -> None:
         text = (

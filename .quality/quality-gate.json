@@ -3,6 +3,7 @@
     "shortcuts": true,
     "secrets": true,
     "file_loc": true,
+    "folder_size": true,
     "comments": false,
     "project_checks": true,
     "tests": true,
@@ -11,6 +12,11 @@
     "duplication": true,
     "dead_code": true,
     "vulnerabilities": true
+  },
+  "folder_size": {
+    "flat": [
+      "skills/code-discipline/scripts"
+    ]
   },
   "source": {
     "include": [],

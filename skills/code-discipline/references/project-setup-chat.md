@@ -28,7 +28,8 @@ and calls the supported local installer without downloading the skill:
 This installs the local working tree for Codex and Claude Code, including
 uncommitted edits, and verifies both. When retrying installation or replacing
 an existing managed copy at the user's request, add `--update`; a retry does
-not need another permission question. Never replace an unmanaged path.
+not need another permission question. Never replace an unmanaged path: it
+may hold the user's own files, and the installer replaces only copies it manages.
 Existing project policy and Git
 metadata remain untouched by installation. After installation, read the
 installed `SKILL.md` and this guide directly; agent discovery after restart is
@@ -96,7 +97,8 @@ to enable or disable. Offer a custom answer.
 Use one short question at a time,
 or at most three closely related questions; do not present the entire table
 as a form. Wait for each answer before moving to dependent choices. Silence, a
-preselected option, and detection do not accept a policy.
+preselected option, and detection do not accept a policy. The policy binds the
+project's future work, so only the user's own answer accepts it.
 
 Start with honesty checks, then code checks, tests, maintainability, the
 comment rule, and security. Every gate can be enabled or disabled for this project. Offer
@@ -107,7 +109,7 @@ individual choices within a group.
 | Honesty | `shortcuts` | Catches ways an agent can make checks pass without doing the work. It finds new suppression, skip, or focus markers, such as `# type: ignore`, `eslint-disable`, `.skip(`, and `.only(`. It also finds error handlers that silently swallow failures, production files hidden from the checks, and edits to the saved policy. Needs no tools. |
 | Code checks | `project_checks` | Runs the lint, type, format, and build commands the repository already declares. Uses only the repository's own tools and never installs any. A repository with no such commands has nothing to run here. |
 | Tests | `tests`, `coverage` | `tests` runs the project's test command once and fails on failures, skipped or filtered tests, or a test count that drops. `coverage` reads that same run and checks that tests reach the lines the change added or edited. Coverage uses the language's own tooling or pinned tools the skill installs into its cache. C/C++ projects built with CMake or Meson are measured with gcov. PHP needs pcov or Xdebug, and .NET needs `coverlet.collector`; until then coverage reports BLOCKED. |
-| Maintainability | `complexity`, `duplication`, `file_loc`, `dead_code` | Functions the change makes too branchy, deeply nested, or risky for their coverage (CRAP). New copies of existing code. Files that grow past the size limit. Functions the change leaves unused. Complexity, duplication, and dead code use pinned analyzers the skill installs into its cache; file size needs no tools. |
+| Maintainability | `complexity`, `duplication`, `file_loc`, `folder_size`, `dead_code` | Functions the change makes too branchy, deeply nested, or risky for their coverage (CRAP). New copies of existing code. Files that grow past the size limit, and folders that collect too many files. Functions the change leaves unused. Complexity, duplication, and dead code use pinned analyzers the skill installs into its cache; file size and folder size need no tools. A project with crowded folders keeps folder size on for changes only, because whole-repository runs judge every folder. |
 | Comment rule | `comments` | New comment blocks in code, and `@brain:`, `Why:`, or `Example:` pointer comments whose file does not exist. The rule moves reasons out of the code into the project brain (`.brain/`), with one comment line that points to the file. Needs no tools. It is a style choice: a team that wants explanations inside the code turns it off. A project with many old comment blocks keeps it on for changes only, because whole-repository runs judge every block. |
 | Security | `secrets`, `vulnerabilities` | Known credential formats in any changed text file, and known vulnerable versions of dependencies the change adds or upgrades. Secrets needs no tools. Vulnerability checks query an advisory database, so explain that network need before enabling them. A manifest without a lockfile fails because its versions cannot be checked. |
 
@@ -160,12 +162,14 @@ Skip threshold questions for disabled gates.
 | `complexity.cyclomatic_limit`, `complexity.cognitive_limit`, `complexity.nesting_limit` | Maximum per changed function: independent paths, how hard the control flow is to follow, and nested control levels. Lower is stricter. | 10, 15, and 4 |
 | `complexity.crap_limit` | Maximum per changed function. CRAP combines cyclomatic complexity with missing line coverage: `complexity^2 * (1 - coverage)^3 + complexity`. A fully covered function scores its complexity. Lower is stricter. | 10 |
 | `file_loc.max_lines` | Maximum physical lines per production file. A change fails when it pushes a file over the limit or grows a file that is already over it. Lower is stricter. | 600 lines |
+| `folder_size.max_files` | Maximum production files directly in one folder (at least 1). A change fails when it takes a folder over the limit or adds files to a folder already over it. Lower is stricter. | 10 files |
 | `comments.max_block_lines` | Maximum consecutive full-line comments in one place (at least 1). A longer block fails; the reason belongs in the project brain. Lower is stricter. | 1 line |
 | `duplication.min_tokens`, `duplication.min_lines` | Smallest repeated stretch that counts as a copy, in code tokens (at least 10) and lines (at least 2). Lower is stricter. | 50 tokens and 5 lines |
 | `tests.min_executed` | Minimum tests that actually run (at least 1). An empty suite provides no test evidence. | 1 |
 | `shortcuts.max_findings`, `secrets.max_findings`, `project_checks.max_failures`, `tests.max_skipped`, `tests.max_failures`, `duplication.max_new_clones`, `dead_code.max_findings`, `vulnerabilities.max_findings` | Fixed at 0 when these gates are enabled; commands must also exit 0. Explain this rule rather than offering unsupported custom allowances. Users choose whether to enable each gate. | 0 each |
 
-Do not invent other limits. Validate all proposed numeric values with the
+Do not invent other limits; the runner rejects a threshold key that is not in
+this table. Validate all proposed numeric values with the
 runner's threshold validation before executing checks. Explain rejected values
 and ask for a valid replacement rather than silently clamping them.
 
@@ -196,11 +200,14 @@ The `shortcuts` gate treats any change to `.quality/quality-gate.json` or
 `.quality/quality-thresholds.json` in the agent's work as a policy change that
 needs the user's approval. After the user has confirmed the saved choices in
 this conversation, run the checks with `--allow-policy-change`. Never add that
-flag on your own during repair.
+flag on your own during repair. The flag tells the gate that the user approved
+the change, so adding it alone would let a loosened policy pass unseen.
 
 Run the enabled checks and explain any missing tools or evidence. Keep disabled
 checks visibly OFF. If the user disables every gate, save that choice, explain
-that there is no verification evidence, and do not claim certification. On later
-tasks, reuse the project policy. Reopen only the affected setup topic when the
+that there is no verification evidence, and do not claim certification.
+
+On later tasks, reuse the project policy. Reopen only the affected setup topic when the
 user requests a change or a new gate needs a decision. Never tighten or loosen
-policy automatically during repair.
+policy automatically during repair. The policy is the user's choice, and a
+change during repair moves the target that the repair must reach.

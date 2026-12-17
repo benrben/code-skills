@@ -9,3 +9,4 @@
 - [0007 Threshold goals from defaults](0007-threshold-goals-from-defaults.md) — how saved limits meet new metrics
 - [0008 Fan out by file](0008-fan-out-by-file.md) — why repair uses at most four sub-agents and one measurement
 - [0009 Python 3.9](0009-python-3-9.md) — before you use a Python 3.10 feature
+- [0010 The Folder size gate](0010-folder-size-gate.md) — what counts as a full folder, and why the groups come from another skill

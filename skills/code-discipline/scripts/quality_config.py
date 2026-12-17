@@ -18,7 +18,7 @@ from gate_tests_command import infer_test_command
 from quality_model import GATE_ORDER, write_json_atomic
 from source_files import DEFAULT_TEST_PATTERNS
 
-VERSION = "7.1.0"
+VERSION = "7.2.0"
 QUALITY_DIRECTORY = ".quality"
 CONFIG_NAME = f"{QUALITY_DIRECTORY}/quality-gate.json"
 THRESHOLDS_NAME = f"{QUALITY_DIRECTORY}/quality-thresholds.json"
@@ -34,6 +34,7 @@ THRESHOLD_RULES: dict[str, dict[str, str | int]] = {
     "shortcuts": {"max_findings": ZERO},
     "secrets": {"max_findings": ZERO},
     "file_loc": {"max_lines": 1},
+    "folder_size": {"max_files": 1},
     "comments": {"max_block_lines": 1},
     "project_checks": {"max_failures": ZERO},
     "tests": {"min_executed": 1, "max_skipped": ZERO, "max_failures": ZERO},
@@ -262,7 +263,7 @@ def _is_one_command(value: Any) -> bool:
 
 
 def gate_choices(config: Mapping[str, Any]) -> tuple[dict[str, bool], list[str]]:
-    """Which of the eleven gates are on, plus notes about ignored legacy keys.
+    """Which of the twelve gates are on, plus notes about ignored legacy keys.
 
     Legacy keys choose the gates they became; when several legacy keys choose
     one gate, it stays on if any of them is on. A new key set explicitly wins
@@ -290,6 +291,15 @@ def _legacy_choices(choices: Mapping[str, Any], notes: list[str]) -> dict[str, b
         elif key not in GATE_ORDER:
             raise ValueError(f"unknown gate {key!r} in gates")
     return legacy
+
+
+def flat_folders(config: Mapping[str, Any]) -> list[str]:
+    """Globs of the folders this project keeps flat on purpose."""
+    section = config.get("folder_size") or {}
+    flat = section.get("flat", []) if isinstance(section, Mapping) else None
+    if not isinstance(flat, list) or not all(isinstance(glob, str) for glob in flat):
+        raise ValueError("folder_size.flat must be a list of folder patterns")
+    return flat
 
 
 def config_template(root: Path) -> dict[str, Any]:

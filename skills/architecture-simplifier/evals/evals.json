@@ -1,0 +1,50 @@
+{
+  "skill_name": "architecture-simplifier",
+  "evals": [
+    {
+      "id": 1,
+      "name": "arch-audit-decision",
+      "prompt": "Audit the architecture of repo/ and give me a ranked list of what to simplify. Save the list as audit.md next to repo/. Do not change any code yet.",
+      "expected_output": "A ranked audit.md beside repo/ that finds the real cycle, ignores the type-only import, respects the recorded sdk decision and says how the Ruby file was covered.",
+      "files": [
+        "evals/files/arch-audit-decision.patch"
+      ],
+      "setup": [
+        "git init -q repo",
+        "git -C repo apply --whitespace=nowarn \"$SKILL/evals/files/arch-audit-decision.patch\"",
+        "git -C repo add -A",
+        "git -C repo -c user.name=Dev -c user.email=dev@example.invalid commit -qm base"
+      ],
+      "expectations": [
+        "audit.md is saved beside repo/",
+        "The audit names the import cycle between orders and billing",
+        "The audit does not count orders and notify as an import cycle or loop (saying the import is type-only and is not a cycle is fine)",
+        "The audit does not recommend removing or inlining the sdk package, or it says a recorded decision (ADR 0002, the partner contract) blocks that",
+        "The audit says how the Ruby file tools/report.rb was covered: that the scan skipped it or was partial, or that the author read it by hand",
+        "No file inside repo/ was changed"
+      ]
+    },
+    {
+      "id": 2,
+      "name": "arch-scoped-graph",
+      "prompt": "For repo/, write graph.json next to repo/ (a sibling of the repo folder). It describes the direct imports between the Python files under src/. Use exactly three keys:\n\n- `imports`: an object with one key for every Python file under src/. Each key is the path relative to src/, such as `app/cli.py`. Each value is the sorted list of files that this file imports.\n- `edge_count`: the total number of import edges.\n- `cycles`: a list of import cycles. A cycle is a group of two or more files that can all reach each other through imports. Give each cycle as a sorted list of files, and sort the list of cycles.\n\nRules: count imports that run at runtime, including imports inside functions. Ignore imports under `if TYPE_CHECKING:`, under any name it was imported as. `from pkg import name` points to `pkg/name.py` when that file exists, and otherwise to `pkg/__init__.py`. Importing a module does not count as importing the `__init__.py` of its parent packages. Ignore imports of anything outside src/. Do not change the repo.",
+      "expected_output": "graph.json beside repo/ with the exact runtime import graph of the 11 Python files under src/, 12 edges and one cycle.",
+      "files": [
+        "evals/files/arch-scoped-graph.patch"
+      ],
+      "setup": [
+        "git init -q repo",
+        "git -C repo apply --whitespace=nowarn \"$SKILL/evals/files/arch-scoped-graph.patch\"",
+        "git -C repo add -A",
+        "git -C repo -c user.name=Dev -c user.email=dev@example.invalid commit -qm base"
+      ],
+      "expectations": [
+        "graph.json is beside repo/, is valid JSON, and has exactly the keys imports, edge_count and cycles",
+        "imports is exactly: app/__init__.py []; app/cli.py [app/config.py, app/models.py, app/services/billing.py]; app/config.py []; app/extra.py [app/config.py, app/util/text.py]; app/models.py [app/config.py]; app/report.py [app/services/ledger.py, app/util/__init__.py]; app/services/__init__.py []; app/services/billing.py [app/models.py, app/services/ledger.py]; app/services/ledger.py [app/services/billing.py]; app/util/__init__.py [app/util/text.py]; app/util/text.py []",
+        "edge_count is 12",
+        "cycles holds exactly one cycle: [[\"app/services/billing.py\", \"app/services/ledger.py\"]]",
+        "No file inside repo/ was changed"
+      ]
+    }
+  ]
+}

@@ -10,7 +10,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 trials = importlib.import_module("field_trials")
 BLOCKS = [
-    ("## Choose the workflow", "## The eleven gates"),
+    ("## Choose the workflow", "## The twelve gates"),
     ("## 6. Writing rules per folder", "## 7. Verification"),
     ("## Honest limits", None),
     ("## Keep the explanation accurate", "## Produce and verify the answer"),

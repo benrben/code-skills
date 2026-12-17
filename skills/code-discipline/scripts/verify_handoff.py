@@ -1,4 +1,4 @@
-"""Verify a four-skill release claim using fresh, revision-bound observations."""
+"""Maintainers of code-skills: verify a release claim with fresh, revision-bound evidence."""
 
 from __future__ import annotations
 

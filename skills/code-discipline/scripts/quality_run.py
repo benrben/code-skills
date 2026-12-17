@@ -1,4 +1,4 @@
-"""Run the eleven generic gates once and collect an ``Analysis``.
+"""Run the twelve generic gates once and collect an ``Analysis``.
 
 Gates run in report order. Shared measurements are made once and only when a
 gate that runs needs them: the test command (tests, coverage, complexity)
@@ -23,6 +23,7 @@ import gate_dead_code
 import gate_dead_code_references
 import gate_duplication
 import gate_file_size
+import gate_folder_size
 import gate_project_checks
 import gate_project_checks_inference
 import gate_secrets
@@ -42,7 +43,13 @@ from gate_types import (
     GateOutcome,
     Runner,
 )
-from quality_config import CONFIG_NAME, DEFAULT_CHECK_TIMEOUT, VERSION, gate_choices
+from quality_config import (
+    CONFIG_NAME,
+    DEFAULT_CHECK_TIMEOUT,
+    VERSION,
+    flat_folders,
+    gate_choices,
+)
 from quality_model import FAST, FULL, GATE_ORDER, PARTIAL, Analysis, GateRun
 from quality_run_tests import TestRunRequest, TestRunResult, run_tests
 from quality_tools import ToolSet
@@ -54,6 +61,7 @@ CHECK_FLAGS: tuple[tuple[str, str, str], ...] = (
     ("silent-errors", "shortcuts", "alias of --shortcuts"),
     ("secrets", "secrets", "credentials in text files"),
     ("loc", "file_loc", "file size"),
+    ("folders", "folder_size", "source files per folder"),
     ("comments", "comments", "comment blocks and decision-record pointers"),
     ("checks", "project_checks", "the project's lint, type, format and build checks"),
     ("lint", "project_checks", "alias of --checks"),
@@ -226,6 +234,18 @@ def _file_loc(run: _Run) -> GateOutcome:
     )
 
 
+def _folder_size(run: _Run) -> GateOutcome:
+    limit = int(run.thresholds["folder_size"]["max_files"])
+    return gate_folder_size.evaluate_folder_size(
+        run.root,
+        run.every_source,
+        run.changes,
+        limit,
+        run.source_config,
+        flat_folders(run.config),
+    )
+
+
 def _comments(run: _Run) -> GateOutcome:
     limit = int(run.thresholds["comments"]["max_block_lines"])
     return gate_comments.evaluate_comments(run.root, run.changes, limit)
@@ -300,6 +320,7 @@ GATE_EVALUATORS: dict[str, Callable[[_Run], GateOutcome]] = {
     "shortcuts": _shortcuts,
     "secrets": _secrets,
     "file_loc": _file_loc,
+    "folder_size": _folder_size,
     "comments": _comments,
     "project_checks": _project_checks,
     "tests": _tests,

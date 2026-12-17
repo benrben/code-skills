@@ -1,7 +1,7 @@
 {
   "name": "code-skills",
   "version": "3.0.0",
-  "description": "Four skills for coding agents: code-discipline runs eleven quality gates on every change, project-brain keeps product truth, decisions (ADRs), and experience in .brain/, architecture-simplifier audits structure and cuts accidental complexity, and agent-response keeps replies clear and plain.",
+  "description": "Four skills for coding agents: code-discipline runs twelve quality gates on every change, project-brain keeps product truth, decisions (ADRs), and experience in .brain/, architecture-simplifier audits structure and cuts accidental complexity, and agent-response keeps replies clear and plain.",
   "author": {
     "name": "Ben Reich",
     "url": "https://github.com/benrben"
@@ -32,7 +32,7 @@
   "interface": {
     "displayName": "Code Skills",
     "shortDescription": "Quality gates, a project brain, architecture audits, and clear replies.",
-    "longDescription": "code-discipline loops through eleven generic gates (no shortcuts, secrets, file size, comments, the project's own lint/type/format/build checks, tests, coverage, complexity, duplication, dead code, and vulnerable dependencies) until every enabled gate passes. project-brain keeps product truth, append-only decisions (ADRs), and short experience guardrails in .brain/; code points to them with @brain: comments, and a checker verifies every pointer. architecture-simplifier reviews design plans and audits codebases for import cycles, thin wrappers, and crowded folders, with a visual HTML report. agent-response writes user replies in clear, plain English and picks a diagram, interactive page, or video when it helps.",
+    "longDescription": "code-discipline loops through twelve generic gates (no shortcuts, secrets, file size, folder size, comments, the project's own lint/type/format/build checks, tests, coverage, complexity, duplication, dead code, and vulnerable dependencies) until every enabled gate passes. project-brain keeps product truth, append-only decisions (ADRs), and short experience guardrails in .brain/; code points to them with @brain: comments, and a checker verifies every pointer. architecture-simplifier reviews design plans and audits codebases for import cycles, thin wrappers, and crowded folders, with a visual HTML report. agent-response writes user replies in clear, plain English and picks a diagram, interactive page, or video when it helps.",
     "developerName": "Ben Reich",
     "category": "Developer Tools",
     "capabilities": [],

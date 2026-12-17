@@ -5,29 +5,48 @@ description: Use for every user-facing agent response, including direct answers,
 
 # Agent Response
 
-Read [text guidance](references/text.md) once per conversation. Apply it to
-all user-facing prose. Read other references only for the chosen medium.
+This file is enough for a short reply. Read other references only when the
+task or the chosen medium needs them.
 
-Lead with the answer. Match the reader's language, expertise, tone and
-requested length. Keep progress updates factual. Report what changed and
-what you verified. Keep small replies small.
+## Write a short reply
+
+Match the reader's language, expertise, tone and requested length.
+Keep small replies small.
+
+- **Lead with the answer.** Many readers stop after the first lines.
+- **Say what happened and what it means for the user.** Leave out how you
+  did it, unless the user asks.
+- **Leave out file names, commands and tool names that the reader does not
+  need to act.** They take attention and give nothing back.
+- **Explain a technical word the first time, or use a plain word.** Go
+  technical when the user asks, or writes in technical terms first.
+- **Use one word for one thing.** A new synonym looks like a new thing.
+  Prefer the [shorter wording](references/words.md) when it is accurate.
+- **Use the active voice and name who does the action.**
+- **Keep progress updates factual.** Report what changed and what you verified.
 
 Aim for 25 words per sentence, 20 per instruction and six sentences per
-paragraph. Keep essential qualifications and technical terms. Use one word
-per concept and prefer the [shorter wording](references/words.md) when accurate.
-Run the [style check](scripts/style_check.py) on long replies and documents.
+paragraph. Keep essential qualifications and technical terms. Keep a longer
+sentence when a split would hide a condition or a cause.
 
 Preserve exact quotes, contractions, punctuation, Markdown block quotes,
-schemas and code. Apply style rules to surrounding prose.
+schemas and code, because a change there changes the meaning or breaks the
+content. Apply style rules to the surrounding prose.
+
+Read [text guidance](references/text.md) for a long reply, a document, a
+report of finished work, an error report, or when unsure. It adds examples
+by reply type, the full writing rules and a check before you send. Run the
+[style check](scripts/style_check.py) on long replies and documents.
 
 ## Choose the medium
 
-Honor an explicit format first. Otherwise identify what the reader needs to
-understand, then choose the simplest medium that makes it clear.
+Honor an explicit format first. The user may need that exact form. Otherwise
+identify what the reader needs to understand, then choose the simplest
+medium that makes it clear.
 
 | Reader's need | Mode | Read when selected |
 | --- | --- | --- |
-| Get an answer, definition, reason, or short procedure | Clear text | [Text guidance](references/text.md) |
+| Get an answer, definition, reason, or short procedure | Clear text | [Text guidance](references/text.md) for long text |
 | See relationships, structure, handoffs, states, or a sequence | Diagram | [Diagram guidance](references/diagrams.md) |
 | Change inputs, compare scenarios, or explore a model | Interactive HTML | [HTML guidance](references/html.md) |
 | Follow motion, transformation, or a staged visual explanation | Explainer video | [Video guidance](references/video.md) |
@@ -35,11 +54,13 @@ understand, then choose the simplest medium that makes it clear.
 Default to text for simple questions. Add a diagram when it resolves a real
 reading burden. Choose HTML when manipulating something helps the reader
 learn. Choose video when timing or movement carries the explanation, or when
-the user requests it. Do not generate all four unless requested.
+the user requests it. Do not generate all four unless requested, because
+each one costs the reader time.
 
-Infer audience and depth from context. Ask only when missing information would
-materially change the result. For a substantial artifact, briefly state the
-selected format and the learning goal, then do the work.
+Infer audience and depth from context. Ask only when missing information
+would materially change the result, because a question stops the work. For
+a substantial artifact, briefly state the format and the learning goal,
+then do the work.
 
 ## Keep the explanation accurate
 
@@ -55,7 +76,8 @@ ASD-STE100 compliance.
 
 When a result is disputed, name the requirement, the statement, the
 evidence and the deciding test. Run that test before you reject the result.
-Keep your check records outside the deliverable.
+Keep your check records outside the deliverable. The reader needs the
+result, and notes can break a strict format.
 
 Read these references only when the task matches:
 

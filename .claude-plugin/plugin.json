@@ -3,7 +3,7 @@
   "name": "code-skills",
   "displayName": "Code Skills",
   "version": "3.0.0",
-  "description": "Four skills for coding agents: code-discipline runs eleven quality gates on every change, project-brain keeps product truth, decisions (ADRs), and experience in .brain/, architecture-simplifier audits structure and cuts accidental complexity, and agent-response keeps replies clear and plain.",
+  "description": "Four skills for coding agents: code-discipline runs twelve quality gates on every change, project-brain keeps product truth, decisions (ADRs), and experience in .brain/, architecture-simplifier audits structure and cuts accidental complexity, and agent-response keeps replies clear and plain.",
   "author": {
     "name": "Ben Reich",
     "url": "https://github.com/benrben"

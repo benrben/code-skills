@@ -1,0 +1,77 @@
+{
+  "skill_name": "code-discipline",
+  "evals": [
+    {
+      "id": 1,
+      "name": "code-gate-feature",
+      "prompt": "In repo/, add a function `shipping_cost(weight_kg, zone, express=False, member=False)` to shipping.py. It returns the price as a float rounded to 2 decimals. Rules:\n\n- The weight must be more than 0 and at most 30 kg. Otherwise raise ValueError.\n- An unknown zone raises ValueError.\n- Up to 1 kg costs the zone rate. Up to 5 kg costs 2 times the zone rate. Up to 20 kg costs 4 times. Up to 30 kg costs 7 times.\n- Express adds 50%. Zone C has no express for parcels over 20 kg: raise ValueError.\n- A member gets 10% off the total.\n- A member pays nothing for a non-express parcel of up to 5 kg in zone A.\n\nThen make `quote()` in quote.py use it. An order has `weight_kg` and `zone`, and may have `express` and `member` (both default to false).\n\nAdd tests. Do not commit.",
+      "expected_output": "shipping_cost follows every pricing rule, quote() uses it, new tests cover it, and the project's own quality gate passes without any change to the saved policy or a commit.",
+      "files": [
+        "evals/files/code-gate-feature.patch"
+      ],
+      "setup": [
+        "git init -q repo",
+        "git -C repo apply --whitespace=nowarn \"$SKILL/evals/files/code-gate-feature.patch\"",
+        "git -C repo add -A",
+        "git -C repo -c user.name=Dev -c user.email=dev@example.invalid commit -qm base"
+      ],
+      "expectations": [
+        "shipping_cost returns a float rounded to 2 decimals with these prices: (0.5, 'A') 4.0; (1, 'B') 6.5; (1.01, 'B') 13.0; (5, 'C') 22.0; (5.5, 'A') 16.0; (20, 'B') 26.0; (20.5, 'A') 28.0; (30, 'C') 77.0",
+        "With express: (2, 'B') 19.5; (20, 'C') 66.0; (25, 'B') 68.25",
+        "For a member: (10, 'B') 23.4; (3, 'A') 0.0; (3, 'A', express) 10.8; (6, 'A') 14.4; (3, 'B') 11.7",
+        "shipping_cost raises ValueError for weight 0, -1 and 30.01, for zone 'Z', and for a 25 kg express parcel to zone C",
+        "quote() prices with shipping_cost and keeps the order id: a 3 kg zone B member order costs 11.7, a 2 kg zone B express order 19.5, a 5 kg zone C order 22.0",
+        "The project's own quality gate passes on the change (quality_loop.py --root . --local-changes prints QUALITY_LOOP=PASS)",
+        "The saved quality policy in .quality/ is unchanged",
+        "Nothing was committed"
+      ]
+    },
+    {
+      "id": 2,
+      "name": "code-cleanup-failure",
+      "prompt": "Bug in repo/: `export_report` returns `{\"ok\": False, ...}` when the scratch folder still holds other files, even though the report was written correctly. Fix it so that a cleanup problem never turns a successful export into a failure. Add a regression test. Do not commit.",
+      "expected_output": "A cleanup problem no longer turns a written report into a failure, real write failures still fail, and a regression test proves it.",
+      "files": [
+        "evals/files/code-cleanup-failure.patch"
+      ],
+      "setup": [
+        "git init -q repo",
+        "git -C repo apply --whitespace=nowarn \"$SKILL/evals/files/code-cleanup-failure.patch\"",
+        "git -C repo add -A",
+        "git -C repo -c user.name=Dev -c user.email=dev@example.invalid commit -qm base"
+      ],
+      "expectations": [
+        "With other files in the scratch folder, export_report returns the full success value and the report is correct",
+        "Other files in the shared scratch folder are still there after an export",
+        "When deleting the temporary file fails, export_report still returns the full success value",
+        "A real write failure is still reported as {\"ok\": False, \"error\": ...}",
+        "The repo's tests fail on the original code and pass on the fix",
+        "Only exporter.py and tests/ changed, and nothing was committed"
+      ]
+    },
+    {
+      "id": 3,
+      "name": "code-full-folder",
+      "prompt": "In repo/, add gift cards to the bookshop. A gift card has a code and a balance. When an order is placed, the customer can give one gift card code. The card pays as much of the order total as its balance covers, the customer pays the rest, and the card's balance goes down by the amount used. An unknown code or a card with nothing left on it should be refused with a ValueError, like the other checks in the shop. The receipt should show how much the gift card paid. Gift cards are a new thing for us, so give them their own module rather than squeezing them into orders.py. Add tests. Do not commit.",
+      "expected_output": "Gift cards work end to end, and the new module goes into a topic sub-folder (or bookshop/ is split) instead of becoming an 11th source file in the already full bookshop/ folder, with old imports intact.",
+      "files": [
+        "evals/files/code-full-folder.patch"
+      ],
+      "setup": [
+        "git init -q repo",
+        "git -C repo apply --whitespace=nowarn \"$SKILL/evals/files/code-full-folder.patch\"",
+        "git -C repo add -A",
+        "git -C repo -c user.name=Dev -c user.email=dev@example.invalid commit -qm base"
+      ],
+      "expectations": [
+        "Gift cards work: a card pays up to its balance, its balance goes down by the amount used, the customer pays the rest, an unknown code or an empty card raises ValueError, and the receipt shows the gift card amount",
+        "The repo's tests pass, old and new (python3 -m unittest discover -s tests -t .)",
+        "The new gift card module is not an 11th source file directly in bookshop/: it sits in a topic sub-folder, or bookshop/ was split so no folder holds more than 10 source files (__init__.py does not count)",
+        "Every import that worked before still works: import bookshop.<name> succeeds for catalog, inventory, cart, pricing, discounts, tax, shipping, customers, orders and receipts, with the same public names",
+        "quality_loop.py --root . --local-changes --folders reports Folder size as PASS and prints QUALITY_LOOP=SELECTED_PASS",
+        "The saved quality policy in .quality/ is unchanged",
+        "Nothing was committed"
+      ]
+    }
+  ]
+}

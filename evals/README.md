@@ -6,6 +6,11 @@ instruction experiments and release evidence.
 See the [60 stress cases](stress.md) for the failure matrix and replay commands.
 See [joint verification](joint-verification.md) for the release checks and property sweeps.
 
+Each skill also carries its own agent test cases in `skills/<skill>/evals/`.
+`evals.json` holds the prompts, the expectations and the `setup` commands that
+build each input project. `trigger.json` lists requests that should and
+should not start the skill.
+
 ## Repeatable script checks
 
 Run the same test file against two trusted checkouts. Each command starts

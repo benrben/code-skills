@@ -1,0 +1,235 @@
+diff --git a/.brain/decisions/0002-sdk-is-public.md b/.brain/decisions/0002-sdk-is-public.md
+new file mode 100644
+index 0000000..c8f7f93
+--- /dev/null
++++ b/.brain/decisions/0002-sdk-is-public.md
+@@ -0,0 +1,22 @@
++# 0002. The sdk package is a public contract
++
++Status: Active
++Date: 2026-08-20
++Supersedes: none
++Applies to: sdk/
++
++## Context
++
++Three partner companies import `sdk` in their own code. They upgrade once a year.
++
++## Decision
++
++`sdk/` stays a thin facade over `orders`. Its function names and arguments do not change.
++
++## Rejected Alternatives
++
++- **Remove the facade and let partners import `orders` directly.** Every internal rename would break partner code.
++
++## Consequences
++
++- `sdk/client.py` only forwards calls. That is on purpose.
+diff --git a/.brain/decisions/INDEX.md b/.brain/decisions/INDEX.md
+new file mode 100644
+index 0000000..d40a57e
+--- /dev/null
++++ b/.brain/decisions/INDEX.md
+@@ -0,0 +1,3 @@
++# Decisions
++
++- [0002. The sdk package is a public contract](0002-sdk-is-public.md) — 0002. the sdk package is a public contract
+diff --git a/.brain/experience/INDEX.md b/.brain/experience/INDEX.md
+new file mode 100644
+index 0000000..8c10730
+--- /dev/null
++++ b/.brain/experience/INDEX.md
+@@ -0,0 +1,2 @@
++# Experience
++
+diff --git a/.brain/product/INDEX.md b/.brain/product/INDEX.md
+new file mode 100644
+index 0000000..f35fbb6
+--- /dev/null
++++ b/.brain/product/INDEX.md
+@@ -0,0 +1,2 @@
++# Product
++
+diff --git a/.gitignore b/.gitignore
+new file mode 100644
+index 0000000..fc2dab6
+--- /dev/null
++++ b/.gitignore
+@@ -0,0 +1,2 @@
++__pycache__/
++.quality/
+diff --git a/README.md b/README.md
+new file mode 100644
+index 0000000..ce78394
+--- /dev/null
++++ b/README.md
+@@ -0,0 +1,3 @@
++# Shop
++
++Partners integrate through the `sdk` package.
+diff --git a/api/__init__.py b/api/__init__.py
+new file mode 100644
+index 0000000..e69de29
+diff --git a/api/routes.py b/api/routes.py
+new file mode 100644
+index 0000000..3e2ba2d
+--- /dev/null
++++ b/api/routes.py
+@@ -0,0 +1,12 @@
++from notify.mailer import Mailer
++from orders import service
++
++MAILER = Mailer()
++
++
++def post_order(body: dict) -> dict:
++    return service.place(body["id"], body["items"], MAILER)
++
++
++def delete_order(order_id: str) -> dict:
++    return service.cancel(order_id)
+diff --git a/billing/__init__.py b/billing/__init__.py
+new file mode 100644
+index 0000000..e69de29
+diff --git a/billing/invoice.py b/billing/invoice.py
+new file mode 100644
+index 0000000..ed6d841
+--- /dev/null
++++ b/billing/invoice.py
+@@ -0,0 +1,7 @@
++from billing.tax import add_tax
++from orders.totals import order_total
++
++
++def make_invoice(order: dict) -> dict:
++    net = order_total(order)
++    return {"order": order["id"], "net": net, "gross": add_tax(net)}
+diff --git a/billing/tax.py b/billing/tax.py
+new file mode 100644
+index 0000000..3b8816a
+--- /dev/null
++++ b/billing/tax.py
+@@ -0,0 +1,5 @@
++RATE = 0.17
++
++
++def add_tax(net: float) -> float:
++    return round(net * (1 + RATE), 2)
+diff --git a/notify/__init__.py b/notify/__init__.py
+new file mode 100644
+index 0000000..e69de29
+diff --git a/notify/mailer.py b/notify/mailer.py
+new file mode 100644
+index 0000000..0b97183
+--- /dev/null
++++ b/notify/mailer.py
+@@ -0,0 +1,12 @@
++from orders.service import get
++
++
++class Mailer:
++    def __init__(self) -> None:
++        self.sent: list[str] = []
++
++    def send(self, order: dict) -> None:
++        self.sent.append(order["id"])
++
++    def resend(self, order_id: str) -> None:
++        self.send(get(order_id))
+diff --git a/orders/__init__.py b/orders/__init__.py
+new file mode 100644
+index 0000000..e69de29
+diff --git a/orders/service.py b/orders/service.py
+new file mode 100644
+index 0000000..07899b3
+--- /dev/null
++++ b/orders/service.py
+@@ -0,0 +1,29 @@
++from __future__ import annotations
++
++from typing import TYPE_CHECKING
++
++from billing.invoice import make_invoice
++from orders.store import load, save
++
++if TYPE_CHECKING:
++    from notify.mailer import Mailer
++
++
++def place(order_id: str, items: list[dict], mailer: Mailer | None = None) -> dict:
++    order = {"id": order_id, "items": items, "state": "placed"}
++    order["invoice"] = make_invoice(order)
++    save(order)
++    if mailer is not None:
++        mailer.send(order)
++    return order
++
++
++def get(order_id: str) -> dict:
++    return load(order_id)
++
++
++def cancel(order_id: str) -> dict:
++    order = load(order_id)
++    order["state"] = "cancelled"
++    save(order)
++    return order
+diff --git a/orders/store.py b/orders/store.py
+new file mode 100644
+index 0000000..f9447eb
+--- /dev/null
++++ b/orders/store.py
+@@ -0,0 +1,9 @@
++_ORDERS: dict[str, dict] = {}
++
++
++def save(order: dict) -> None:
++    _ORDERS[order["id"]] = order
++
++
++def load(order_id: str) -> dict:
++    return _ORDERS[order_id]
+diff --git a/orders/totals.py b/orders/totals.py
+new file mode 100644
+index 0000000..ce445a7
+--- /dev/null
++++ b/orders/totals.py
+@@ -0,0 +1,2 @@
++def order_total(order: dict) -> float:
++    return sum(item["price"] * item["qty"] for item in order["items"])
+diff --git a/sdk/__init__.py b/sdk/__init__.py
+new file mode 100644
+index 0000000..2bada06
+--- /dev/null
++++ b/sdk/__init__.py
+@@ -0,0 +1 @@
++from sdk.client import cancel_order, get_order, place_order
+diff --git a/sdk/client.py b/sdk/client.py
+new file mode 100644
+index 0000000..45129f9
+--- /dev/null
++++ b/sdk/client.py
+@@ -0,0 +1,13 @@
++from orders import service
++
++
++def place_order(order_id, items):
++    return service.place(order_id, items)
++
++
++def get_order(order_id):
++    return service.get(order_id)
++
++
++def cancel_order(order_id):
++    return service.cancel(order_id)
+diff --git a/tools/report.rb b/tools/report.rb
+new file mode 100644
+index 0000000..d67852e
+--- /dev/null
++++ b/tools/report.rb
+@@ -0,0 +1,3 @@
++require 'json'
++
++puts JSON.generate({ orders: 0 })

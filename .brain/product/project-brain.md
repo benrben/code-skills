@@ -3,7 +3,7 @@
 Status: Active
 Applies to: skills/project-brain/
 Source: skills/project-brain/SKILL.md
-Source SHA256: ce2ba0f18b0a876f9a5a34c2b8bcfd42becd78d3dbe1e71b911d54cc32880031
+Source SHA256: 1e84e23d5ed8e81e165b5d32cf658749f56764732d5bc9b2c919f9b4c9b3c69f
 Decision: [0002](../decisions/0002-project-brain.md)
 
 ## Personas
@@ -69,11 +69,17 @@ a standalone note leaves approved memory unchanged.
 
 `scripts/brain_check.py --root <repo>` prints one finding per line and ends
 with `BRAIN_ITEMS=n` and `BRAIN_WARNINGS=n`. It exits 1 on any error, and
-warnings do not fail it.
+warnings do not fail it. Errors include a project document's link to a
+missing record, a record that no lookup reads, and an index line that calls an
+active record retired. A stale `Applies to:` path is a warning in every
+active record. Patterns with `*` are not checked.
 
 ### Scope and provenance
 
 The `--for-path` lookup returns explicit pointers and active scope matches.
+Each record comes with its index summary and the reason it matched. A `note:`
+line names a path that is missing, is a folder or has no record, and a root
+without a brain.
 It takes several paths in one call and ignores example pointers in prose files.
 Only header fields define scope and provenance. Reject duplicate scopes.
 Match both directions of every decision replacement. Resolve outstanding

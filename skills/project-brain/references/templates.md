@@ -23,7 +23,7 @@ choose. List every file in the folder, including inactive ones.
 Status: Active
 Date: YYYY-MM-DD
 Supersedes: none
-Applies to: <paths or features>
+Applies to: <paths>
 
 ## Context
 
@@ -91,7 +91,7 @@ Keep the terms in `product/glossary.md`, one heading per term, with
 # Short title
 
 Status: Active
-Applies to: <paths, tools, or commands>
+Applies to: <paths>
 
 **Trigger:** When <situation>.
 

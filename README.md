@@ -6,7 +6,7 @@ plugin.
 
 | Skill | What it does |
 |---|---|
-| [code-discipline](skills/code-discipline/SKILL.md) | Eleven quality gates judge every change, and the agent repairs until they pass |
+| [code-discipline](skills/code-discipline/SKILL.md) | Twelve quality gates judge every change, and the agent repairs until they pass |
 | [project-brain](skills/project-brain/SKILL.md) | `.brain/` keeps product truth, decisions, and past failures; a lookup finds the ones that cover the code you change |
 | [architecture-simplifier](skills/architecture-simplifier/SKILL.md) | Audits structure, cuts accidental complexity, and draws a visual report |
 | [agent-response](skills/agent-response/SKILL.md) | Clear, plain replies, with a diagram, page, or video when it helps |
@@ -20,7 +20,7 @@ below installs code-discipline alone.
 ## code-discipline
 
 code-discipline is a self-contained skill for engineering discipline. When
-an agent finishes a change, eleven generic quality gates judge that change.
+an agent finishes a change, twelve generic quality gates judge that change.
 Every failure goes back into the agent's loop. Common languages need no
 project setup. First-time [guided setup](skills/code-discipline/references/project-setup-chat.md)
 explains gates and limits in chat; saved choices are reused, and disabled gates
@@ -43,18 +43,19 @@ flowchart LR
     F -->|"items"| N["quality_items.py --next<br/>fix one file"] --> F
     F -->|"0 items"| K["git commit"]
     K -->|"next feature:<br/>test + code"| F
-    K -->|"all features done"| R["ship report<br/>quality_loop.py --root .<br/>all eleven gates"]
+    K -->|"all features done"| R["ship report<br/>quality_loop.py --root .<br/>all twelve gates"]
     R -->|"green"| H["HAND OFF NOW"]
     R -->|"red"| N
 ```
 
-### The eleven gates
+### The twelve gates
 
 | Gate | What it checks in the agent's change | Tools |
 |---|---|---|
 | No shortcuts | New suppression, skip, or focus markers; silent error handlers; hidden production files; edits to `.quality/` policy | none |
 | Secrets | Private keys and known token formats in every touched text file | none |
 | File size | A production file that crosses 600 lines, or grows while over | none |
+| Folder size | A folder that crosses 10 source files, or gains files while over; tests, entry files, and migrations do not count | none |
 | Comments | New comment blocks over 1 line; `@brain:`, `Why:`, or `Example:` pointers to a path that does not exist | none |
 | Project checks | The repository's own lint, type, format, and build commands pass, and none can silently succeed | the repo's own |
 | Tests | The suite runs once; no failed, skipped, or filtered tests; the count never drops | the repo's own |
@@ -103,8 +104,10 @@ Certify and hand off:
 The [design guide](skills/code-discipline/references/quality-loop.md#readable-design-and-architecture) covers folders and comments.
 
 **Folders follow the logic.** Each folder has one topic and is named after a
-domain or a feature, not after a kind of file. A folder with more than about
-10 source files is split into sub-folders. The tree stays at most about 4
+domain or a feature, not after a kind of file. The Folder size gate holds each
+folder to 10 source files, and
+[architecture-simplifier](#architecture-simplifier) suggests how to split a
+full one. The tree stays at most about 4
 levels deep.
 
 **Comments point to the brain.** An agent does not explain code with comment
@@ -176,8 +179,8 @@ python3 .agents/skills/code-discipline/scripts/quality_items.py --root . --next
 .agents/skills/code-discipline/scripts/quality --root .   # ship report
 ```
 
-Targeted checks never certify: `--shortcuts`, `--secrets`, `--loc`, `--comments`, `--checks`,
-`--tests`, `--coverage`, `--complexity`, `--duplication`, `--dead-code`,
+Targeted checks never certify: `--shortcuts`, `--secrets`, `--loc`, `--folders`,
+`--comments`, `--checks`, `--tests`, `--coverage`, `--complexity`, `--duplication`, `--dead-code`,
 `--vulnerabilities`; `--fast` defers only the network-bound vulnerability check.
 Every run prints each gate, a `To fix` list, the exact next command, and
 `QUALITY_LOOP=` / `ITEMS_TO_FIX=`. Every run writes `.quality/quality-gate-report.html`
@@ -190,6 +193,7 @@ Default limits:
 | Limit | Default |
 |---|---|
 | Lines per production file | 600 |
+| Production files per folder | 10 |
 | Comment lines in one place | 1 |
 | Line and branch coverage of changed lines | 90% each |
 | Cyclomatic complexity per function | 10 |
@@ -213,7 +217,7 @@ configure this repository's real toolchain, verify both scripts with
 ### Verify and develop
 
 ```bash
-python3 .agents/skills/code-discipline/scripts/quality --version   # 7.1.0
+python3 .agents/skills/code-discipline/scripts/quality --version   # 7.2.0
 python3 -m venv .venv && .venv/bin/python -m pip install -r requirements-dev.txt
 .venv/bin/python -m unittest discover -s tests
 .venv/bin/python skills/code-discipline/scripts/quality_loop.py --root . --local-changes
@@ -226,6 +230,11 @@ pin in `requirements-dev.txt` changes, install it again. The full gate uses
 `.quality/quality-thresholds.json`. In blind A/B
 rounds, v3.5 delivered 3 of 4 green hand-offs where v3.4 delivered 0 of 2;
 fan-out also cleared a previously fatal 95-item report.
+
+For a release of this repository, follow the [release check](docs/release-check.md).
+Each skill has test cases in `skills/<skill>/evals/`. In `evals.json` each case
+has a `setup` command, and `trigger.json` lists prompts that should and should
+not start the skill. skill-creator can run both files.
 
 ## agent-response
 
@@ -260,7 +269,8 @@ ways. A record names the files it covers in an `Applies to:` line. Code that
 looks strange for a reason carries one pointer line, such as
 `// @brain: decisions/0004-optimistic-ui.md`. A pointer can name a file in
 any of the three folders. Before an edit, the agent runs the lookup on the
-files it will change and reads only what it lists:
+files it will change and reads only what it lists. The lookup shows why each
+record matched, and it says when a path is misspelled or has no record:
 
 ```bash
 python3 skills/project-brain/scripts/brain_check.py --root . --for-path src/billing.py src/cart.py
@@ -269,7 +279,7 @@ python3 skills/project-brain/scripts/brain_check.py --root . --for-path src/bill
 For new work, it reads the `INDEX.md` of each folder. It
 stops when the brain and the code conflict, and it proposes brain updates for
 your approval instead of writing them on its own. A checker verifies the
-whole brain and every pointer:
+whole brain, every pointer, and every link from your documents into it:
 
 ```bash
 python3 skills/project-brain/scripts/brain_check.py --root .
@@ -301,6 +311,14 @@ python3 skills/architecture-simplifier/scripts/arch_analyze.py \
 Python analysis follows static imports between files, including files in
 the same folder. JavaScript and TypeScript follow common relative imports
 and root TypeScript path aliases. Go uses module-level patterns.
+
+A second script suggests how to split a crowded folder. It groups files that
+import each other, change in the same commits, or have the same users. It only
+prints the groups; it never moves a file:
+
+```bash
+python3 skills/architecture-simplifier/scripts/arch_groups.py --root . --folder src/app
+```
 
 Review unresolved imports and history
 coverage before making a recommendation. Select cuts to draft a proposal.

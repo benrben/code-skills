@@ -224,8 +224,13 @@ class Knowledge(Workspace):
         )
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(
-            set(result.stdout.splitlines()),
-            {"product/refunds.md", "product/limits.md#maximum"},
+            result.stdout.splitlines(),
+            [
+                "product/limits.md#maximum — Maximum",
+                "  @brain: src/cart/nested/cart.py:1",
+                "product/refunds.md — no summary in INDEX.md",
+                "  Applies to: src/cart/** (src/cart/nested/cart.py)",
+            ],
         )
 
     def test_lookup_takes_several_paths_and_lists_each_record_once(self):
@@ -252,12 +257,22 @@ class Knowledge(Workspace):
         )
         self.assertEqual(several.returncode, 0, several.stderr)
         self.assertEqual(
-            several.stdout.splitlines(), ["experience/retry.md", "product/refunds.md"]
+            several.stdout.splitlines(),
+            [
+                "experience/retry.md — no summary in INDEX.md",
+                "  @brain: src/cart/b.py:1",
+                "  Applies to: src/pay.py",
+                "product/refunds.md — no summary in INDEX.md",
+                "  Applies to: src/cart/** (src/cart/a.py, src/cart/b.py)",
+            ],
         )
         none = subprocess.run(
             lookup + ["src/other.py", "docs/guide.md"], capture_output=True, text=True
         )
-        self.assertEqual((none.returncode, none.stdout), (0, ""))
+        self.assertEqual(
+            (none.returncode, none.stdout),
+            (0, "note: no record covers src/other.py, docs/guide.md\n"),
+        )
 
 
 class Architecture(Workspace):

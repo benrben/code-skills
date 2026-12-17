@@ -1,0 +1,79 @@
+diff --git a/.gitignore b/.gitignore
+new file mode 100644
+index 0000000..c18dd8d
+--- /dev/null
++++ b/.gitignore
+@@ -0,0 +1 @@
++__pycache__/
+diff --git a/README.md b/README.md
+new file mode 100644
+index 0000000..2f9f82f
+--- /dev/null
++++ b/README.md
+@@ -0,0 +1,3 @@
++# Exporter
++
++Several exports can share one scratch folder.
+diff --git a/exporter.py b/exporter.py
+new file mode 100644
+index 0000000..daf8c84
+--- /dev/null
++++ b/exporter.py
+@@ -0,0 +1,25 @@
++"""Write a report through a scratch folder."""
++
++import shutil
++from pathlib import Path
++
++
++def render(rows: list[dict]) -> str:
++    return "\n".join(f"{row['id']},{row['total']}" for row in rows) + "\n"
++
++
++def export_report(rows: list[dict], dest: Path, scratch: Path) -> dict:
++    """Write rows to dest.
++
++    Returns {"ok": True, "path": ..., "rows": n}, or {"ok": False, "error": ...}.
++    """
++    tmp = scratch / (dest.name + ".tmp")
++    try:
++        scratch.mkdir(parents=True, exist_ok=True)
++        tmp.write_text(render(rows), encoding="utf-8")
++        shutil.copyfile(tmp, dest)
++        tmp.unlink()
++        scratch.rmdir()
++    except OSError as error:
++        return {"ok": False, "error": str(error)}
++    return {"ok": True, "path": str(dest), "rows": len(rows)}
+diff --git a/tests/__init__.py b/tests/__init__.py
+new file mode 100644
+index 0000000..e69de29
+diff --git a/tests/test_exporter.py b/tests/test_exporter.py
+new file mode 100644
+index 0000000..f10cf3c
+--- /dev/null
++++ b/tests/test_exporter.py
+@@ -0,0 +1,23 @@
++import tempfile
++import unittest
++from pathlib import Path
++
++from exporter import export_report
++
++ROWS = [{"id": 1, "total": 10}, {"id": 2, "total": 25}]
++
++
++class ExportTest(unittest.TestCase):
++    def test_writes_the_report(self) -> None:
++        with tempfile.TemporaryDirectory() as tmp:
++            dest = Path(tmp) / "report.csv"
++            result = export_report(ROWS, dest, Path(tmp) / "scratch")
++            self.assertEqual(result, {"ok": True, "path": str(dest), "rows": 2})
++            self.assertEqual(dest.read_text(), "1,10\n2,25\n")
++
++    def test_reports_a_failed_write(self) -> None:
++        with tempfile.TemporaryDirectory() as tmp:
++            dest = Path(tmp) / "missing" / "report.csv"
++            result = export_report(ROWS, dest, Path(tmp) / "scratch")
++            self.assertFalse(result["ok"])
++            self.assertIn("error", result)

@@ -1,0 +1,154 @@
+diff --git a/.gitignore b/.gitignore
+new file mode 100644
+index 0000000..733c5b9
+--- /dev/null
++++ b/.gitignore
+@@ -0,0 +1,7 @@
++__pycache__/
++.coverage
++.coverage.*
++.quality/coverage.json
++.quality/quality-gate-report.html
++.quality/quality-gate-state.json
++.quality/*.tmp
+diff --git a/.quality/quality-gate.json b/.quality/quality-gate.json
+new file mode 100644
+index 0000000..d45624c
+--- /dev/null
++++ b/.quality/quality-gate.json
+@@ -0,0 +1,40 @@
++{
++  "gates": {
++    "shortcuts": true,
++    "secrets": true,
++    "file_loc": true,
++    "project_checks": true,
++    "tests": true,
++    "coverage": true,
++    "complexity": true,
++    "duplication": true,
++    "dead_code": true,
++    "vulnerabilities": true,
++    "comments": false
++  },
++  "test": {
++    "command": [
++      "python3",
++      "-m",
++      "unittest",
++      "discover",
++      "-s",
++      "tests",
++      "-t",
++      "."
++    ],
++    "timeout_seconds": 300
++  },
++  "project_checks": {
++    "commands": [],
++    "timeout_seconds": 300
++  },
++  "coverage": {},
++  "tools": {
++    "auto_install": false,
++    "cache_dir": null
++  },
++  "setup": {
++    "completed": true
++  }
++}
+diff --git a/.quality/quality-thresholds.json b/.quality/quality-thresholds.json
+new file mode 100644
+index 0000000..3fadc20
+--- /dev/null
++++ b/.quality/quality-thresholds.json
+@@ -0,0 +1,14 @@
++{
++  "schema_version": 3,
++  "shortcuts": {"max_findings": 0},
++  "secrets": {"max_findings": 0},
++  "file_loc": {"max_lines": 600},
++  "comments": {"max_block_lines": 1},
++  "project_checks": {"max_failures": 0},
++  "tests": {"min_executed": 1, "max_skipped": 0, "max_failures": 0},
++  "coverage": {"line_coverage_limit": 90, "branch_coverage_limit": 90},
++  "complexity": {"cyclomatic_limit": 10, "cognitive_limit": 15, "nesting_limit": 4, "crap_limit": 10},
++  "duplication": {"min_tokens": 50, "min_lines": 5, "max_new_clones": 0},
++  "dead_code": {"max_findings": 0},
++  "vulnerabilities": {"max_findings": 0}
++}
+diff --git a/README.md b/README.md
+new file mode 100644
+index 0000000..15e834e
+--- /dev/null
++++ b/README.md
+@@ -0,0 +1,3 @@
++# Parcel prices
++
++Prices for parcels by zone and weight.
+diff --git a/quote.py b/quote.py
+new file mode 100644
+index 0000000..41665d9
+--- /dev/null
++++ b/quote.py
+@@ -0,0 +1,8 @@
++"""Price quotes for the checkout page."""
++
++from shipping import zone_rate
++
++
++def quote(order: dict) -> dict:
++    """Price one parcel."""
++    return {"id": order["id"], "price": zone_rate(order["zone"])}
+diff --git a/shipping.py b/shipping.py
+new file mode 100644
+index 0000000..cab1ce6
+--- /dev/null
++++ b/shipping.py
+@@ -0,0 +1,10 @@
++"""Shipping prices."""
++
++ZONE_RATES = {"A": 4.0, "B": 6.5, "C": 11.0}
++
++
++def zone_rate(zone: str) -> float:
++    """Price for a parcel of up to 1 kg."""
++    if zone not in ZONE_RATES:
++        raise ValueError(f"unknown zone: {zone}")
++    return ZONE_RATES[zone]
+diff --git a/tests/__init__.py b/tests/__init__.py
+new file mode 100644
+index 0000000..e69de29
+diff --git a/tests/test_quote.py b/tests/test_quote.py
+new file mode 100644
+index 0000000..7c349a4
+--- /dev/null
++++ b/tests/test_quote.py
+@@ -0,0 +1,9 @@
++import unittest
++
++from quote import quote
++
++
++class QuoteTest(unittest.TestCase):
++    def test_light_parcel(self) -> None:
++        order = {"id": "o1", "zone": "B", "weight_kg": 1}
++        self.assertEqual(quote(order), {"id": "o1", "price": 6.5})
+diff --git a/tests/test_shipping.py b/tests/test_shipping.py
+new file mode 100644
+index 0000000..d5b6702
+--- /dev/null
++++ b/tests/test_shipping.py
+@@ -0,0 +1,12 @@
++import unittest
++
++from shipping import zone_rate
++
++
++class ZoneRateTest(unittest.TestCase):
++    def test_known_zone(self) -> None:
++        self.assertEqual(zone_rate("B"), 6.5)
++
++    def test_unknown_zone(self) -> None:
++        with self.assertRaises(ValueError):
++            zone_rate("Z")

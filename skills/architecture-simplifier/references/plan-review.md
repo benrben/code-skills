@@ -9,7 +9,8 @@ When the project has `.brain/`, read its `INDEX.md` files first. For a plan
 that changes existing files, also run the project-brain lookup on them. A
 product contract, an ADR or an experience note can justify a boundary that
 looks speculative. Never propose a design that an ADR lists under Rejected
-Alternatives.
+Alternatives, because the team already weighed it and said no. Without the
+project-brain skill, do the lookup by hand as the main skill file describes.
 
 1. **What real change axis earns each boundary?**
    Keep an interface only when two implementations exist, or when it isolates
@@ -35,6 +36,7 @@ Keep the review short and visual:
 1. Show the proposed modules and the simplified module graph side by side.
 2. List each cut with the principle it applies and the layers it removes.
 3. Ask the user to approve the simplified plan, then build with
-   `code-discipline`.
+   `code-discipline`. If it is not installed, write the tests first and
+   run the project's own checks as you build.
 4. Propose an ADR for each approved cut that passes the brain's blast
    radius filter. Write it only after the user approves.

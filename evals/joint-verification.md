@@ -1,6 +1,6 @@
 # Cross-skill release verification
 
-The [release procedure](../skills/code-discipline/references/quality-loop.md#joint-verification)
+The [release procedure](../docs/release-check.md)
 ties a goal and its acceptance cases to a checkout. Use the same project
 interpreter for all commands. Test in a disposable POSIX environment with
 Git, hard links and symlinks.

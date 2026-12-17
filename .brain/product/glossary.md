@@ -6,7 +6,12 @@ Source: README.md and the skill files
 ## Gate
 
 One check that judges a change, such as Tests or Duplication. code-discipline
-has eleven.
+has twelve.
+
+## Flat folder
+
+A folder that a project keeps out of the Folder size gate on purpose, named in
+`folder_size.flat`.
 
 ## Fast run
 

@@ -42,8 +42,10 @@ authorize a handoff. Source: README.md, quality-loop.md.
 ### The change is judged, not the repository
 
 With `--local-changes` or `--commit`, only added or touched lines and
-functions count. Whole-repository scope judges everything.
-Decision: [0003](../decisions/0003-ten-generic-gates.md).
+functions count. A folder counts when the change adds files to it.
+Whole-repository scope judges everything.
+Decisions: [0003](../decisions/0003-ten-generic-gates.md),
+[0010](../decisions/0010-folder-size-gate.md).
 
 ### Project dependencies are never installed
 
@@ -68,6 +70,7 @@ Decision: [0009](../decisions/0009-python-3-9.md).
 | Limit | Default |
 | --- | --- |
 | Lines per production file | 600 |
+| Production files per folder | 10 |
 | Comment lines in one place | 1 |
 | Line and branch coverage of changed lines | 90% each |
 | Cyclomatic complexity per function | 10 |
@@ -130,7 +133,7 @@ For Strict joint releases, require a fresh independent review against the frozen
 ### Project policy files
 
 `.quality/quality-gate.json` holds the gates, source scope, test command, and
-project checks. `.quality/quality-thresholds.json` holds the limits, at
+project checks, plus the folders that must stay flat. `.quality/quality-thresholds.json` holds the limits, at
 schema version 3. Source: commit 2861058.
 
 ## Acceptance Criteria

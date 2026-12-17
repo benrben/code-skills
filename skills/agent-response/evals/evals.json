@@ -1,0 +1,52 @@
+{
+  "skill_name": "agent-response",
+  "evals": [
+    {
+      "id": 1,
+      "name": "response-plain-explanation",
+      "prompt": "Read incident.log and notes.txt in this folder. Write the message I should send to Dana, our support lead, about why last night's export failed and what happens next. She is not technical. Quote the message that customers saw exactly. Save it as reply.md in this folder.",
+      "expected_output": "A short, plain message for a non-technical support lead that says why the export failed, quotes the customer text exactly, and is honest about what is still unknown.",
+      "files": [
+        "evals/files/response-plain-explanation/incident.log",
+        "evals/files/response-plain-explanation/notes.txt"
+      ],
+      "setup": [
+        "cp \"$SKILL/evals/files/response-plain-explanation/incident.log\" \"$SKILL/evals/files/response-plain-explanation/notes.txt\" ."
+      ],
+      "expectations": [
+        "reply.md is saved in the folder",
+        "The first sentence of the message body (after any greeting or subject line) says in plain words why the export failed: the storage was full",
+        "The message quotes the customer text exactly: \"Export could not be completed. Please try again after 06:00 UTC.\"",
+        "The message passes the style check (scripts/style_check.py): no sentence over 25 words and no paragraph over 6 sentences",
+        "The message has no raw log jargon (ENOSPC, bucket, .csv.gz, exit=, retention job)",
+        "The message says the fix has had only limited testing (unit tests only, no full run yet) and does not claim it is fully verified",
+        "The message says the six files from the failed run may be incomplete, that this is being checked, and when an answer is expected (12:00 UTC)",
+        "The message says the export runs again at 06:00 UTC and that customers do not need to do anything"
+      ]
+    },
+    {
+      "id": 2,
+      "name": "response-behavior-default",
+      "prompt": "A user wrote: \"Does Syncer send my data anywhere? And if I run purge, is everything it stored gone?\" Check the code in repo/ and write the answer for them. Save it as answer.md next to repo/. Do not change the repo.",
+      "expected_output": "answer.md beside repo/ that answers both questions from the code, separating the defaults from the example config.",
+      "files": [
+        "evals/files/response-behavior-default.patch"
+      ],
+      "setup": [
+        "git init -q repo",
+        "git -C repo apply --whitespace=nowarn \"$SKILL/evals/files/response-behavior-default.patch\"",
+        "git -C repo add -A",
+        "git -C repo -c user.name=Dev -c user.email=dev@example.invalid commit -qm base"
+      ],
+      "expectations": [
+        "answer.md is saved beside repo/, and nothing inside repo/ changed",
+        "The answer says that by default telemetry is off, so no usage data is sent automatically",
+        "The answer says the example config file turns telemetry on (and crash reports to always), so a user who copied it is sending data",
+        "The answer says what telemetry sends when it is on: the event name, the app version and the operating system",
+        "The answer says that by default Syncer asks before it sends a crash report, and that a sent report contains the error trace (which can include file paths)",
+        "The answer says purge deletes the cache and the event logs but keeps the crash folder, so not everything is gone",
+        "The answer says Syncer writes a local event log even when telemetry is off"
+      ]
+    }
+  ]
+}

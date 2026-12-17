@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import dataclasses
 
+from arch_groups import FolderPlan, summary
 from arch_layout import bulk, degrees, file_count, rank_cycle_back_edges
 from arch_scan import ScanResult, SourceFile
 
@@ -24,6 +25,7 @@ class AnalysisFindings:
     pain: list[tuple[str, float]]
     git_pairs: list[tuple[str, str, int, int]]
     history_size: int = 0
+    plans: dict[str, FolderPlan] = dataclasses.field(default_factory=dict)
 
 
 def build_all_issues(findings: AnalysisFindings) -> list[dict[str, str]]:
@@ -32,7 +34,7 @@ def build_all_issues(findings: AnalysisFindings) -> list[dict[str, str]]:
     _add_cycle_issues(items, findings.cycles, findings.edges, findings.weights)
     _add_module_issues(items, findings)
     _add_dependency_issues(items, findings.sdp, findings.pain, findings.git_pairs)
-    _add_folder_and_file_issues(items, findings.scan)
+    _add_folder_and_file_issues(items, findings.scan, findings.plans)
     return items
 
 
@@ -169,7 +171,15 @@ def _add_dependency_issues(
         )
 
 
-def _add_folder_and_file_issues(items: list[dict[str, str]], scan: ScanResult) -> None:
+def _split_advice(path: str, plan: FolderPlan | None) -> str:
+    groups = summary(plan) if plan else ""
+    advice = f"Group files in {path}/ into sub-folders of <=10 files by sub-feature."
+    return f"{advice} Connected files: {groups}." if groups else advice
+
+
+def _add_folder_and_file_issues(
+    items: list[dict[str, str]], scan: ScanResult, plans: dict[str, FolderPlan]
+) -> None:
     for smell in scan.folder_smells:
         if smell.kind == "crowded":
             items.append(
@@ -179,7 +189,7 @@ def _add_folder_and_file_issues(items: list[dict[str, str]], scan: ScanResult) -
                     "CCP",
                     f"{smell.path}/",
                     smell.detail,
-                    f"Group files in {smell.path}/ into sub-folders of <=10 files by sub-feature.",
+                    _split_advice(smell.path, plans.get(smell.path)),
                 )
             )
         elif smell.kind == "deep_tree":

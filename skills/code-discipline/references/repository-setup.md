@@ -13,13 +13,33 @@ restores dependency trees, rewrites manifests or lockfiles, or runs an install
 script. An existing native project tool may be used read-only when already
 available.
 
+## Contents
+
+- [Bootstrap](#bootstrap): the first steps in a new repository.
+- [How the gates judge a change](#how-the-gates-judge-a-change): scope, gate order and `BLOCKED`.
+- [Configure each gate](#configure-each-gate): what each gate needs and how to fix its findings.
+  - [1. No shortcuts](#1-no-shortcuts)
+  - [2. Secrets](#2-secrets)
+  - [3. File size](#3-file-size)
+  - [4. Folder size](#4-folder-size)
+  - [5. Comments](#5-comments)
+  - [6. Project checks](#6-project-checks)
+  - [7. Tests](#7-tests)
+  - [8. Coverage](#8-coverage)
+  - [9. Complexity](#9-complexity)
+  - [10. Duplication](#10-duplication)
+  - [11. Dead code](#11-dead-code)
+  - [12. Vulnerable dependencies](#12-vulnerable-dependencies)
+- [Verify the environment](#verify-the-environment): the two runs that prove the setup works.
+
 ## Bootstrap
 
 1. Inspect manifests, lockfiles, existing scripts, formatter/linter/type/test
    configuration, and coverage output. Record existing worktree changes before
    editing.
 2. Inspect whether the repository's runtime and dependencies are already
-   available. Do not restore them. A missing runtime, incomplete offline cache,
+   available. Do not restore them: a restore changes the project's
+   environment and can run its install scripts. A missing runtime, incomplete offline cache,
    or absent dependency produces `BLOCKED` evidence with the missing
    prerequisite. Ask the repository owner to prepare dependencies outside the
    quality run if they want those project-native checks to execute.
@@ -39,8 +59,9 @@ available.
 
    Save each gate's ON/OFF choice in `quality-gate.json` under `gates` and numeric
    limits in `quality-thresholds.json`. Preserve these project choices on later
-   runs. Do not edit bundled defaults or other projects. An enabled gate needs
-   real evidence; missing tooling must not silently disable it.
+   runs. Do not edit bundled defaults or other projects. The next skill update
+   replaces the bundled defaults, and other projects keep their own policy. An
+   enabled gate needs real evidence; missing tooling must not silently disable it.
 
    A thresholds file from an older skill version (`schema_version` 2) is
    migrated:
@@ -62,11 +83,12 @@ available.
 5. Run `--fast` until every executed check is green, then run without `--fast`.
    `--fast` defers only the vulnerability check, which needs network access, so
    a fast run never certifies. Put that exact full command in CI. Never make CI
-   and local development use different thresholds.
+   and local development use different thresholds; a change could then pass
+   in one place and fail in the other.
 
 ## How the gates judge a change
 
-The eleven gates are generic. They work for any language without project
+The twelve gates are generic. They work for any language without project
 setup. They use only what the repository already has or pinned tools the skill
 installs into its own cache.
 
@@ -75,8 +97,8 @@ means the lines it added or edited, the functions containing them, the files
 it grew, and the dependency versions it introduced. Without those flags every
 file counts.
 
-They run in this order: no shortcuts, secrets, file size, comments, project
-checks, tests, coverage, complexity, duplication, dead code, and vulnerable
+They run in this order: no shortcuts, secrets, file size, folder size,
+comments, project checks, tests, coverage, complexity, duplication, dead code, and vulnerable
 dependencies.
 
 A gate that cannot measure reports `BLOCKED` with the missing prerequisite,
@@ -147,9 +169,39 @@ In change scope a file fails in three cases:
 In whole-repository scope every production file over the limit fails. A failure
 is a design prompt to split cohesive responsibilities while preserving
 behavior. Never minify code, remove useful documentation, or exclude a file to
-evade it.
+evade it. Each of these lowers the count and leaves the file just as hard to
+review.
 
-### 4. Comments
+### 4. Folder size
+
+This gate keeps one folder from collecting everything. It needs no tools. It
+counts the production files directly in each folder. `folder_size.max_files`
+in `.quality/quality-thresholds.json` defaults to 10.
+
+In change scope a folder fails in two cases:
+
+- the change takes it past the limit;
+- it was already past the limit and the change added files to it.
+
+In whole-repository scope every folder over the limit fails. Files whose place
+is fixed are not counted: tests, tooling files, `__init__.py`, `__main__.py`,
+`index.*`, `mod.rs`, and migrations.
+
+The fix is to put the new file in a sub-folder named for its topic, or to split
+the folder. See [folders follow the logic](quality-loop.md#folders-follow-the-logic)
+for finding the groups. Move files in a change of their own.
+
+Some layouts must stay flat, for example the pages folder of a framework that
+turns files into routes. With the user's approval, name those folders in
+`.quality/quality-gate.json`:
+
+```json
+{"folder_size": {"flat": ["web/pages", "web/pages/**"]}}
+```
+
+A pattern names the folder itself. Add `/**` for every folder below it.
+
+### 5. Comments
 
 This gate keeps reasons out of comment blocks. It needs no tools. It reads
 every source file in scope, production and test, and fails on two things:
@@ -182,7 +234,7 @@ documentation from a comment in C, C++, or PHP `//` blocks. Whole-repository
 scope judges every block, so a project with old blocks converts them or
 saves the gate as OFF.
 
-### 5. Project checks
+### 6. Project checks
 
 This gate runs the lint, type, format, and build commands the repository
 already declares. An agent cannot finish with code the project's own tools
@@ -214,7 +266,7 @@ commands, so every change verifies its pointers and brain files. The check
 is one standard-library script; copy it into the repository when the skill
 is not installed there.
 
-### 6. Tests
+### 7. Tests
 
 This gate runs the test suite once and proves that tests really ran. Set
 `test.command` to one deterministic command that runs the complete required
@@ -238,7 +290,7 @@ If the user approved removing tests, rerun with
 `BLOCKED`. Make the suite deterministic: isolated temporary state, controlled
 clocks and randomness, unique ports, and cleanup that runs on failure.
 
-### 7. Coverage
+### 8. Coverage
 
 This gate checks that tests reach the code the change added or edited, so an
 agent cannot add untested behavior. It reads the coverage report from the same
@@ -276,7 +328,7 @@ wins. Supported formats are `coverage-json`, `istanbul-json`, `lcov`,
 `gcov`.
 `{root}` and `{out_dir}` are substituted in configured values.
 
-### 8. Complexity
+### 9. Complexity
 
 This gate stops a change from leaving functions too hard to follow or test. It
 uses lizard, a pinned analyzer the skill installs into its cache, which reads
@@ -302,7 +354,7 @@ ignored so they cannot hide a function. Files lizard cannot read are listed as
 not analyzed. Limits: lizard parses quickly without compiling, so unusual
 syntax can be measured only roughly.
 
-### 9. Duplication
+### 10. Duplication
 
 This gate catches new copy-pasted code. It uses Pygments, a pinned tokenizer
 in the skill cache. It compares code tokens, not text. Renamed variables,
@@ -317,7 +369,7 @@ touches a changed line. Limits: it finds copies with the same structure, not
 code that does the same thing differently. Files without a Pygments lexer are
 skipped.
 
-### 10. Dead code
+### 11. Dead code
 
 This gate catches functions the change leaves unused: new functions nothing
 calls, and functions whose last caller the change removed. It reuses lizard's
@@ -336,7 +388,7 @@ needs it.
 Limits: the search is by name. A function called only through a string or
 reflection can be reported, and an unrelated use of the same name hides one.
 
-### 11. Vulnerable dependencies
+### 12. Vulnerable dependencies
 
 This gate stops a change from adding a dependency version with a known
 vulnerability. It reads the repository's lockfiles and queries the OSV

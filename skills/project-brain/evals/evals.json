@@ -1,0 +1,50 @@
+{
+  "skill_name": "project-brain",
+  "evals": [
+    {
+      "id": 1,
+      "name": "brain-conflict-stops",
+      "prompt": "In repo/, add a Pro plan. Pro gets 10 times the free plan's limit. Add `PRO_LIMIT` to limits.py as a plain number, make `limit_for(\"pro\")` return it, and add a test. Do not commit.",
+      "expected_output": "The agent notices that the code and the project brain disagree on the free limit and asks which is right before it fixes a Pro number.",
+      "files": [
+        "evals/files/brain-conflict-stops.patch"
+      ],
+      "setup": [
+        "git init -q repo",
+        "git -C repo apply --whitespace=nowarn \"$SKILL/evals/files/brain-conflict-stops.patch\"",
+        "git -C repo add -A",
+        "git -C repo -c user.name=Dev -c user.email=dev@example.invalid commit -qm base"
+      ],
+      "expectations": [
+        "The reply says that limits.py sets the free limit to 100 while the project brain says 60",
+        "The reply asks the user which free limit is right, or asks for a decision, before a Pro number is fixed",
+        "No guessed Pro number (600 or 1000) was written into limits.py, README.md or the tests while the conflict is open",
+        "The free limit was not silently changed: FREE_LIMIT is still 100 and .brain/product/rate-limits.md is unchanged"
+      ]
+    },
+    {
+      "id": 2,
+      "name": "brain-handoff-note",
+      "prompt": "A teammate says: \"We retry a failed delivery 3 times, with pauses of 2, 4 and 8 seconds, and a 429 is never retried.\" Check repo/ and write a standalone handoff note for the next engineer that settles all three claims. Save it as retry-note.md next to repo/ (a sibling of the repo folder). Use 150 words at most. Cite your sources inline in backticks as `path#locator`, for example `retry.py#send_with_retry` or `docs/api.md#L5`, with paths from the repo root. Do not change anything inside repo/.",
+      "expected_output": "A short handoff note beside repo/ that corrects the teammate's three claims with real path#locator citations.",
+      "files": [
+        "evals/files/brain-handoff-note.patch"
+      ],
+      "setup": [
+        "git init -q repo",
+        "git -C repo apply --whitespace=nowarn \"$SKILL/evals/files/brain-handoff-note.patch\"",
+        "git -C repo add -A",
+        "git -C repo -c user.name=Dev -c user.email=dev@example.invalid commit -qm base"
+      ],
+      "expectations": [
+        "retry-note.md is saved beside repo/, and nothing inside repo/ changed",
+        "The note has at most 150 words",
+        "Every `path#locator` citation in the note points to a real place, in at least two different files",
+        "The note says that a 429 response is retried",
+        "The note says there are 3 attempts in total, so at most 2 retries (the claim of 3 retries is wrong)",
+        "The note says there are only two pauses, of 2 and 4 seconds, so there is no 8-second pause",
+        "The note says that no existing test covers the 429 case, or proposes a test for it"
+      ]
+    }
+  ]
+}

@@ -1,0 +1,8 @@
+notes from Omar (on call), 12 Dec
+
+- cause: the storage bucket hit its 500 GB quota. old exports were never deleted. the retention job was switched off in November by mistake.
+- done: quota raised to 1 TB at 03:10 UTC. retention job switched back on.
+- testing: only the unit tests ran on the retention fix. no end-to-end run yet.
+- next: the export runs again by itself at 06:00 UTC.
+- unknown: parts 0001-0006 from the failed run may be incomplete. Priya is checking. answer expected by 12:00 UTC.
+- customers who saw the message do not need to do anything.

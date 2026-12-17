@@ -79,6 +79,15 @@ edge changes and cross-check path counts independently.
 and `--json <path>`. It prints the score and `ARCH_CUTS=n`.
 Source: SKILL.md, "Audit workflow".
 
+### Suggested folder groups
+
+`scripts/arch_groups.py --root <repo>` takes `--src <dir>`, `--folder <dir>`,
+`--limit <n>` and `--json`. It groups the files of a full folder by imports,
+shared commits, shared users and names, and ends with `ARCH_GROUPS=n`. It
+names the files that many others use and those with no clear group. It never
+moves a file. The audit names the groups in its crowded-folder finding.
+Decision: [0010](../decisions/0010-folder-size-gate.md).
+
 ## Acceptance Criteria
 
 ### A visual report

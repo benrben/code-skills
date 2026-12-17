@@ -1,7 +1,9 @@
 # Clear text
 
 Use this mode for direct answers, explanations, and procedures that do not need
-interaction or motion. These rules apply to every reply, including short ones.
+interaction or motion. These rules apply to every reply. The skill file
+carries the ones a short reply needs. Read this file for a long reply, a
+document, a report of finished work, an error report, or when unsure.
 
 ## Match the reader
 
@@ -31,8 +33,8 @@ These defaults draw on ASD-STE100. Review each finding in context.
 7. Use one word for one thing. Do not rotate synonyms.
 8. Use the short, common word. See the [word list](words.md).
 9. Write at most three nouns in a row. "Test run result" is the limit.
-10. Put a warning before the step it protects. Start it with the action and
-    state the risk.
+10. Put a warning before the step it protects, because readers act as they
+    read. Start it with the action and state the risk.
 11. Put steps in the order of work. Put a condition before its action: "If
     the test fails, read the log."
 12. Keep articles and connecting words. Short text must still read as English.
@@ -157,7 +159,9 @@ echo "Draft text." | python3 <skill-directory>/scripts/style_check.py -
 ```
 
 The check prints each finding with its line and ends with `STYLE_ITEMS=n`. It
-exits 1 when it finds anything. Common commands such as “Run” and “Open”
+exits 1 when it finds anything.
+
+Common commands such as “Run” and “Open”
 use a 20-word limit. The checker guesses from the opening verb. It can miss
 commands or flag descriptions. Use `--instruction-words N` to tune that limit
 or `--max-words 20` for a whole procedure. The lower limit applies.

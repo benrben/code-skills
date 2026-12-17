@@ -68,13 +68,16 @@ def skill_payloads() -> dict[str, bytes]:
 
 
 def packaged_directory_files() -> set[str]:
+    """Files in the skill folder that a package ships. The top-level evals/
+    folder holds test cases for the skill, which installs leave out."""
     files = set()
     for path in SKILL_SOURCE.rglob("*"):
         relative = path.relative_to(SKILL_SOURCE)
         hidden = any(
             part.startswith(".") or part == "__pycache__" for part in relative.parts
         )
-        if path.is_file() and not hidden and path.suffix != ".pyc":
+        evals = relative.parts[0] == "evals"
+        if path.is_file() and not hidden and not evals and path.suffix != ".pyc":
             files.add(relative.as_posix())
     return files
 

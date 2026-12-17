@@ -10,6 +10,7 @@ import subprocess
 from collections import defaultdict
 
 from arch_cuts import build_all_cuts, file_cycle_cut
+from arch_groups import DEFAULT_LIMIT, plan_folder
 from arch_issues import AnalysisFindings, build_all_issues
 from arch_layout import (
     MAX_GRAPH_NODES,
@@ -97,6 +98,11 @@ def _collect_findings(
         pain=_detect_zone_of_pain(scan, edges, mod_churn if commits else None),
         git_pairs=git_pairs,
         history_size=len(commits),
+        plans={
+            smell.path: plan_folder(root, scan, smell.path, DEFAULT_LIMIT, use_git)
+            for smell in scan.folder_smells
+            if smell.kind == "crowded"
+        },
     )
 
 

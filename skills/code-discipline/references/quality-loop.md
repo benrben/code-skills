@@ -1,6 +1,28 @@
 # Repository quality loop
 
 Read this reference before running or updating the bundled quality loop.
+Read only the section the task needs.
+
+## Contents
+
+- [Entrypoint and configuration](#entrypoint-and-configuration): the command, the policy files, updates.
+- [First-use setup](#first-use-setup): the first run in a new project.
+- [The twelve gates](#the-twelve-gates): what each gate checks, its tools and its limits.
+- [Scope](#scope): whole repository, local changes, or one commit.
+- [Choosing a check](#choosing-a-check): which flags to run after which edit.
+- [The report](#the-report): how to read the terminal output.
+- [Results and the repair loop](#results-and-the-repair-loop): what to do for each exit code.
+- [quality_items.py: what to fix next](#quality_itemspy-what-to-fix-next): the items of one file.
+- [The per-step cycle](#the-per-step-cycle): the order of work for each feature.
+- [Sub-agent briefs](#sub-agent-briefs): repair work split by file.
+- [Certification inputs and recovery](#certification-inputs-and-recovery): drift checks, test history, replay.
+- [Independent review](#independent-review): a second check for Strict work.
+- [The ship report](#the-ship-report): the full run before handoff.
+- [Readable design and architecture](#readable-design-and-architecture): structure rules for a change.
+- [Folders follow the logic](#folders-follow-the-logic): where a new file goes.
+- [Comments point to the brain](#comments-point-to-the-brain): one pointer line instead of a comment block.
+- [Explicit failures](#explicit-failures): error handling and partial failure.
+- [Tests and safe change](#tests-and-safe-change): bug fixes, refactors and reviews.
 
 ## Entrypoint and configuration
 
@@ -15,7 +37,8 @@ existing Python 3.9+ or downloads pinned, checksum-verified `uv` and a managed
 Python into the user cache. This bootstrap owns only quality tools.
 
 The gate
-never installs or restores project dependencies. It applies offline and
+never installs or restores project dependencies, so a check run cannot change
+the project it measures. It applies offline and
 no-sync settings to project commands. It uses offline or no-restore modes for
 inferred Cargo, Maven, Gradle, and .NET commands. It fingerprints manifests,
 lockfiles, and common dependency restore markers around the test run. Missing
@@ -26,14 +49,14 @@ In a Claude Code plugin, the skill directory is
 the loaded `SKILL.md`.
 
 `.quality/quality-gate.json` owns project gate choices, commands, and adapters.
-Its `gates` object maps the eleven gate keys to booleans: `shortcuts`,
-`secrets`, `file_loc`, `comments`, `project_checks`, `tests`, `coverage`,
-`complexity`, `duplication`, `dead_code`, and `vulnerabilities`. See the
+Its `gates` object maps the twelve gate keys to booleans: `shortcuts`,
+`secrets`, `file_loc`, `folder_size`, `comments`, `project_checks`, `tests`,
+`coverage`, `complexity`, `duplication`, `dead_code`, and `vulnerabilities`. See the
 [setup guide](project-setup-chat.md#choose-gates-one-topic-at-a-time).
 
 Explicit `true` enables a gate and needs its evidence. `false` prevents its
 execution and reports OFF, even if a check flag selects it. An omitted key
-leaves its gate on, so a project that predates the Comments gate gets it on. This policy does not turn a full run into a selected run.
+leaves its gate on, so a project that predates a gate gets it on. This policy does not turn a full run into a selected run.
 All gates OFF cannot certify.
 
 Older configurations keep working. Legacy keys map to the new gates:
@@ -56,11 +79,14 @@ The same file holds the optional adapters:
   replace inference.
 - `coverage.command`, `coverage.report`, `coverage.format`: a coverage adapter
   that always wins over the built-in recipes.
+- `folder_size.flat`: patterns of the folders that must stay flat, such as
+  `["web/pages"]`. Add one only when a framework or tool fixes the layout.
 
 `.quality/quality-thresholds.json` owns every numeric goal and overrides the
 bundled defaults in `../quality-thresholds.json` (schema version 3), including
-`file_loc.max_lines: 600`. Never copy thresholds into
-`.quality/quality-gate.json`. A schema version 2 file is migrated in memory. The
+`file_loc.max_lines: 600` and `folder_size.max_files: 10`. The runner reads limits
+only from the thresholds file, so a copy in `.quality/quality-gate.json` has no
+effect and misleads the next reader. A schema version 2 file is migrated in memory. The
 coverage, complexity, CRAP, cognitive, nesting, file-size, and test-count goals
 move to their new sections. Everything else is dropped. Only `--init` and
 the update flow write the migrated file back.
@@ -80,8 +106,9 @@ this for the repositories containing the registered skill installations.
 
 ## First-use setup
 
-An installation request includes the guided setup in this conversation; do not
-stop after installation to ask permission to start it. Read the installed guide
+An installation request includes the guided setup in this conversation. The
+user has already asked for setup, so do not stop after installation to ask
+permission; go straight to its first question. Read the installed guide
 directly if automatic skill discovery needs a restart.
 
 For agent-led first-time setup, follow [guided project setup](project-setup-chat.md).
@@ -93,7 +120,7 @@ overwrite existing files. Save accepted choices before running the first
 baseline. All settings belong to this project's `.quality/` files; reuse them
 on later tasks.
 
-## The eleven gates
+## The twelve gates
 
 Each gate works across projects. Language support varies by tool. Each gate
 uses only the repository's own commands or pinned tools the skill installs into
@@ -106,6 +133,7 @@ scope it judges everything. Gates run, and appear in the report, in this order.
 | No shortcuts (`shortcuts`) | New suppression, ignore, skip, or focus markers on added lines of any text file. Examples: `# noqa`, `# type: ignore`, `@ts-ignore`, `eslint-disable`, `pragma: no cover`, `@pytest.mark.skip`, `it.only`, `t.Skip`, `#[ignore]`, `XCTSkip`. New silent error handlers in production code, such as `except: pass`, empty `catch {}`, `.catch(() => {})`, empty `if err != nil {}`, and `rescue … end`. Production files hidden by `source.exclude`. Edits to `.quality/quality-gate.json` or `.quality/quality-thresholds.json`. | An agent under pressure can make a red check green without a fix. It can silence the check, skip the test, swallow the error, hide the file, or loosen the policy. This gate makes those moves visible failures. | None. | A fixed marker list and common handler shapes, not a parser. Changed check settings (`tsconfig*.json`, ESLint, Ruff, mypy, `pyproject.toml`, `package.json`, and similar) are listed for review but never fail. |
 | Secrets (`secrets`) | Known private-key and provider-token formats in every text file, including `.env`, YAML, JSON, tests, and docs. Providers: AWS, GitHub, GitLab, Slack, Stripe, Anthropic, OpenAI, Google, npm, PyPI, Hugging Face, SendGrid, Twilio. In incremental scope every line of a changed file is scanned. | A committed credential needs rotation the moment it lands. | None. | Only high-confidence formats; generic passwords are not guessed. Matched values are never stored in terminal, JSON, or HTML output. |
 | File size (`file_loc`) | Physical lines per production file. Incremental scope fails a file that crosses the limit, a new file over it, or a file already over it that grew. | Agents tend to append to one file until it mixes responsibilities and becomes hard to review. | None. | Counts lines, not responsibilities. Files already over the limit pass until they grow. |
+| Folder size (`folder_size`) | Production files directly in one folder; sub-folders count for themselves. Incremental scope fails a folder the change takes past `folder_size.max_files` (10), or a folder already past it that gained files. | Agents tend to drop every new file in one folder until nobody can see which files belong together. | None. | Counts files, not topics. Not counted: tests, tooling files, `__init__.py`, `__main__.py`, `index.*`, `mod.rs`, and migrations. Moving files out always passes, and a renamed folder is judged as the folder it was. In Go a folder is a package, so a split changes the API; consider a higher limit there. |
 | Comments (`comments`) | Comment blocks on added lines of any source file, production or test: more consecutive full-line comments than `comments.max_block_lines` (1). Pointer comments whose path does not exist: `@brain:` under `.brain/`, and `Why:` or `Example:` under the repository root. | A reason written as a comment block drifts away from the code and repeats in many places. The project brain (`.brain/`) holds the reason once, and one line points to it. | None. | Matches text. Not judged: a shebang, a tool directive, a doc comment (`///`, `/** */`, and similar), and the header block before the first code line. In Go and Ruby a block directly above a declaration is its documentation. Outside Python the gate cannot tell a comment marker inside a multi-line string from a comment. Whole-repository scope judges every comment block, so a project with old blocks converts them or turns the gate off. |
 | Project checks (`project_checks`) | Every lint, type, format, and build command the repository declares exits cleanly. The gate reads `package.json` scripts such as `lint`, `typecheck`, `format:check`, and `build`, and runs them through the repo's package manager. It runs local `tsc`, and Ruff and mypy when they are configured and installed in the project environment. It also runs `go vet` and `gofmt -l`, `cargo check` and `cargo fmt --check`, `dotnet build`, `swift build`, and Makefile `lint`/`typecheck`/`check` targets. | Keeps the repository's own rules binding on the agent's change. | The repository's own. | Never installs a checker. N/A when nothing is declared. A missing executable is BLOCKED. A command that cannot fail or that rewrites files (`--fix`, `--write`, `\|\| true`) is reported as a finding. |
 | Tests (`tests`) | The complete test command exits zero, and its output proves how many tests ran, passed, failed, and were skipped or filtered. Fails on any failure, skip, deselection, or `todo`, on fewer than the minimum executed, and when the executed count drops below the last full run. | Stops an empty, miswired, or quietly trimmed suite from passing by doing nothing. | The repository's own runner. | Reads pytest, unittest, Jest, Vitest, Mocha, node:test, Go, Cargo, RSpec, Minitest, PHPUnit, Maven, dotnet, Swift, Dart, Elixir, CTest, Meson, and TAP summaries, or JUnit XML. A zero exit without a recognizable summary is BLOCKED. A test count drop passes only with `--allow-test-removal` after the user approves. |
@@ -165,11 +193,13 @@ Incremental scope limits every gate to the change:
 - touched functions for complexity;
 - added or orphaned functions for dead code;
 - changed files for secrets and file size;
+- folders that gained or lost files, or hold an edited file, for folder size;
 - changed manifests and lockfiles for vulnerabilities.
 
 The test suite and project checks
-still run the repository's complete commands. Never describe an incremental
-pass as whole-repository certification.
+still run the repository's complete commands. An incremental pass says nothing
+about the code outside the change, so do not report it as whole-repository
+certification.
 
 ## Choosing a check
 
@@ -181,7 +211,7 @@ pass as whole-repository certification.
 | `--tests` (`--test-count`) | the complete test suite plus its execution counts | after writing a test |
 | `--coverage` (`--branches`, `--failure-paths`) | tests plus line and branch coverage of the changed lines | deciding which test to write next |
 | `--complexity` (`--crap`, `--cognitive`) | tests, coverage, and per-function complexity, nesting, and CRAP | after a refactor, before a commit |
-| `--loc` · `--comments` · `--duplication` · `--dead-code` | file size; comment blocks and pointers; copied code; unused functions | before handoff, after moving code |
+| `--loc` · `--folders` · `--comments` · `--duplication` · `--dead-code` | file size; source files per folder; comment blocks and pointers; copied code; unused functions | before handoff, after moving code |
 | `--secrets` · `--vulnerabilities` | credential formats; OSV advisories | after touching config or dependencies |
 | *(no check flags)* | **the ship report**: every enabled gate | before handoff, until it is green |
 
@@ -191,8 +221,8 @@ every selected check passes, and it never certifies. Runs with no check flags
 are full runs; `--fast` is a full run that defers vulnerable dependencies, so it
 never exits 0.
 
-Two flags record the user's explicit approval and are never chosen by the agent
-alone:
+Two flags record the user's explicit approval. An agent that adds one on its own
+claims an approval that the user never gave:
 
 - `--allow-policy-change`: the user approved this change to
   `.quality/quality-gate.json` or `.quality/quality-thresholds.json`.
@@ -242,8 +272,9 @@ skipped, deferred, and off gates are listed.
   A successful partial run exits `0` with `QUALITY_LOOP=SELECTED_PASS`;
   it cannot authorize handoff.
 - Exit `1`: read the `To fix` list, run `quality_items.py --next` for the
-  items of the first file, fix that file, and rerun the same command. Never
-  open the state file yourself; the items script reads it. Verify a fix with
+  items of the first file, fix that file, and rerun the same command. Let the
+  items script read the state file: the file holds every measurement of the run,
+  and the script prints only the items you need. Verify a fix with
   that file's own test only. The suite, coverage, and project checks all run
   in the next fast run: one turn instead of four. In fast mode exit 1 may
   instead mean READY_FOR_FULL: commit the step (the report prints the exact
@@ -314,7 +345,8 @@ rules:
 - verify with that file's test;
 - stop and report when a fix needs another file.
 
-The parent edits shared modules first, waits for every sub-agent, then reruns
+These rules keep two sub-agents out of one file, and leave policy, commits and
+the measurement to the parent. The parent edits shared modules first, waits for every sub-agent, then reruns
 the fast run once — that report is the evidence. The same pattern builds a new
 project in parallel. After the skeleton is green, the parent writes the shared
 contracts and their tests, then starts one sub-agent per directory.
@@ -360,115 +392,51 @@ the diff manually in those cases. Use a trusted test command with relative
 project paths. The copy isolates files. It cannot isolate external services,
 absolute paths in test code or writes outside the temporary directory.
 
-## Joint verification
-
-Use the four skills from one trusted checkout. For a release, keep the
-three input JSON files outside the project. Prepare the goal, acceptance
-cases and maximum cycles with the owner before work starts. Bind that
-contract to the final inputs with the two values from the first command.
-Run both commands from the code-skills checkout.
-
-```bash
-python skills/code-discipline/scripts/verify_handoff.py --root ../project --snapshot
-python skills/code-discipline/scripts/verify_handoff.py --root ../project \
-  --contract ../contract.json --facts ../facts.json --answer ../answer.json
-```
-
-If installed separately, pass `--skills-dir` pointing to the parent of all
-four skill folders. Always use the project interpreter. The contract has
-exactly these fields.
-
-```json
-{"goal":"Keep cancellation correct","cases":["zero sum"],"max_cycles":0,
- "revision":"<HEAD>","inputs_sha256":"<inputs>"}
-```
-
-Build the facts from independent observations. Prepare the proposed answer
-separately. Both must agree on all fields, including the required fields below.
-
-```json
-{"goal":"Keep cancellation correct","revision":"<HEAD>","inputs_sha256":"<inputs>",
- "cases":{"zero sum":true},"cycles":0,"verified_count":3,"disabled":[],"ready":true}
-```
-
-The command runs the memory checker, strict delivery check, repository-root
-architecture scan and whole-project quality loop with installs disabled.
-It rejects warnings, partial scans, missing tests, stale inputs, inconsistent
-claims and disabled gates omitted from the record. The receipt records
-digests of all three files. Each case needs independent evidence. Boolean
-agreement cannot prove business behavior or authenticate the author.
-Use a fresh snapshot after an edit. A receipt never grants permission to
-release, edit or commit.
-
 ## Independent review
 
-For Strict work, freeze the owner-approved contract and add
-`"review_author": "author-id"`. Keep this field in the contract alone.
-The usual snapshot and release JSON formats still apply. An ordinary
-contract without this field keeps the existing verification flow.
-Choose the risk profile before work starts. Preserve the original contract
-outside the implementation checkout.
+Use this for Strict work. A reviewer who has read the author's reasoning tends
+to confirm it instead of testing it. These steps keep the review independent.
 
-```bash
-python skills/code-discipline/scripts/verify_handoff.py --root ../project \
-  --contract ../contract.json --review-packet > ../packet.json
-```
+1. Choose the risk profile before work starts. Freeze the goal and the
+   acceptance cases that the owner approved. Keep a copy outside the
+   implementation checkout, so the work cannot change what it is judged by.
+2. Use a fresh reviewer that the owner authorized. A reviewer who wrote or
+   planned the change is not fresh.
+3. Give them the frozen contract, a read-only copy of the relevant
+   implementation, the source requirements and the tests needed to reproduce
+   the behavior.
+4. Withhold the author's explanation, the expected verdict and earlier
+   reviews. Each one tells the reviewer what to find.
+5. Ask for missing requirements, a simpler solution, possible regressions and
+   one counterexample they tried for each acceptance case.
+6. Have them write down what they actually observed for each case, in a
+   record separate from the author's work.
+7. Mark each case as a fact, an inference, an assumption or unknown. Only an
+   observed fact passes a case. An open finding blocks the handoff.
+8. Review again after any change, because the review judged the old version.
 
-Use a fresh authorized reviewer. Give them the packet, a read-only copy
-of the relevant implementation, source requirements and the tests needed
-to reproduce behavior. Withhold the author's explanation, expected verdict
-and prior review. Ask for missing requirements, a simpler solution, possible
-regressions, and a counterexample per case. Have them record their actual
-observations in a separate proof file.
-
-Use this format for the independent report. Include every acceptance case.
-Replace placeholders with the packet digest and the SHA-256 of the proof.
-
-```json
-{
-  "reviewer": "reviewer-id",
-  "status": "pass",
-  "contract_sha256": "<packet contract_sha256>",
-  "evidence_sha256": "<proof digest>",
-  "open_findings": [],
-  "cases": {
-    "zero sum": {
-      "state": "fact",
-      "status": "pass",
-      "observation": "Both operand orders produced zero.",
-      "counterexample": "Tried equal amounts with opposing signs."
-    }
-  }
-}
-```
-
-Keep unsupported cases as `inference`, `assumption` or `unknown`. Only
-`fact` can pass. Supply `--review ../review.json --proof ../review.log`
-alongside the normal verification arguments. Missing evidence, open
-findings, changed inputs, reused files and matching author and reviewer
-names block the claim. Recheck after changes.
- Names and hashes do not
-authenticate people, prove independence or judge prose. Enforce those
-properties in the review process. The command never starts an agent,
-authorizes a release or sends anything externally.
+Names and hashes in a review record do not prove who the reviewer is or that
+they were independent. Make sure of that in the review process itself.
 
 ## The ship report
 
 Before handoff use whole-repository scope for a new project or audit,
 `--local-changes` for existing work, or `--commit REF` for a requested commit.
 Omit all check flags. A green ship report means every enabled, applicable
-gate passed. The gates are no shortcuts, no secrets, file size, comments,
-project checks, tests, coverage, complexity, duplication, dead code, and
-vulnerable dependencies. Red means not finished: fix every listed item and
+gate passed. The gates are no shortcuts, no secrets, file size, folder size,
+comments, project checks, tests, coverage, complexity, duplication, dead code,
+and vulnerable dependencies. Red means not finished: fix every listed item and
 rerun until it exits `0`.
 
-Never lower thresholds or disable a gate merely to get green. The user can
+Never lower thresholds or disable a gate merely to get green: the green would
+then no longer measure what the user asked for. The user can
 explicitly revise project policy; save their choice, rerun with
 `--allow-policy-change`, and make the reduced evidence clear. Never skip
 tests, weaken assertions, add suppressions, broaden allow-lists, exclude
-production files, or replace checks with no-ops. If a gate cannot measure valid
-code, repair the adapter or configuration — never rewrite correct code merely
-to manufacture a measurable target.
+production files, or replace checks with no-ops. Each of these hides the
+failure and leaves its cause in place. If a gate cannot measure valid code,
+repair the adapter or configuration. The fault is then in the measurement, so
+do not rewrite correct code merely to give the gate something it can measure.
 
 After a passing run, match the acceptance cases to current evidence.
 Report the scope, status, disabled gates and any missing proof. Further
@@ -504,23 +472,31 @@ Group files by what they do, so that the folder tree shows the design.
 
 - Give each folder one topic. Name it after the domain or the feature, such
   as `billing/` or `search/`. Do not name it after a kind of file, such as
-  `utils/`, `helpers/`, `managers/`, or `misc/`.
+  `utils/`, `helpers/`, `managers/`, or `misc/`. Such a folder collects
+  unrelated files and says nothing about the design.
 - Put files that change together in the same folder. Keep a feature's code
   and its close helpers together.
-- Split a folder when it grows. More than about 10 source files in one folder
-  is the signal. Make sub-folders by sub-topic, along a real boundary in the
-  logic.
+- Split a folder when it grows. The Folder size gate fails a change that takes
+  a folder past 10 source files, or adds to a folder already past it. Put the
+  new file in a sub-folder that names its topic. When no topic fits, split the
+  folder first.
+- Find the sub-folders by how the files connect, not by their kind. Strong
+  signs are files that import each other, change in the same commits, or
+  have the same users. Alike names are a weak sign. When the
+  architecture-simplifier skill is installed, its `scripts/arch_groups.py`
+  lists these groups. Treat them as leads and read the files first.
 - Keep the tree shallow: at most about 4 levels below the source root. Add a
   level only when it names a real sub-topic.
 - Give shared code a folder named for what it provides, such as `http/` or
   `money/`. Move code there on its third use.
 - Use another folder through its entry point. Do not reach into its inner
-  files.
+  files, so that the folder can change its inside without breaking callers.
 - Follow the project's existing layout and its framework's conventions first.
   Put tests where the project already puts them.
 - Apply the rule to files you add or touch. Do not reorganize a project
-  unasked. Move files in a commit of their own, separate from behavior
-  changes.
+  unasked: a large move is hard to review and collides with other work. Move
+  files in a commit of their own, separate from behavior changes. The diff
+  then shows each move as a rename.
 - When the project documents its folder tree, update that document in the
   same change.
 
@@ -578,23 +554,27 @@ the rest: statuses, anchors, and every pointer in the repository.
 
 - Separate recovery from the happy path. Catch only what can be handled,
   preserve causes, and never silently swallow errors without a documented
-  reason. Represent absence explicitly; documented not-found results are valid.
+  reason. A swallowed error hides the failure from the user and from the
+  tests. Represent absence explicitly; documented not-found results are valid.
 - Define and test partial failure for every new I/O path. Secondary features
   degrade without breaking the primary workflow; background failures are visible.
 - Surface disconnection; reconnect or explain that recovery is unavailable.
   Queue offline edits or visibly refuse them; never silently lose data.
 - Name any deferral and its reason. Never defer error handling for money,
-  authorization, data integrity, or the riskiest tests.
+  authorization, data integrity, or the riskiest tests. A failure there costs
+  the most and is the hardest to undo.
 
 ## Tests and safe change
 
-- Observe the regression test fail before fixing a bug. Match the reported
+- Observe the regression test fail before fixing a bug. A test that never
+  failed may not test the bug at all. Match the reported
   symptom, magnitude, and realistic inputs; a nearby defect is not proof of cause.
 - Test public behavior and the boundary beyond the fix. Call the code the
   way its user does and check the result that user would see. Use
   production-like values and fast, independent, deterministic tests wired
   into CI.
 - Refactor structure only: preserve signatures, defaults, argument flow,
-  statement order, and failure behavior. Ship behavior changes separately.
+  statement order, and failure behavior. Ship behavior changes separately, so
+  that a reviewer or a failing test points to one kind of change.
 - Deliver the smallest complete fix. In reviews, report defects, then design,
   then style; state clearly when the code is sound.

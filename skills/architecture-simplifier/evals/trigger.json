@@ -1,0 +1,42 @@
+[
+  {
+    "query": "our app/ folder is a mess, services import each other in circles and I keep getting ImportError when I move stuff, where do I start?",
+    "should_trigger": true
+  },
+  {
+    "query": "orders/service.py -> billing/invoice.py -> orders/totals.py, there's a circular import somewhere, can you map it and tell me how to break it",
+    "should_trigger": true
+  },
+  {
+    "query": "before I build the plugin system, here's my design doc (docs/plugins.md). is this too many layers? be honest",
+    "should_trigger": true
+  },
+  {
+    "query": "every call goes controller -> manager -> service -> repository and half of those just pass args through. what can I cut?",
+    "should_trigger": true
+  },
+  {
+    "query": "utils/ has 40 files now and nobody knows where anything goes. propose a cleaner structure, don't move anything yet",
+    "should_trigger": true
+  },
+  {
+    "query": "this codebase got really hard to change, any feature touches 8 files. give me a ranked list of what to simplify",
+    "should_trigger": true
+  },
+  {
+    "query": "the total in orders/totals.py is off by one cent for some discounts, find and fix it",
+    "should_trigger": false
+  },
+  {
+    "query": "add type hints to everything in billing/invoice.py",
+    "should_trigger": false
+  },
+  {
+    "query": "our pytest run takes 4 minutes for 200 tests, why is it so slow?",
+    "should_trigger": false
+  },
+  {
+    "query": "draw a diagram of our AWS setup (ALB, two ECS services, RDS) for the onboarding doc",
+    "should_trigger": false
+  }
+]
