@@ -73,17 +73,40 @@ def _print_summary(report: dict[str, object], html_path: str) -> None:
         print("ARCH_CUTS=0")
         return
     print(f"Architecture score: {report['baseScore']}/100")
-    coupling = metrics["couplingPct"]["now"]
-    label = "unknown" if coupling is None else f"{coupling}%"
+    coverage = report["coverage"]
+    assert isinstance(coverage, dict)
     print(
         f"Modules: {metrics['modules']['now']} | "
         f"Cycles: {metrics['cycles']['now']} | "
         f"Wrappers: {metrics['wrappers']['now']} | "
-        f"Git coupling: {label}"
+        f"Git coupling: {_coupling_label(metrics['couplingPct']['now'], coverage)}"
     )
+    rules = coverage.get("layerRules") or []
+    if rules:
+        print(
+            f"Layer rules: {', '.join(rules)} (the project's own layer checks: "
+            "read them before you call a cycle a defect)"
+        )
     print(f"ARCH_CUTS={len(cuts)}")
     if html_path:
         print(f"HTML report: {html_path}")
+
+
+def _coupling_label(coupling: object, coverage: dict[str, object]) -> str:
+    """Say why coupling is unknown, so missing evidence never reads as a finding."""
+    status = coverage.get("gitStatus")
+    commits = coverage.get("gitSourceCommits")
+    if coupling == 0:
+        return f"none above the threshold in {commits} commits"
+    if coupling is not None:
+        return f"{coupling}%"
+    reasons = {
+        "disabled": "git off",
+        "unavailable": "no git history",
+        "too little": f"only {commits} commits touch this source",
+    }
+    reason = reasons.get(str(status))
+    return f"unknown ({reason})" if reason else "unknown"
 
 
 if __name__ == "__main__":

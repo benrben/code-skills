@@ -41,6 +41,10 @@ class PythonImports(ast.NodeVisitor):
         self.index = index
         self.targets: list[str] = []
         self.files: set[str] = set()
+        # Imports inside a function run when it is called, not when the module loads.
+        self.load_targets: set[str] = set()
+        self.load_files: set[str] = set()
+        self.depth = 0
         self.failed = False
         self.flags: dict[str, bool] = {"TYPE_CHECKING": False}
         self.typing_names = {"typing"}
@@ -98,7 +102,10 @@ class PythonImports(ast.NodeVisitor):
         self, node: ast.FunctionDef | ast.AsyncFunctionDef | ast.ClassDef
     ) -> None:
         flags, modules = self.flags.copy(), self.typing_names.copy()
+        deferred = not isinstance(node, ast.ClassDef)
+        self.depth += deferred
         self.generic_visit(node)
+        self.depth -= deferred
         self.flags, self.typing_names = flags, modules
         self._rebind(node.name)
 
@@ -128,8 +135,13 @@ class PythonImports(ast.NodeVisitor):
         if name not in self.index:
             name = name.removeprefix(self.package + ".")
         self.targets.append(name)
-        if name in self.index:
-            self.files.add(self.index[name])
+        found = self.index.get(name)
+        if found:
+            self.files.add(found)
+        if not self.depth:
+            self.load_targets.add(name)
+            if found:
+                self.load_files.add(found)
 
     def visit_Import(self, node: ast.Import) -> None:
         for alias in node.names:

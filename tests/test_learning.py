@@ -257,7 +257,10 @@ class BlindFindings(cross.Sandbox):
             report = cross.graph.build_report_data(self.root, scan, use_git=False)
             self.assertEqual(report["metrics"]["cycles"]["now"], want)
             if want:
-                self.assertEqual(cross.graph._edge_weights(scan)[("pkg", "root")], 1)
+                # A top-level file that a package imports is its own module.
+                self.assertEqual(
+                    cross.graph._edge_weights(scan)[("pkg", "helper.py")], 1
+                )
 
     def test_go_import_syntax(self):
         text = """package consumer

@@ -5,7 +5,7 @@ from __future__ import annotations
 import dataclasses
 
 from arch_groups import FolderPlan, summary
-from arch_layout import bulk, degrees, file_count, rank_cycle_back_edges
+from arch_layout import bulk, degrees, file_count, rank_cycle_back_edges, shown
 from arch_scan import ScanResult, SourceFile
 
 MAX_FILE_ISSUES = 30
@@ -26,12 +26,35 @@ class AnalysisFindings:
     git_pairs: list[tuple[str, str, int, int]]
     history_size: int = 0
     plans: dict[str, FolderPlan] = dataclasses.field(default_factory=dict)
+    # Cycles that close only through imports inside functions (none at load time).
+    late_cycles: frozenset[tuple[str, ...]] = frozenset()
+    layer_rules: tuple[str, ...] = ()
+    source_commits: int = 0
+
+
+LATE_NOTE = "closes only through imports inside functions"
+
+
+def cycle_advice(late: bool, layer_rules: tuple[str, ...]) -> str:
+    """What to check before cutting a cycle, from what the scan knows about it."""
+    notes = []
+    if late:
+        notes.append(
+            "These imports run when a function is called, not when the module loads, "
+            "so the cycle cannot break loading. Check whether the code keeps them on purpose."
+        )
+    if layer_rules:
+        notes.append(
+            f"The project checks its own layers in {', '.join(layer_rules[:3])}. "
+            "Read it first: it may allow this import, with a reason."
+        )
+    return " ".join(notes)
 
 
 def build_all_issues(findings: AnalysisFindings) -> list[dict[str, str]]:
     """Return every concrete architectural issue with exact location and fix."""
     items: list[dict[str, str]] = []
-    _add_cycle_issues(items, findings.cycles, findings.edges, findings.weights)
+    _add_cycle_issues(items, findings)
     _add_module_issues(items, findings)
     _add_dependency_issues(items, findings.sdp, findings.pain, findings.git_pairs)
     _add_folder_and_file_issues(items, findings.scan, findings.plans)
@@ -56,25 +79,23 @@ def _issue(
     }
 
 
-def _add_cycle_issues(
-    items: list[dict[str, str]],
-    cycles: list[tuple[str, ...]],
-    edges: list[tuple[str, str]],
-    weights: dict[tuple[str, str], int],
-) -> None:
-    for group in cycles:
-        for is_down, count, src, dst in rank_cycle_back_edges(group, edges, weights)[
-            :10
-        ]:
+def _add_cycle_issues(items: list[dict[str, str]], findings: AnalysisFindings) -> None:
+    for group in findings.cycles:
+        late = group in findings.late_cycles
+        advice = cycle_advice(late, findings.layer_rules)
+        ranked = rank_cycle_back_edges(group, findings.edges, findings.weights)
+        for is_down, count, src, dst in ranked[:10]:
             direction = "upward back-edge" if is_down == 0 else "cycle edge"
+            metric = f"{count} file(s) · {direction} ({len(group)}-mod cycle)"
             items.append(
                 _issue(
                     "Cycles",
-                    "high",
+                    "medium" if late else "high",
                     "ADP",
-                    f"{src}/ -> {dst}/",
-                    f"{count} file(s) · {direction} ({len(group)}-mod cycle)",
-                    f"Invert or extract the shared contract used by {src}/ from {dst}/ into a pure core.",
+                    f"{shown(src)} -> {shown(dst)}",
+                    f"{metric} · {LATE_NOTE}" if late else metric,
+                    f"Invert or extract the shared contract used by {shown(src)} from "
+                    f"{shown(dst)} into a pure core. {advice}".strip(),
                 )
             )
 
@@ -101,9 +122,9 @@ def _add_module_issues(items: list[dict[str, str]], findings: AnalysisFindings) 
                 "Wrappers",
                 "medium",
                 "Deep Modules",
-                f"{mod}/",
+                f"{shown(mod)}",
                 f"{file_count(scan, mod)} files (>=65% forwarding)",
-                f"Inline {mod}/ into callers and remove pass-through files.",
+                f"Inline {shown(mod)} into callers and remove pass-through files.",
             )
         )
     for bag in sorted(findings.bags):
@@ -123,9 +144,9 @@ def _add_module_issues(items: list[dict[str, str]], findings: AnalysisFindings) 
                 "God-Hubs",
                 "high",
                 "DIP",
-                f"{hub}/",
+                f"{shown(hub)}",
                 f"fan-in {in_deg[hub]}, fan-out {out_deg[hub]}",
-                f"Split {hub}/ by feature and inject dependencies through narrow Protocols.",
+                f"Split {shown(hub)} by feature and inject dependencies through narrow Protocols.",
             )
         )
 
@@ -142,9 +163,9 @@ def _add_dependency_issues(
                 "Dependencies",
                 "medium",
                 "SDP",
-                f"{src}/ -> {dst}/",
+                f"{shown(src)} -> {shown(dst)}",
                 f"I: {i_src:.2f} -> {i_dst:.2f}",
-                f"Define a Protocol in {src}/ and have {dst}/ implement it instead.",
+                f"Define a Protocol in {shown(src)} and have {shown(dst)} implement it instead.",
             )
         )
     for mod, dist in pain:
@@ -153,9 +174,9 @@ def _add_dependency_issues(
                 "Zone of Pain",
                 "medium",
                 "SAP",
-                f"{mod}/",
+                f"{shown(mod)}",
                 f"D={dist:.2f}, A=0",
-                f"Add narrow abstract interfaces in {mod}/ so callers decouple from concrete code.",
+                f"Add narrow abstract interfaces in {shown(mod)} so callers decouple from concrete code.",
             )
         )
     for left, right, shared, pct in git_pairs:
@@ -164,9 +185,9 @@ def _add_dependency_issues(
                 "Git Coupling",
                 "low",
                 "Temporal",
-                f"{left}/ <-> {right}/",
+                f"{shown(left)} <-> {shown(right)}",
                 f"{pct}% co-change ({shared} commits)",
-                f"Isolate the shared data contract between {left}/ and {right}/ in one owner.",
+                f"Isolate the shared data contract between {shown(left)} and {shown(right)} in one owner.",
             )
         )
 

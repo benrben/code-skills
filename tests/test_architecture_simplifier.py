@@ -209,9 +209,13 @@ class GraphAndCouplingTests(unittest.TestCase):
                 check=True,
                 capture_output=True,
             )
-            for idx in range(6):
-                _write(root, "src/api/a.py", f"v = {idx}\n")
-                _write(root, "src/db/d.py", f"v = {idx}\n")
+            # api and db change together; web changes alone, so the pair is more than chance.
+            for idx in range(12):
+                if idx < 6:
+                    _write(root, "src/api/a.py", f"v = {idx}\n")
+                    _write(root, "src/db/d.py", f"v = {idx}\n")
+                else:
+                    _write(root, "src/web/w.py", f"v = {idx}\n")
                 subprocess.run(
                     ["git", "add", "."], cwd=root, check=True, capture_output=True
                 )
@@ -222,7 +226,7 @@ class GraphAndCouplingTests(unittest.TestCase):
                     capture_output=True,
                 )
 
-            pairs = arch_graph.find_git_coupling(root, "src", {"api", "db"})
+            pairs = arch_graph.find_git_coupling(root, "src", {"api", "db", "web"})
             self.assertEqual(len(pairs), 1)
             self.assertEqual((pairs[0].left, pairs[0].right), ("api", "db"))
             self.assertEqual(pairs[0].ratio, 1.0)

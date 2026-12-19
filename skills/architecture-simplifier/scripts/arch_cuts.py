@@ -4,8 +4,8 @@ from __future__ import annotations
 
 from collections import defaultdict
 
-from arch_issues import AnalysisFindings
-from arch_layout import bulk, degrees, file_count, rank_cycle_back_edges
+from arch_issues import LATE_NOTE, AnalysisFindings, cycle_advice
+from arch_layout import bulk, degrees, file_count, rank_cycle_back_edges, shown
 from arch_scan import FolderSmell, ScanResult
 
 
@@ -13,7 +13,9 @@ def build_all_cuts(findings: AnalysisFindings) -> list[dict[str, object]]:
     """Build ordered simplification cuts with score gains and safety checks."""
     cuts: list[dict[str, object]] = []
     for group in findings.cycles:
-        cuts.append(_cycle_cut(len(cuts) + 1, group, findings.edges, findings.weights))
+        cut = _cycle_cut(len(cuts) + 1, group, findings.edges, findings.weights)
+        late = group in findings.late_cycles
+        cuts.append(soften_cycle(cut, len(group), late, findings.layer_rules))
     if findings.wrappers:
         cuts.append(_wrapper_cut(len(cuts) + 1, sorted(findings.wrappers)))
     for god in sorted(findings.god_mods):
@@ -166,8 +168,8 @@ def _hub_cut(
         "principle": "DIP · Low Coupling",
         "scoreGain": 10,
         "delta": {},
-        "title": f"Reduce coupling in {len(hubs)} god-hub module(s) (top: {top}/)",
-        "stat": f"{top}/ fan-in {in_deg[top]} · fan-out {out_deg[top]}",
+        "title": f"Reduce coupling in {len(hubs)} god-hub module(s) (top: {shown(top)})",
+        "stat": f"{shown(top)} fan-in {in_deg[top]} · fan-out {out_deg[top]}",
         "risk": "Med risk",
         "nodes": hubs[:2],
         "diagram": "bag",
@@ -206,7 +208,7 @@ def _sdp_cut(idx: int, sdp: list[tuple[str, str, float, float]]) -> dict[str, ob
         "principle": "SDP · Stable Deps",
         "scoreGain": 8,
         "delta": {},
-        "title": f"Fix unstable dependency: {src}/ -> {dst}/",
+        "title": f"Fix unstable dependency: {shown(src)} -> {shown(dst)}",
         "stat": f"{len(sdp)} SDP edge(s) · I({src})={i_src:.2f} -> I({dst})={i_dst:.2f}",
         "risk": "Low risk",
         "nodes": [src, dst],
@@ -226,7 +228,7 @@ def _pain_cut(idx: int, pain: list[tuple[str, float]]) -> dict[str, object]:
         "principle": "SAP · Zone of Pain",
         "scoreGain": 6,
         "delta": {},
-        "title": f"Abstract rigid core {mod}/ (Zone of Pain, D={dist:.2f})",
+        "title": f"Abstract rigid core {shown(mod)} (Zone of Pain, D={dist:.2f})",
         "stat": f"{len(pain)} rigid stable module(s) with A=0",
         "risk": "Med risk",
         "nodes": [mod],
@@ -249,7 +251,7 @@ _SMELL_SPECS: dict[str, tuple[str, str, str, str, str, str, str]] = {
         "Hide Internals",
         "Encapsulation · LoD",
         "Stop {n} deep cross-module import(s) reaching inner files",
-        "Highest offender: {mod}/ ({c} deep imports)",
+        "Highest offender: {mod} ({c} deep imports)",
         "boundary",
         "Expose a clean public API in each module's entry file first.",
         "Re-export public symbols -> route callers via entry -> rescan.",
@@ -258,7 +260,7 @@ _SMELL_SPECS: dict[str, tuple[str, str, str, str, str, str, str]] = {
         "Split Flag Args",
         "Clean Code · AHA",
         "Split {n} function(s) with 2+ boolean mode flags",
-        "Most in {mod}/ ({c} functions)",
+        "Most in {mod} ({c} functions)",
         "bag",
         "Check if callers pass fixed literals; replace flags with named functions.",
         "Pin unit tests -> split by behavior -> run code-discipline -> rescan.",
@@ -280,7 +282,7 @@ def _metric_smell_cut(
         "scoreGain": 5,
         "delta": {},
         "title": title_tpl.format(n=total),
-        "stat": stat_tpl.format(mod=top_mod, c=count),
+        "stat": stat_tpl.format(mod=shown(top_mod), c=count),
         "risk": "Low risk",
         "nodes": [top_mod],
         "diagram": diagram,
@@ -299,7 +301,7 @@ def _git_cut(idx: int, top: tuple[str, str, int, int]) -> dict[str, object]:
         "principle": "Git Coupling",
         "scoreGain": 6,
         "delta": {"couplingPct": -pct},
-        "title": f"Decouple {left}/ and {right}/ boundary",
+        "title": f"Decouple {shown(left)} and {shown(right)} boundary",
         "stat": f"{pct}% git co-change ({shared} commits)",
         "risk": "Med risk",
         "nodes": [left, right],
@@ -307,6 +309,19 @@ def _git_cut(idx: int, top: tuple[str, str, int, int]) -> dict[str, object]:
         "fence": "Check whether a shared data contract belongs in one owner.",
         "handoff": "Pin boundary tests -> introduce typed record -> ship report -> rescan.",
     }
+
+
+def soften_cycle(
+    cut: dict[str, object], size: int, late: bool, layer_rules: tuple[str, ...]
+) -> dict[str, object]:
+    """A cycle that cannot break loading weighs less; known layer rules are named."""
+    advice = cycle_advice(late, layer_rules)
+    if advice:
+        cut["fence"] = f"{cut['fence']} {advice}"
+    if late:
+        cut.update(severity="medium", scoreGain=min(20, 6 + size), risk="Low risk")
+        cut["stat"] = f"{cut['stat']} · {LATE_NOTE}"
+    return cut
 
 
 def file_cycle_cut(idx: int, group: tuple[str, ...], owner: str) -> dict[str, object]:

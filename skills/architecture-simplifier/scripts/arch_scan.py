@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import dataclasses
 import hashlib
+import os
 import pathlib
 import re
 from collections import Counter
@@ -63,6 +64,18 @@ class SourceFile:
     file_imports: tuple[str, ...]
     parse_error: bool
     sha256: str = ""
+    # Imports that run only inside a function: they cannot break loading.
+    late_imports: tuple[str, ...] = ()
+    late_file_imports: tuple[str, ...] = ()
+
+
+@dataclasses.dataclass(frozen=True)
+class _ImportFacts:
+    targets: tuple[str, ...]
+    load_targets: frozenset[str]
+    files: frozenset[str]
+    load_files: frozenset[str]
+    anchored: bool
 
 
 @dataclasses.dataclass(frozen=True)
@@ -103,18 +116,16 @@ def scan_repository(root: pathlib.Path, src_subdir: str = "") -> ScanResult:
     }
     resolver = ScriptResolver(scripts)
     resolver.configure(resolved_root, base)
-    module_names = sorted({_module_for(base, p) for p in raw_paths})
-    module_set = set(module_names)
-
     go_module = _go_module(base)
-    files = tuple(
-        _analyze_file(base, path, module_set, index, resolver, go_module) for path in raw_paths
-    )
+    parsed = [_parse_file(base, path, index, resolver, go_module) for path in raw_paths]
+    owners = _owners(parsed)
+    module_set = set(owners.values())
+    files = tuple(_assign(source, facts, owners, module_set) for source, facts in parsed)
     smells = tuple(_find_folder_smells(base, raw_paths))
     return ScanResult(
         source_root=rel_base,
         files=files,
-        modules=tuple(module_names),
+        modules=tuple(sorted(module_set)),
         folder_smells=smells,
         unsupported=dict(unsupported),
         unresolved=tuple(resolver.unresolved),
@@ -165,6 +176,53 @@ def _iter_source_files(base: pathlib.Path) -> Iterable[pathlib.Path]:
         yield path
 
 
+RULE_SKIP_DIRS = frozenset(
+    "node_modules __pycache__ venv dist build vendor site-packages".split()
+)
+RULE_NAME_WORDS = ("layer", "architecture", "boundar")
+MAX_LAYER_RULES = 10
+MAX_RULE_BYTES = 512_000
+
+
+def find_layer_rules(root: pathlib.Path) -> tuple[str, ...]:
+    """Files where the project states its own layer order, so a cycle it allows
+    on purpose is read before it is reported as a defect. Each file needs two
+    signals: a rule file's name and rule content."""
+    found = []
+    for folder, dirs, names in os.walk(root):
+        dirs[:] = sorted(d for d in dirs if not d.startswith(".") and d not in RULE_SKIP_DIRS)
+        for name in sorted(names):
+            path = pathlib.Path(folder) / name
+            if _states_layers(path):
+                found.append(path.relative_to(root).as_posix())
+                if len(found) >= MAX_LAYER_RULES:
+                    return tuple(found)
+    return tuple(found)
+
+
+def _rule_kind(name: str) -> tuple[str, ...]:
+    """The words a file of this name must hold to state layer rules, or () if none."""
+    lower = name.lower()
+    if lower == ".importlinter":
+        return ("layers",)
+    if lower in ("setup.cfg", "pyproject.toml", "tox.ini"):
+        return ("importlinter", "layers")
+    if lower.startswith(".dependency-cruiser"):
+        return ("forbidden",)
+    is_test = _is_test_filename(lower) and pathlib.PurePosixPath(lower).suffix in SOURCE_EXTS
+    if is_test and any(word in lower for word in RULE_NAME_WORDS):
+        return ("import", "layer")
+    return ()
+
+
+def _states_layers(path: pathlib.Path) -> bool:
+    words = _rule_kind(path.name)
+    if not words or not path.is_file() or path.stat().st_size > MAX_RULE_BYTES:
+        return False
+    text = path.read_text(encoding="utf-8", errors="replace").lower()
+    return all(word in text for word in words)
+
+
 def _is_test_filename(name: str) -> bool:
     lower = name.lower()
     return (
@@ -176,63 +234,120 @@ def _is_test_filename(name: str) -> bool:
     )
 
 
-def _module_for(base: pathlib.Path, path: pathlib.Path) -> str:
-    rel = path.relative_to(base)
-    return rel.parts[0] if len(rel.parts) > 1 else "root"
+def top_folder(rel: str) -> str:
+    """The module a file belongs to by place: its first folder, or ``root``."""
+    return rel.split("/", 1)[0] if "/" in rel else "root"
 
 
-def _analyze_file(
-    base: pathlib.Path,
-    path: pathlib.Path,
-    module_set: set[str],
-    index: dict[str, str],
-    scripts: ScriptResolver,
-    go_module: str = "",
-) -> SourceFile:
-    data = path.read_bytes()
-    text = data.decode("utf-8", errors="replace")
-    rel = path.relative_to(base).as_posix()
-    mod = _module_for(base, path)
-    ext = path.suffix.lower()
-    failed = False
+def _owners(parsed: list[tuple[SourceFile, _ImportFacts]]) -> dict[str, str]:
+    """A top-level file that a package imports is shared code, not part of the
+    entry layer, so it becomes a module of its own (named by its file)."""
+    owners = {source.rel_path: top_folder(source.rel_path) for source, _ in parsed}
+    shared = {
+        target
+        for source, facts in parsed
+        if owners[source.rel_path] != "root"
+        for target in facts.files
+        if owners.get(target) == "root"
+    }
+    owners.update((rel, rel) for rel in shared)
+    return owners
+
+
+def _read_imports(
+    rel: str,
+    text: str,
+    context: tuple[str, dict[str, str], ScriptResolver, str],
+) -> tuple[_ImportFacts, bool]:
+    package, index, scripts, go_module = context
+    ext = pathlib.PurePosixPath(rel).suffix.lower()
     if ext == ".py":
-        reader = PythonImports(rel, base.name, index)
+        reader = PythonImports(rel, package, index)
         reader.read(text)
-        targets, files, failed = reader.targets, reader.files, reader.failed
-    elif ext == ".go":
+        facts = _ImportFacts(tuple(reader.targets), frozenset(reader.load_targets),
+                             frozenset(reader.files), frozenset(reader.load_files), True)
+        return facts, reader.failed
+    if ext == ".go":
         targets, files = _go_imports(text, go_module), set()
     else:
         targets, files = scripts.imports(text, rel)
-    imports, deep_targets = _extract_module_imports(targets, mod, module_set)
-    imports.update(_module_for(base, base / target) for target in files)
-    imports.discard(mod)
+    # Under a go.mod, Go paths start at the module. Without one, and for
+    # unresolved script paths, the module name can sit anywhere in the path.
+    anchored = ext == ".go" and bool(go_module)
+    return _ImportFacts(tuple(targets), frozenset(targets), frozenset(files),
+                        frozenset(files), anchored), False
+
+
+def _parse_file(
+    base: pathlib.Path,
+    path: pathlib.Path,
+    index: dict[str, str],
+    scripts: ScriptResolver,
+    go_module: str = "",
+) -> tuple[SourceFile, _ImportFacts]:
+    data = path.read_bytes()
+    text = data.decode("utf-8", errors="replace")
+    rel = path.relative_to(base).as_posix()
+    facts, failed = _read_imports(rel, text, (base.name, index, scripts, go_module))
     code_lines, forward_lines = _count_lines(text)
     classes, abstracts, flag_names = _count_design_signals(text)
-    return SourceFile(
+    source = SourceFile(
         rel_path=rel,
-        module=mod,
-        imports=tuple(sorted(imports)),
-        deep_imports=len(deep_targets),
-        deep_import_targets=tuple(deep_targets),
+        module="",
+        imports=(),
+        deep_imports=0,
+        deep_import_targets=(),
         code_lines=code_lines,
         forward_lines=forward_lines,
         classes=classes,
         abstracts=abstracts,
         flag_funcs=len(flag_names),
         flag_func_names=tuple(flag_names),
-        file_imports=tuple(sorted(files - {rel})),
+        file_imports=tuple(sorted(facts.files - {rel})),
         parse_error=failed,
         sha256=hashlib.sha256(data).hexdigest(),
+    )
+    return source, facts
+
+
+def _assign(
+    source: SourceFile,
+    facts: _ImportFacts,
+    owners: dict[str, str],
+    module_set: set[str],
+) -> SourceFile:
+    """Name the file's module and the modules it imports, at load time or later."""
+    mod = owners[source.rel_path]
+
+    def modules(targets: Iterable[str], files: Iterable[str]) -> tuple[set[str], list[str]]:
+        found, deep = _extract_module_imports(targets, mod, module_set, facts.anchored)
+        found.update(owners.get(target, top_folder(target)) for target in files)
+        found.discard(mod)
+        return found, deep
+
+    imports, deep_targets = modules(facts.targets, facts.files)
+    loaded, _ = modules(facts.load_targets, facts.load_files)
+    return dataclasses.replace(
+        source,
+        module=mod,
+        imports=tuple(sorted(imports)),
+        deep_imports=len(deep_targets),
+        deep_import_targets=tuple(deep_targets),
+        late_imports=tuple(sorted(imports - loaded)),
+        late_file_imports=tuple(sorted(facts.files - facts.load_files - {source.rel_path})),
     )
 
 
 def _extract_module_imports(
-    raw_targets: list[str], current_module: str, module_set: set[str]
+    raw_targets: Iterable[str],
+    current_module: str,
+    module_set: set[str],
+    anchored: bool = False,
 ) -> tuple[set[str], list[str]]:
     found: set[str] = set()
     deep_targets: list[str] = []
     for target in raw_targets:
-        resolved, extra_depth = _match_module(target, module_set)
+        resolved, extra_depth = _match_module(target, module_set, anchored)
         if resolved and resolved != current_module:
             found.add(resolved)
             if extra_depth >= 2:
@@ -294,10 +409,14 @@ def _go_imports(text: str, module: str) -> list[str]:
     ]
 
 
-def _match_module(target: str, module_set: set[str]) -> tuple[str | None, int]:
+def _match_module(
+    target: str, module_set: set[str], anchored: bool = False
+) -> tuple[str | None, int]:
+    """An anchored name (a Python import, a Go path under its go.mod) is local
+    only when it starts with a module: ``alembic.runtime`` is not ``runtime``."""
     cleaned = target.lstrip("./")
     tokens = [tok for tok in re.split(r"[/.:\s]+", cleaned) if tok]
-    for idx, token in enumerate(tokens):
+    for idx, token in enumerate(tokens[:1] if anchored else tokens):
         if token in module_set:
             return token, len(tokens) - idx - 1
     return None, 0

@@ -3,10 +3,16 @@
 from __future__ import annotations
 
 from collections import defaultdict
+from pathlib import PurePosixPath
 
-from arch_scan import GRAB_BAG_NAMES, ScanResult, SourceFile
+from arch_scan import GRAB_BAG_NAMES, SOURCE_EXTS, ScanResult, SourceFile
 
 MAX_GRAPH_NODES = 9
+
+
+def shown(module: str) -> str:
+    """A folder module reads ``name/``; a top-level file that is its own module reads as the file."""
+    return module if PurePosixPath(module).suffix.lower() in SOURCE_EXTS else f"{module}/"
 
 
 def degrees(edges: list[tuple[str, str]]) -> tuple[dict[str, int], dict[str, int]]:
@@ -169,7 +175,7 @@ def build_reuse_items(
     for bag in sorted(bags)[:1]:
         items.append({"name": f"{bag}/ helpers", "x": 0.25, "y": 0.74, "quad": "aha"})
     for wrap in sorted(wrappers)[:1]:
-        items.append({"name": f"{wrap}/ layer", "x": 0.26, "y": 0.28, "quad": "crp"})
+        items.append({"name": f"{shown(wrap)} layer", "x": 0.26, "y": 0.28, "quad": "crp"})
     if not items and scan.modules:
         items.append({"name": scan.modules[0], "x": 0.74, "y": 0.26, "quad": "rule3"})
     return items
@@ -265,7 +271,7 @@ def _make_node(
 ) -> dict[str, object]:
     return {
         "id": mod,
-        "name": "other/" if mod == "_other" else f"{mod}/",
+        "name": "other/" if mod == "_other" else shown(mod),
         "role": role,
         "files": files,
         "status": status,

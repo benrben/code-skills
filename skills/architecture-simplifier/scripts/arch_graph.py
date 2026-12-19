@@ -9,9 +9,9 @@ import pathlib
 import subprocess
 from collections import defaultdict
 
-from arch_cuts import build_all_cuts, file_cycle_cut
-from arch_groups import DEFAULT_LIMIT, plan_folder
-from arch_issues import AnalysisFindings, build_all_issues
+from arch_cuts import build_all_cuts, file_cycle_cut, soften_cycle
+from arch_groups import DEFAULT_LIMIT, MAX_COMMITS, plan_folder
+from arch_issues import LATE_NOTE, AnalysisFindings, build_all_issues, cycle_advice
 from arch_layout import (
     MAX_GRAPH_NODES,
     build_reuse_items,
@@ -22,11 +22,17 @@ from arch_layout import (
     layout_current,
     layout_proposed,
 )
-from arch_scan import GRAB_BAG_NAMES, ScanResult
+from arch_scan import GRAB_BAG_NAMES, ScanResult, find_layer_rules, top_folder
 
 MIN_SHARED_COMMITS = 6
 MIN_COUPLING_RATIO = 0.60
+# A pair must change together this many times more often than chance predicts
+# from how often each side changes: a module in nearly every commit pairs with
+# everything by chance.
+MIN_COUPLING_LIFT = 1.5
 MAX_MODULES_PER_COMMIT = 8
+# Fewer commits than this that touch the scanned source cannot show coupling.
+MIN_HISTORY_COMMITS = 30
 MIN_PAIN_CHURN = 8
 WRAPPER_RATIO_THRESHOLD = 0.65
 SDP_INSTABILITY_GAP = 0.30
@@ -73,14 +79,16 @@ def resolve_project_name(root: pathlib.Path) -> str:
 
 
 def _collect_findings(
-    root: pathlib.Path, scan: ScanResult, use_git: bool
+    root: pathlib.Path, scan: ScanResult, use_git: bool, layer_rules: tuple[str, ...] = ()
 ) -> AnalysisFindings:
     weights = _edge_weights(scan)
     edges = sorted(weights)
     cycles = find_cycles(scan.modules, edges)
+    load_cycles = find_cycles(scan.modules, _load_edges(scan))
     commits = _read_git_commits(root) if use_git else []
+    owners = {item.rel_path: item.module for item in scan.files}
     mod_churn, git_raw = _analyze_git_history(
-        commits, scan.source_root, set(scan.modules)
+        commits, scan.source_root, set(scan.modules), owners
     )
     git_pairs = [
         (p.left, p.right, p.shared, int(round(p.ratio * 100))) for p in git_raw
@@ -103,19 +111,44 @@ def _collect_findings(
             for smell in scan.folder_smells
             if smell.kind == "crowded"
         },
+        late_cycles=_late_groups(cycles, load_cycles),
+        layer_rules=layer_rules,
+        source_commits=_source_commit_count(commits, scan.source_root, owners),
     )
 
 
-def _internal_cycles(scan: ScanResult) -> list[tuple[str, ...]]:
+def _load_edges(scan: ScanResult) -> list[tuple[str, str]]:
+    """Module edges that exist when the modules load, without imports inside functions."""
+    return sorted({
+        (item.module, target)
+        for item in scan.files
+        for target in item.imports
+        if target not in item.late_imports
+    })
+
+
+def _late_groups(
+    cycles: list[tuple[str, ...]], load_cycles: list[tuple[str, ...]]
+) -> frozenset[tuple[str, ...]]:
+    """A cycle with no load-time cycle inside it closes only when functions run."""
+    loaded = {node for group in load_cycles for node in group}
+    return frozenset(group for group in cycles if not loaded.intersection(group))
+
+
+def _internal_cycles(
+    scan: ScanResult,
+) -> tuple[list[tuple[str, ...]], frozenset[tuple[str, ...]]]:
     """Only follow edges inside a module, so folder cycles count once."""
     owners = {item.rel_path: item.module for item in scan.files}
     edges = [
-        (item.rel_path, target)
+        (item.rel_path, target, target in item.late_file_imports)
         for item in scan.files
         for target in item.file_imports
         if owners[target] == item.module
     ]
-    return find_cycles(tuple(owners), edges)
+    cycles = find_cycles(tuple(owners), [(src, dst) for src, dst, _ in edges])
+    loaded = find_cycles(tuple(owners), [(src, dst) for src, dst, late in edges if not late])
+    return cycles, _late_groups(cycles, loaded)
 
 
 def _coverage(scan: ScanResult) -> tuple[str, dict[str, object], str]:
@@ -153,18 +186,23 @@ def _recommendations(
     scan = f.scan
     cuts = build_all_cuts(f)
     issues = build_all_issues(f)
-    internal = _internal_cycles(scan)
+    internal, late = _internal_cycles(scan)
     owners = {item.rel_path: item.module for item in scan.files}
     for group in internal:
-        cuts.append(file_cycle_cut(len(cuts) + 1, group, owners[group[0]]))
+        is_late = group in late
+        cut = file_cycle_cut(len(cuts) + 1, group, owners[group[0]])
+        cuts.append(soften_cycle(cut, len(group), is_late, f.layer_rules))
+        advice = cycle_advice(is_late, f.layer_rules)
         issues.append(
             {
                 "category": "Cycles",
-                "severity": "high",
+                "severity": "medium" if is_late else "high",
                 "principle": "ADP",
                 "where": ", ".join(group),
-                "metric": "Circular imports within a module",
-                "suggestion": "Trace these imports and move the shared dependency out of the cycle.",
+                "metric": "Circular imports within a module"
+                + (f" · {LATE_NOTE}" if is_late else ""),
+                "suggestion": "Trace these imports and move the shared dependency out "
+                f"of the cycle. {advice}".strip(),
             }
         )
     return cuts, issues, [owners[group[0]] for group in internal]
@@ -188,11 +226,25 @@ def _bind_cuts(root: pathlib.Path, f: AnalysisFindings, cuts: list[dict[str, obj
     return snapshot
 
 
-def _history_coverage(coverage: dict[str, object], enabled: bool, count: int) -> None:
-    coverage["gitCommits"] = count if enabled else None
-    coverage["gitStatus"] = (
-        "disabled" if not enabled else ("available" if count else "unavailable")
-    )
+def _history_status(enabled: bool, count: int, source_commits: int) -> str:
+    if not enabled:
+        return "disabled"
+    if not count:
+        return "unavailable"
+    return "available" if source_commits >= MIN_HISTORY_COMMITS else "too little"
+
+
+def _history_coverage(coverage: dict[str, object], enabled: bool, f: AnalysisFindings) -> None:
+    coverage["gitCommits"] = f.history_size if enabled else None
+    coverage["gitSourceCommits"] = f.source_commits if enabled else None
+    coverage["gitStatus"] = _history_status(enabled, f.history_size, f.source_commits)
+
+
+def _max_coupling(f: AnalysisFindings, status: object) -> int | None:
+    """No pair above the threshold is a measured 0 only when the history was long enough."""
+    if f.git_pairs:
+        return max(pct for _, _, _, pct in f.git_pairs)
+    return 0 if status == "available" else None
 
 
 def build_report_data(
@@ -202,6 +254,8 @@ def build_report_data(
 ) -> dict[str, object]:
     """Compute metrics, architectural smells, cuts, and visual report JSON."""
     status, coverage, scope = _coverage(scan)
+    layer_rules = find_layer_rules(root)
+    coverage["layerRules"] = list(layer_rules)
     project = resolve_project_name(root) if use_git else root.name
     if status == "UNSUPPORTED":
         return {
@@ -216,13 +270,13 @@ def build_report_data(
             "graphs": {},
             "reuse": [],
         }
-    f = _collect_findings(root, scan, use_git)
+    f = _collect_findings(root, scan, use_git, layer_rules)
     cuts, issues, internal = _recommendations(f)
     snapshot = _bind_cuts(root, f, cuts)
     cycle_count = len(f.cycles) + len(internal)
     base_score = max(10, 100 - sum(int(str(c["scoreGain"])) for c in cuts))
-    max_coupling = max((pct for _, _, _, pct in f.git_pairs), default=None)
-    _history_coverage(coverage, use_git, f.history_size)
+    _history_coverage(coverage, use_git, f)
+    max_coupling = _max_coupling(f, coverage["gitStatus"])
 
     cycle_nodes = {node for group in f.cycles for node in group}
     flagged = cycle_nodes | f.bags | f.god_mods | f.hubs | set(internal)
@@ -405,22 +459,39 @@ def find_git_coupling(
 
 
 def _analyze_git_history(
-    commits: list[list[str]], source_root: str, modules: set[str]
+    commits: list[list[str]],
+    source_root: str,
+    modules: set[str],
+    owners: dict[str, str] | None = None,
 ) -> tuple[dict[str, int], list[GitCoupling]]:
     if not commits:
         return {}, []
-    prefix = "" if source_root == "." else source_root.rstrip("/") + "/"
-    mod_hits, pair_hits = _count_commit_pairs(commits, prefix, modules)
-    return mod_hits, _filter_couplings(mod_hits, pair_hits)
+    prefix = _prefix(source_root)
+    mod_hits, pair_hits, total = _count_commit_pairs(commits, prefix, modules, owners or {})
+    return mod_hits, _filter_couplings(mod_hits, pair_hits, total)
+
+
+def _prefix(source_root: str) -> str:
+    return "" if source_root == "." else source_root.rstrip("/") + "/"
+
+
+def _source_commit_count(
+    commits: list[list[str]], source_root: str, owners: dict[str, str]
+) -> int:
+    """Commits that touch at least one scanned module: the evidence coupling needs."""
+    return _count_commit_pairs(commits, _prefix(source_root), set(owners.values()), owners)[2]
 
 
 def _count_commit_pairs(
-    commits: list[list[str]], prefix: str, modules: set[str]
-) -> tuple[dict[str, int], dict[tuple[str, str], int]]:
+    commits: list[list[str]], prefix: str, modules: set[str], owners: dict[str, str]
+) -> tuple[dict[str, int], dict[tuple[str, str], int], int]:
+    """Per-module and per-pair commit counts, and the commits that touch any module."""
     mod_hits: dict[str, int] = defaultdict(int)
     pair_hits: dict[tuple[str, str], int] = defaultdict(int)
+    total = 0
     for paths in commits:
-        touched = sorted(_modules_in_commit(paths, prefix, modules))
+        touched = sorted(_modules_in_commit(paths, prefix, modules, owners))
+        total += bool(touched)
         for mod in touched:
             mod_hits[mod] += 1
         if len(touched) >= MAX_MODULES_PER_COMMIT:
@@ -428,19 +499,27 @@ def _count_commit_pairs(
         for i, left in enumerate(touched):
             for right in touched[i + 1 :]:
                 pair_hits[(left, right)] += 1
-    return mod_hits, pair_hits
+    return mod_hits, pair_hits, total
+
+
+def chance_lift(shared: int, left_hits: int, right_hits: int, total: int) -> float:
+    """Shared commits over the number chance predicts: left_hits * right_hits / total."""
+    expected = left_hits * right_hits / total if total else 0.0
+    return shared / expected if expected else 0.0
 
 
 def _filter_couplings(
-    mod_hits: dict[str, int], pair_hits: dict[tuple[str, str], int]
+    mod_hits: dict[str, int], pair_hits: dict[tuple[str, str], int], total: int
 ) -> list[GitCoupling]:
+    """Three signals: enough shared commits, a high share, and more than chance."""
     pairs: list[GitCoupling] = []
     for (left, right), shared in sorted(pair_hits.items()):
         if shared < MIN_SHARED_COMMITS:
             continue
         denom = min(mod_hits[left], mod_hits[right])
         ratio = shared / denom if denom else 0.0
-        if ratio >= MIN_COUPLING_RATIO:
+        lift = chance_lift(shared, mod_hits[left], mod_hits[right], total)
+        if ratio >= MIN_COUPLING_RATIO and lift >= MIN_COUPLING_LIFT:
             pairs.append(GitCoupling(left, right, shared, ratio))
     return sorted(pairs, key=lambda p: (-p.ratio, p.left, p.right))
 
@@ -448,7 +527,7 @@ def _filter_couplings(
 def _read_git_commits(root: pathlib.Path) -> list[list[str]]:
     try:
         proc = subprocess.run(
-            ["git", "log", "-n", "100", "--name-only", "--pretty=format:---"],
+            ["git", "log", "-n", str(MAX_COMMITS), "--name-only", "--pretty=format:---"],
             cwd=str(root),
             capture_output=True,
             text=True,
@@ -473,11 +552,13 @@ def _read_git_commits(root: pathlib.Path) -> list[list[str]]:
     return commits
 
 
-def _modules_in_commit(paths: list[str], prefix: str, modules: set[str]) -> set[str]:
+def _modules_in_commit(
+    paths: list[str], prefix: str, modules: set[str], owners: dict[str, str] | None = None
+) -> set[str]:
     found: set[str] = set()
     for path in paths:
         rel = path[len(prefix) :] if prefix and path.startswith(prefix) else path
-        part = rel.split("/", 1)[0] if "/" in rel else "root"
+        part = (owners or {}).get(rel) or top_folder(rel)
         if part in modules:
             found.add(part)
     return found

@@ -2,7 +2,7 @@
 
 Status: Active
 Applies to: skills/architecture-simplifier/
-Source: skills/architecture-simplifier/SKILL.md, commits d3c70b6, 1a1ded5, cd672f3, 37a9655, 65d10d2
+Source: skills/architecture-simplifier/SKILL.md, commits d3c70b6, 1a1ded5, cd672f3, 37a9655, 65d10d2; the user, 2026-12-19, after the FactoryAnything audit
 
 ## Personas
 
@@ -40,6 +40,29 @@ limit on a complete scan. Commit only with separate authorization.
 
 Treat static edges as inferences and try to disprove them against the source before approving a structural change.
 
+### Modules by place
+
+A module is a top-level folder of the source root. Top-level files form
+`root`, the entry layer. A top-level file that a package imports is shared
+code, not entry code. It becomes a module of its own, named by its file
+(`toolkit.py`).
+
+A real cycle through such a file is still found. A project with only
+top-level files keeps one `root` module. Source: the user, 2026-12-19.
+
+### Local imports start at a module
+
+A Python import, or a Go path under its `go.mod`, is local only when its
+first part is a module. `alembic.runtime` is not the local `runtime/`.
+Without a `go.mod`, and for unresolved script paths, the module name can
+sit anywhere in the path. Source: the user, 2026-12-19.
+
+### Imports inside functions
+
+An import inside a function runs when the function is called, not when the
+module loads, so it cannot break loading. The scan still counts it as a
+dependency. A class body runs at load time. Source: the user, 2026-12-19.
+
 ### Zero dependencies
 
 The analyzer uses only the Python standard library. Source: commit d3c70b6.
@@ -58,8 +81,14 @@ Source: SKILL.md, "Audit workflow"; commit 37a9655.
 A detector flags a problem only when two signals agree. Source: commits
 1a1ded5, cd672f3.
 
-- Git coupling: at least 6 shared commits and a 60% ratio. A commit that
-  touches 8 or more modules is a bulk sweep and is ignored.
+- Git coupling: at least 6 shared commits and a 60% ratio. The pair also
+  needs 1.5 times the shared commits that chance predicts from how often
+  each module changes. A module that changes in nearly every commit pairs with
+  everything by chance. A commit that touches 8 or more modules is a bulk
+  sweep and is ignored.
+- Git history: the scan reads the last 500 commits. With fewer
+  than 30 commits that touch the scanned source, coupling is unknown. With
+  enough history and no pair, it is 0.
 - God hub: fan-in of 6 or more and fan-out of 6 or more. The two signals
   together keep entry layers and composition roots out, because their
   fan-in is low. No list of names exempts a module.
@@ -72,6 +101,16 @@ A detector flags a problem only when two signals agree. Source: commits
   parts with no imports between them are not flagged.
 - Cycle cuts: upward back-edges come first, meaning an edge from a stable
   module to a less stable one. Among equals, fewer imports come first.
+- Cycles that close only through imports inside functions: medium, and the
+  finding says so. The weight is 6 plus the cycle size, at most 20. A
+  cycle with a load-time cycle inside it stays high. This holds for module
+  cycles and for file cycles inside a module.
+- Layer rules: a file counts when its name and its content both say so. A
+  layer test needs "layer", "architecture" or "boundar" in a test file name
+  and both "import" and "layer" in its text. An `.importlinter` file needs
+  "layers". A `setup.cfg`, `pyproject.toml` or `tox.ini` needs
+  "importlinter" and "layers". A `.dependency-cruiser` file needs
+  "forbidden". Hidden folders and dependency folders are skipped.
 - Zone of Pain: a stable, concrete module with 8 or more commits. Config,
   types, and schema modules are exempt.
 - Flag arguments: 2 or more positional booleans, or 3 or more in total.
@@ -95,7 +134,15 @@ edge changes and cross-check path counts independently.
 ### Analyzer command
 
 `scripts/arch_analyze.py --root <repo>` takes `--src <dir>`, `--html <path>`,
-and `--json <path>`. It prints the score and `ARCH_CUTS=n`.
+and `--json <path>`. It prints the score and `ARCH_CUTS=n`. When the project
+checks its own layer order, it prints `Layer rules:` with the files, and JSON
+lists them in `coverage.layerRules`. Each cycle finding then says to read
+them first.
+
+When git coupling is unknown, the summary gives the reason.
+`coverage.gitStatus` is `disabled`, `unavailable`, `too little` or
+`available`. `coverage.gitSourceCommits` counts the commits that touch the
+scanned source.
 Source: SKILL.md, "Audit workflow".
 
 ### Suggested folder groups

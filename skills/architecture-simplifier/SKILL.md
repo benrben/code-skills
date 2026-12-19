@@ -64,9 +64,16 @@ Run these five steps in order for an existing codebase:
    - `PARTIAL` means some files were skipped. Name the omissions with any
      score. Check `coverage.parseErrors`, `coverage.unresolved` and
      `coverage.unsupported` in JSON. Report missing history or insufficient
-     co-change evidence as unknown. An unresolved local import can close a
-     cycle that the scan cannot see. Verify each one before you claim a
-     boundary is acyclic.
+     co-change evidence as unknown, with the reason the summary gives. An
+     unresolved local import can close a cycle that the scan cannot see.
+     Verify each one before you claim a boundary is acyclic.
+   - `Layer rules:` names files where the project checks its own layer
+     order, such as a layer test or an import-linter contract. Read them
+     before step 2. They can allow an upward import on purpose, with a
+     reason. Report such a cycle as known, not as a new defect.
+   - A cycle marked "closes only through imports inside functions" cannot
+     break loading. It is a medium lead. Check whether the code keeps those
+     imports on purpose before you propose a cut.
    - `OK` describes the scan scope. A score estimates structural issues. It
      counts only what the scanner measures. Never treat 100 as proof of a
      sound design.
