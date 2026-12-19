@@ -367,7 +367,7 @@ class SourceOutline:
         }
         return cls(
             suffix=Path(path).suffix.lower(),
-            owners=tuple(_owner_lines(text.splitlines())),
+            owners=tuple(_owner_lines(source_files.split_lines(text))),
             namespaces=frozenset(namespaces),
         )
 

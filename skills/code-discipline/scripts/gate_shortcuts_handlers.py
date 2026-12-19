@@ -49,15 +49,36 @@ def silent_handlers(text: str, extension: str) -> list[SilentHandler]:
 # A comment of three or more words inside the handler gives the reason the
 # error is ignored. That is the skill's rule: never swallow an error
 # without a documented reason.
-_REASON_COMMENT = re.compile(r"(?:#|//|/\*)\s*\w+\W+\w+\W+\w+")
+# A tool directive (``type: ignore[misc]``, ``pylint: disable=x``) is not a
+# reason, so it is removed before the words are counted.
+_COMMENT_TOKEN = re.compile(r"#|//|/\*|\*/")
+_REASON_WORDS = re.compile(r"^\s*\w+\W+\w+\W+\w+")
+_DIRECTIVE = re.compile(
+    r"""^\s*(?:
+        (?:type|pylint|pyright|mypy|ruff|isort|fmt|pragma|rubocop|nosec|noqa|nolint|lint)
+            (?::\s*|=|\b)[^\s#]*
+        | NOLINT\S*
+        | eslint-\S+(?:\s+[\w@/-]+(?:\s*,\s*[\w@/-]+)*)?
+        | @ts-\S+
+        | (?:prettier|biome|deno-lint|jshint|jscs)\S*
+        | (?:istanbul|c8|v8)\s+ignore(?:\s+[\w-]+)?
+    )""",
+    re.VERBOSE | re.IGNORECASE,
+)
+
+
+def has_reason(line: str) -> bool:
+    """A comment on this line gives three or more words that are not a directive."""
+    for part in _COMMENT_TOKEN.split(line)[1:]:
+        if _REASON_WORDS.search(_DIRECTIVE.sub("", part, count=1)):
+            return True
+    return False
 
 
 def is_documented(handler: SilentHandler, lines: Sequence[str]) -> bool:
     first = max(handler.start_line, 1)
     last = min(handler.end_line, len(lines))
-    return any(
-        _REASON_COMMENT.search(lines[number - 1]) for number in range(first, last + 1)
-    )
+    return any(has_reason(lines[number - 1]) for number in range(first, last + 1))
 
 
 # --- Python ---------------------------------------------------------------

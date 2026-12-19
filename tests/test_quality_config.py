@@ -155,6 +155,19 @@ class ConfigTests(TemporaryDirectoryTest):
         with self.assertRaisesRegex(ValueError, "gates must be an object"):
             quality_config.gate_choices({"gates": ["tests"]})
 
+    def test_every_section_must_be_an_object(self) -> None:
+        # A null section once replaced the default and crashed the loop later.
+        for section in ("source", "test", "project_checks", "coverage", "tools"):
+            for value in (None, [], "x"):
+                with self.subTest(section=section, value=value):
+                    path = self.write_json("s.json", {section: value})
+                    with self.assertRaisesRegex(
+                        ValueError, f"{section} must be an object"
+                    ):
+                        quality_config.load_config(path)
+        with self.assertRaisesRegex(ValueError, "gates must be an object"):
+            quality_config.load_config(self.write_json("g.json", {"gates": None}))
+
     def test_legacy_coverage_adapter(self) -> None:
         one = {
             "metrics": {

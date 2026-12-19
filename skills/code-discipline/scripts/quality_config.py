@@ -234,6 +234,10 @@ def load_config(path: Path | None) -> dict[str, Any]:
     loaded = _read_json_object(path, "configuration")
     if not isinstance(loaded.get("gates", {}), Mapping):
         raise ValueError("gates must be an object mapping gate keys to true or false")
+    # A null or list would replace the default object and crash a gate later.
+    for section in default_config():
+        if section in loaded and not isinstance(loaded[section], Mapping):
+            raise ValueError(f"{section} must be an object in {path}")
     config = deep_merge(default_config(), loaded)
     if not loaded.get("coverage"):
         config["coverage"] = legacy_coverage_adapter(loaded.get("metrics"))

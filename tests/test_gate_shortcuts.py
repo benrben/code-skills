@@ -333,10 +333,48 @@ class MarkerScanTests(unittest.TestCase):
         )
 
     def test_quote_tracking_handles_escapes_and_closed_strings(self):
-        self.assertTrue(gate_shortcuts_text.inside_quotes('x = "a # noqa', 6))
-        self.assertFalse(gate_shortcuts_text.inside_quotes('x = "a" # noqa', 8))
-        self.assertTrue(gate_shortcuts_text.inside_quotes('x = "a\\" # noqa', 9))
-        self.assertTrue(gate_shortcuts_text.inside_quotes("x = `a ${b} # noqa", 12))
+        inside = gate_shortcuts_text.inside_quotes
+        self.assertTrue(inside('x = "a # noqa" + b', 6))
+        self.assertFalse(inside('x = "a" # noqa', 8))
+        self.assertTrue(inside('x = "a\\" # noqa"', 9))
+        self.assertTrue(inside("x = `a ${b} # noqa`", 12))
+
+    def test_a_quote_that_never_closes_on_the_line_hides_nothing(self):
+        # An unclosed quote is prose or a lifetime, not a string: the marker after it counts.
+        inside = gate_shortcuts_text.inside_quotes
+        self.assertFalse(inside('x = "a # noqa', 6))
+        self.assertFalse(inside('x = "a\\" # noqa', 9))
+        self.assertFalse(inside("x = `a ${b} # noqa", 12))
+        line = 'foo(); // he said "hi // eslint-disable-line no-x'
+        self.assertFalse(inside(line, line.index("eslint")))
+
+    def test_an_apostrophe_inside_a_word_opens_no_string(self):
+        inside = gate_shortcuts_text.inside_quotes
+        for line, marker in [
+            ("foo(); // it's fine // eslint-disable-line no-x", "eslint"),
+            ("foo(); // it's fine // eslint-disable-line no-x 'y'", "eslint"),
+            ("let n = 1'000; // @ts-ignore", "@ts"),
+            ("fn f<'a>(x: &'a str, y: &'a str) { #[allow(dead_code)] }", "#[allow"),
+        ]:
+            with self.subTest(line=line):
+                self.assertFalse(inside(line, line.index(marker)))
+        self.assertTrue(inside("x = '// eslint-disable-line' + y", 7))
+
+    def test_prose_quotes_in_a_comment_cannot_hide_a_marker(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            write(
+                root,
+                "web/app.ts",
+                "foo(); // it's fine // eslint-disable-line no-x\n"
+                "const hint = 'eslint-disable-line';\n",
+            )
+            write(root, "src/lib.rs", "fn f<'a>(x: &'a str) {} #[allow(dead_code)]\n")
+            items = gate_shortcuts.marker_items(root, diff_scope.repository_changes())
+        self.assertEqual(
+            sorted((item.path, item.line) for item in items),
+            [("src/lib.rs", 1), ("web/app.ts", 1)],
+        )
 
     def test_unfinished_python_tokens_keep_the_spans_found_so_far(self):
         spans = gate_shortcuts_text.python_string_spans('a = "x"\nb = """open')
@@ -534,6 +572,45 @@ class PythonHandlerTests(unittest.TestCase):
             found = self.kinds(source)
         self.assertEqual(found, [("except E", 4, 5)])
         self.assertEqual(caught, [])
+
+
+class ReasonCommentTests(unittest.TestCase):
+    """A tool directive is not a reason for swallowing an error."""
+
+    def found(self, source: str, extension: str = ".py") -> list[int]:
+        return [h.start_line for h in handlers.silent_handlers(source, extension)]
+
+    def test_a_directive_alone_does_not_document_a_handler(self):
+        for comment in [
+            "# type: ignore[misc]",
+            "# pylint: disable=broad-except",
+            "# noqa: BLE001",
+            "# pragma: no cover",
+            "# type: ignore[misc]  # noqa: E722",
+        ]:
+            with self.subTest(comment=comment):
+                source = f"try:\n    x = 1\nexcept Exception:  {comment}\n    pass\n"
+                self.assertEqual(self.found(source), [3])
+
+    def test_a_directive_in_a_brace_language_does_not_document_a_handler(self):
+        for comment in [
+            "// eslint-disable-line no-empty, no-unused-vars",
+            "/* istanbul ignore next */",
+            "// @ts-expect-error broken types",
+        ]:
+            with self.subTest(comment=comment):
+                source = f"try {{ run(); }} catch (e) {{ {comment}\n}}\n"
+                self.assertEqual(self.found(source, ".ts"), [1])
+
+    def test_real_words_next_to_a_directive_still_count(self):
+        for comment in [
+            "# noqa: BLE001 the cache is optional",
+            "# type: ignore[misc]  # the cache is optional",
+            "# Note: the file may already be gone",
+        ]:
+            with self.subTest(comment=comment):
+                source = f"try:\n    x = 1\nexcept Exception:  {comment}\n    pass\n"
+                self.assertEqual(self.found(source), [])
 
 
 class BraceHandlerTests(unittest.TestCase):

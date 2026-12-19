@@ -465,7 +465,7 @@ def indented_lines(text: str) -> frozenset[int]:
     inside a function, class, or block rather than at the top level."""
     return frozenset(
         number
-        for number, line in enumerate(text.splitlines(), start=1)
+        for number, line in enumerate(source_files.split_lines(text), start=1)
         if line.strip() and line[:1] in (" ", "\t")
     )
 

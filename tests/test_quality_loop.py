@@ -166,6 +166,14 @@ class MainTests(LoopTestCase):
         self.assertEqual(code, 2)
         self.assertIn("configuration not found", self.state()["error"])
 
+    def test_a_null_config_section_is_a_runner_error_not_a_crash(self) -> None:
+        config = self.base / "null-tools.json"
+        config.write_text('{"tools": null}', encoding="utf-8")
+        code, out, _ = self.loop("--config", str(config))
+        self.assertEqual(code, 2)
+        self.assertIn("QUALITY_LOOP=ERROR", out)
+        self.assertIn("tools must be an object", self.state()["error"])
+
     def test_gate_script_override(self) -> None:
         engine = self.base / "engine.py"
         engine.write_text(ENGINE, encoding="utf-8")

@@ -29,7 +29,7 @@ from gate_types import (
     GateItem,
     GateOutcome,
 )
-from source_files import normalize_path, read_text
+from source_files import normalize_path, read_text, split_lines
 
 KEY = "coverage"
 TITLE = "Coverage"
@@ -268,7 +268,7 @@ def collect_scopes(
         relative = normalize_path(path, root)
         if not changes.includes(relative):
             continue
-        lines = read_text(path).splitlines()
+        lines = split_lines(read_text(path))
         coverage = data.get(relative)
         if coverage is None and not is_measured(relative, measures):
             if added_code_lines(relative, lines, changes):

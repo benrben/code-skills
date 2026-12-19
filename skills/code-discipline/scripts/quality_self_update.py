@@ -154,33 +154,53 @@ def local_imports(source: str, filename: str) -> set[str]:
     return {name for name in _imported_names(tree) if not is_standard_module(name)}
 
 
+# Standard modules that exist on one platform only. Python 3.9 cannot find
+# them elsewhere, and a missing module would be fetched as a project script.
+PLATFORM_STANDARD_MODULES = frozenset(
+    "msvcrt winreg winsound _winapi _overlapped _msi msilib nt "
+    "fcntl termios tty pty grp pwd resource posix syslog crypt spwd nis "
+    "readline curses _curses ossaudiodev".split()
+)
+
+
 def is_standard_module(name: str) -> bool:
     """True for a standard-library module. Python 3.9 has no
     ``sys.stdlib_module_names``, so there a module counts as standard when it
-    is built in or loads from the standard library folder."""
+    is built in, frozen, platform-only or loads from the standard library folder."""
     if name == "__future__" or name in sys.builtin_module_names:
         return True
     names: frozenset[str] | None = getattr(sys, "stdlib_module_names", None)
     if names is not None:
         return name in names
+    if name in PLATFORM_STANDARD_MODULES:
+        return True
     spec = importlib.util.find_spec(name)
-    origin = spec.origin if spec is not None else None
+    origin = str(spec.origin) if spec is not None and spec.origin else ""
     stdlib = sysconfig.get_paths()["stdlib"]
-    return (
-        bool(origin)
-        and str(origin).startswith(stdlib)
-        and ("site-packages" not in str(origin))
+    return origin == "frozen" or (
+        origin.startswith(stdlib) and "site-packages" not in origin
     )
 
 
 def _imported_names(tree: ast.AST) -> set[str]:
+    """Modules the code imports when it runs: type-checking blocks are skipped."""
     names: set[str] = set()
-    for node in ast.walk(tree):
+    pending = [tree]
+    while pending:
+        node = pending.pop()
         if isinstance(node, ast.Import):
             names.update(alias.name.split(".")[0] for alias in node.names)
         elif isinstance(node, ast.ImportFrom) and node.module and not node.level:
             names.add(node.module.split(".")[0])
+        elif isinstance(node, ast.If) and _is_type_checking(node.test):
+            pending.extend(node.orelse)
+            continue
+        pending.extend(ast.iter_child_nodes(node))
     return names
+
+
+def _is_type_checking(test: ast.expr) -> bool:
+    return ast.unparse(test) in ("TYPE_CHECKING", "typing.TYPE_CHECKING")
 
 
 def download_modules(

@@ -35,20 +35,48 @@ _FSTRING_TOKENS = frozenset(
 )
 
 
+QUOTES = "\"'`"
+
+
 def inside_quotes(line: str, column: int) -> bool:
-    """True when ``column`` sits inside a quoted string on this one line."""
+    """True when ``column`` sits inside a string that opens and closes on this
+    one line. A quote that never closes, or an apostrophe inside a word
+    (``it's``, ``1'000``), opens nothing: otherwise prose in a comment or a Rust
+    lifetime before a marker would hide it."""
     quote = ""
     escaped = False
-    for character in line[:column]:
+    for index, character in enumerate(line[:column]):
         if escaped:
             escaped = False
         elif character == "\\":
             escaped = True
-        elif quote and character == quote:
-            quote = ""
-        elif not quote and character in "\"'`":
+        elif quote:
+            quote = "" if character == quote else quote
+        elif _opens_string(line, index):
             quote = character
     return bool(quote)
+
+
+def _opens_string(line: str, index: int) -> bool:
+    character = line[index]
+    if character not in QUOTES:
+        return False
+    if character == "'" and index and line[index - 1].isalnum():
+        return False
+    return _closes_later(line, index)
+
+
+def _closes_later(line: str, index: int) -> bool:
+    """Whether the quote at ``index`` has an unescaped partner later on the line."""
+    escaped = False
+    for character in line[index + 1 :]:
+        if escaped:
+            escaped = False
+        elif character == "\\":
+            escaped = True
+        elif character == line[index]:
+            return True
+    return False
 
 
 def in_string(spans: Sequence[StringSpan], row: int, column: int) -> bool:

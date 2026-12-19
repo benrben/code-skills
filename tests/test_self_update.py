@@ -166,6 +166,37 @@ class HelperTests(unittest.TestCase):
                 with self.subTest(name=name):
                     self.assertFalse(update.is_standard_module(name))
 
+    def test_platform_only_standard_modules_without_the_name_list(self) -> None:
+        # Python 3.9 on macOS cannot find msvcrt, so it once looked like a script to download.
+        with mock.patch.object(update.sys, "stdlib_module_names", None, create=True):
+            for name in ("msvcrt", "winreg", "_winapi", "winsound", "fcntl", "termios"):
+                with self.subTest(name=name):
+                    self.assertTrue(update.is_standard_module(name))
+            source = "def lock():\n    import msvcrt\n    import fcntl\n"
+            self.assertEqual(update.local_imports(source, "m.py"), set())
+
+    def test_type_only_imports_are_not_downloaded(self) -> None:
+        source = (
+            "from typing import TYPE_CHECKING\nimport typing\n"
+            "if TYPE_CHECKING:\n    from typing_extensions import TypeGuard\n"
+            "if typing.TYPE_CHECKING:\n    import only_for_types\n"
+            "else:\n    import gate_types\n"
+        )
+        self.assertEqual(update.local_imports(source, "m.py"), {"gate_types"})
+
+    def test_every_script_import_resolves_to_a_script_without_the_name_list(
+        self,
+    ) -> None:
+        scripts = Path(update.__file__).resolve().parent
+        names = {path.stem for path in scripts.glob("*.py")}
+        with mock.patch.object(update.sys, "stdlib_module_names", None, create=True):
+            for path in sorted(scripts.glob("*.py")):
+                found = update.local_imports(
+                    path.read_text(encoding="utf-8"), path.name
+                )
+                with self.subTest(script=path.name):
+                    self.assertEqual(found - names, set())
+
     def test_declared_version_and_thresholds(self) -> None:
         self.assertEqual(
             update.declared_version(b'X = 1\nVERSION: str\nVERSION = "1.2"\n'), "1.2"

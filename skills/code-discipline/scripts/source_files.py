@@ -381,8 +381,19 @@ def physical_line_count(path: Path) -> int:
         return sum(1 for _ in source)
 
 
+def split_lines(text: str) -> list[str]:
+    """Lines as git, coverage tools and lizard number them: split at "\n" only,
+    with a trailing "\r" removed. ``str.splitlines()`` also splits at a form
+    feed, a vertical tab, U+0085, U+2028 and U+2029, which shifts every later
+    line number by one."""
+    lines = text.split("\n")
+    if lines[-1] == "":
+        lines.pop()
+    return [line[:-1] if line.endswith("\r") else line for line in lines]
+
+
 def text_line_count(text: str) -> int:
-    return len(text.splitlines())
+    return len(split_lines(text))
 
 
 def language_for(relative: str) -> str | None:

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import os
 import signal
 import subprocess
 import sys
@@ -85,6 +86,50 @@ class RunCommandTests(unittest.TestCase):
         self.assertTrue(run.timed_out)
         self.assertIn("ready", run.output)
 
+    def _with_detached_child(self, then: str) -> str:
+        """Python code that starts a child in its own session, holding the
+        output pipe for 20 s, writes the child's pid, prints and runs ``then``."""
+        pid_file = self.root / "child.pid"
+        self.addCleanup(self._stop_child, pid_file)
+        return (
+            "import subprocess, sys, time\n"
+            "child = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(20)'],"
+            " start_new_session=True)\n"
+            f"open({str(pid_file)!r}, 'w').write(str(child.pid))\n"
+            "print('started', flush=True)\n" + then
+        )
+
+    @staticmethod
+    def _stop_child(pid_file: Path) -> None:
+        if pid_file.is_file():
+            try:
+                os.kill(
+                    int(pid_file.read_text()),
+                    getattr(signal, "SIGKILL", signal.SIGTERM),
+                )
+            except ProcessLookupError:
+                pass  # the child already finished its sleep
+
+    def test_a_finished_command_keeps_its_exit_code_despite_a_detached_child(
+        self,
+    ) -> None:
+        code = self._with_detached_child("sys.exit(3)\n")
+        with mock.patch.object(quality_commands, "STOP_GRACE_SECONDS", 0.5):
+            run = quality_commands.run_command([PYTHON, "-c", code], self.root, 15)
+        self.assertEqual(run.returncode, 3)
+        self.assertFalse(run.timed_out)
+        self.assertIn("started", run.output)
+        self.assertLess(run.duration_seconds, 8)
+
+    def test_a_timed_out_command_with_a_detached_child_does_not_hang(self) -> None:
+        code = self._with_detached_child("time.sleep(30)\n")
+        with mock.patch.object(quality_commands, "STOP_GRACE_SECONDS", 0.5):
+            run = quality_commands.run_command([PYTHON, "-c", code], self.root, 1)
+        self.assertEqual(run.returncode, 124)
+        self.assertTrue(run.timed_out)
+        self.assertIn("started", run.output)
+        self.assertLess(run.duration_seconds, 8)
+
     def test_interrupt_stops_the_tree_and_propagates(self) -> None:
         original = subprocess.Popen.communicate
         calls = {"count": 0}
@@ -137,6 +182,14 @@ class PlatformTests(unittest.TestCase):
         process = mock.Mock(pid=42)
         with mock.patch.object(
             quality_commands.os, "killpg", side_effect=ProcessLookupError
+        ) as killpg:
+            quality_commands._signal_tree(process, signal.SIGTERM)
+        killpg.assert_called_once_with(42, signal.SIGTERM)
+
+    def test_a_group_of_one_exited_process_is_ignored(self) -> None:
+        process = mock.Mock(pid=42)
+        with mock.patch.object(
+            quality_commands.os, "killpg", side_effect=PermissionError
         ) as killpg:
             quality_commands._signal_tree(process, signal.SIGTERM)
         killpg.assert_called_once_with(42, signal.SIGTERM)

@@ -422,7 +422,7 @@ class _FileLines:
                 text = source_files.read_text(self._root / path)
             except OSError:
                 text = ""
-            self._cache[path] = text.splitlines()
+            self._cache[path] = source_files.split_lines(text)
         return self._cache[path]
 
 

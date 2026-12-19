@@ -23,6 +23,8 @@ from gate_types import CommandRun, Runner
 # test events, whose counts need every line.
 OUTPUT_LIMIT = 4_000_000
 STOP_GRACE_SECONDS = 2
+# How often a running command is checked for an exited main process.
+POLL_SECONDS = 0.5
 
 OFFLINE_ENVIRONMENT = {
     "UV_NO_SYNC": "1",
@@ -87,30 +89,77 @@ def run_command(
     except OSError as error:
         return CommandRun(tuple(command), 127, str(error), _since(started))
     try:
-        output, _ = process.communicate(timeout=max(1, timeout_seconds))
-    except subprocess.TimeoutExpired:
-        output = stop_process_tree(process)
-        return CommandRun(
-            tuple(command), 124, _tail(output), _since(started), timed_out=True
+        output, returncode, timed_out = _wait(
+            process, started + max(1, timeout_seconds)
         )
     except BaseException:
         stop_process_tree(process)
         raise
     return CommandRun(
-        tuple(command), process.returncode, _tail(output), _since(started)
+        tuple(command), returncode, _tail(output), _since(started), timed_out
     )
 
 
-def stop_process_tree(process: subprocess.Popen[str]) -> str:
-    """Stop a command and every descendant; return the output captured so far."""
+def _wait(process: subprocess.Popen[str], deadline: float) -> tuple[str, int, bool]:
+    """The output, exit code and whether it timed out. A command whose own
+    process has exited but whose output pipe a leftover process still holds
+    is finished: its leftovers are stopped instead of waited for."""
+    while True:
+        step = min(POLL_SECONDS, deadline - time.monotonic())
+        try:
+            output, _ = process.communicate(timeout=max(0.01, step))
+            return output or "", process.returncode, False
+        except subprocess.TimeoutExpired as expired:
+            if process.poll() is not None:
+                return stop_process_tree(process, expired), process.returncode, False
+            if time.monotonic() >= deadline:
+                return stop_process_tree(process, expired), 124, True
+
+
+def stop_process_tree(
+    process: subprocess.Popen[str],
+    expired: subprocess.TimeoutExpired | None = None,
+) -> str:
+    """Stop a command and every descendant; return the output captured so far.
+
+    ``expired`` is the timeout that interrupted the wait, which holds what was
+    read before it. Every step is bounded: a process that left the group and
+    still holds the output pipe cannot keep the gate waiting."""
+    captured = _partial_output(expired, "")
     if process.poll() is None:
         _signal_tree(process, signal.SIGTERM)
+    finished, captured = _drain(process, captured)
+    if finished:
+        return captured
+    _signal_tree(process, getattr(signal, "SIGKILL", signal.SIGTERM))
+    finished, captured = _drain(process, captured)
+    if not finished:
+        _abandon(process)
+    return captured
+
+
+def _drain(process: subprocess.Popen[str], captured: str) -> tuple[bool, str]:
+    """Whether the output pipe closed within the grace time, and the output."""
     try:
         output, _ = process.communicate(timeout=STOP_GRACE_SECONDS)
-    except subprocess.TimeoutExpired:
-        _signal_tree(process, getattr(signal, "SIGKILL", signal.SIGTERM))
-        output, _ = process.communicate()
-    return output or ""
+    except subprocess.TimeoutExpired as expired:
+        return False, _partial_output(expired, captured)
+    return True, output or ""
+
+
+def _partial_output(expired: subprocess.TimeoutExpired | None, captured: str) -> str:
+    """What a timed-out wait had read, or ``captured`` when it says nothing."""
+    output = expired.output if expired is not None else None
+    if isinstance(output, bytes):
+        return output.decode(errors="replace")
+    return output or captured
+
+
+def _abandon(process: subprocess.Popen[str]) -> None:
+    """Stop reading a pipe that a process outside the group keeps open.
+    The stopped process itself is collected by ``subprocess`` later."""
+    if process.stdout is not None:
+        process.stdout.close()
 
 
 def runner_for(root: Path) -> Runner:
@@ -146,6 +195,10 @@ def _signal_tree(process: subprocess.Popen[str], signal_number: int) -> None:
         os.killpg(process.pid, signal_number)
     except ProcessLookupError:
         # The group already exited between the poll and the signal.
+        return
+    except PermissionError:
+        # macOS refuses to signal a group whose only member has exited and
+        # not been collected yet: there is nothing left to stop.
         return
 
 

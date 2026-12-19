@@ -20,7 +20,7 @@ import subprocess
 from collections.abc import Iterable, Mapping
 from pathlib import Path
 
-from source_files import SOURCE_EXTENSIONS
+from source_files import SOURCE_EXTENSIONS, split_lines
 
 REPOSITORY = "repository"
 LOCAL_CHANGES = "local_changes"
@@ -227,7 +227,7 @@ def parse_unified_diff(text: str) -> Iterable[tuple[str, FileChange]]:
 
 def _file_blocks(text: str) -> Iterable[list[str]]:
     block: list[str] = []
-    for line in text.splitlines():
+    for line in split_lines(text):
         if line.startswith("diff --git ") and block:
             yield block
             block = []
