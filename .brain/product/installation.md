@@ -58,7 +58,8 @@ The installer replaces only a copy it manages. Source: project-setup-chat.md.
 ### The installer copies code-discipline only
 
 `install.py` installs code-discipline alone. agent-response,
-architecture-simplifier, and project-brain arrive only through the plugin.
+architecture-simplifier, project-brain and prove-it arrive only through the
+plugin.
 Source: `SKILL_FILES` in install.py.
 
 ## Contracts

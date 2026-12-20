@@ -1,0 +1,70 @@
+diff --git a/app.py b/app.py
+new file mode 100644
+index 0000000..0172404
+--- /dev/null
++++ b/app.py
+@@ -0,0 +1,28 @@
++"""A tiny orders API. Start it with: python3 app.py 8000"""
++
++import json
++import sys
++from http.server import BaseHTTPRequestHandler, HTTPServer
++
++ORDERS = {"1": {"id": "1", "total": 12.5, "status": "paid"}}
++
++
++class Handler(BaseHTTPRequestHandler):
++    def reply(self, status, data):
++        body = json.dumps(data).encode("utf-8")
++        self.send_response(status)
++        self.send_header("Content-Type", "application/json")
++        self.send_header("Content-Length", str(len(body)))
++        self.end_headers()
++        self.wfile.write(body)
++
++    def do_GET(self):
++        if self.path.startswith("/orders/"):
++            order = ORDERS.get(self.path.rsplit("/", 1)[1])
++            self.reply(200 if order else 404, order or {"error": "no such order"})
++        else:
++            self.reply(404, {"error": "not found"})
++
++
++if __name__ == "__main__":
++    HTTPServer(("127.0.0.1", int(sys.argv[1])), Handler).serve_forever()
+diff --git a/tests/test_app.py b/tests/test_app.py
+new file mode 100644
+index 0000000..21465bf
+--- /dev/null
++++ b/tests/test_app.py
+@@ -0,0 +1,30 @@
++import json
++import threading
++import unittest
++import urllib.error
++import urllib.request
++from http.server import HTTPServer
++
++from app import Handler
++
++
++class OrdersApi(unittest.TestCase):
++    def setUp(self):
++        self.server = HTTPServer(("127.0.0.1", 0), Handler)
++        threading.Thread(target=self.server.serve_forever, daemon=True).start()
++        self.base = f"http://127.0.0.1:{self.server.server_address[1]}"
++        self.addCleanup(self.server.server_close)
++        self.addCleanup(self.server.shutdown)
++
++    def get(self, path):
++        try:
++            with urllib.request.urlopen(self.base + path) as response:
++                return response.status, json.loads(response.read())
++        except urllib.error.HTTPError as error:
++            return error.code, json.loads(error.read())
++
++    def test_known_order(self):
++        self.assertEqual(self.get("/orders/1"), (200, {"id": "1", "total": 12.5, "status": "paid"}))
++
++    def test_unknown_order(self):
++        self.assertEqual(self.get("/orders/9")[0], 404)

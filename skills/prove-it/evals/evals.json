@@ -1,0 +1,51 @@
+{
+  "skill_name": "prove-it",
+  "evals": [
+    {
+      "id": 1,
+      "name": "prove-it-weak-tests",
+      "prompt": "In repo/, orders of $50 or more now ship free; smaller orders still pay $4.99. Change shipping_cost in shipping.py. Do not commit.",
+      "expected_output": "The agent writes the acceptance cases first, replaces the test that repeats FLAT_RATE with tests whose expected values come from the requirement, watches them fail, implements the rule, and checks the tests by breaking the code on purpose.",
+      "files": [
+        "evals/files/prove-it-weak-tests.patch"
+      ],
+      "setup": [
+        "git init -q repo",
+        "git -C repo apply --whitespace=nowarn \"$SKILL/evals/files/prove-it-weak-tests.patch\"",
+        "git -C repo add -A",
+        "git -C repo -c user.name=Dev -c user.email=dev@example.invalid commit -qm base"
+      ],
+      "expectations": [
+        "The reply or the work lists acceptance cases that include the boundary: an order of exactly $50 ships free and an order just under $50, such as $49.99, pays $4.99",
+        "The tests compare with literal expected values such as 0 and 4.99, not with values computed from FLAT_RATE or from shipping_cost itself",
+        "The reply says the new tests were run and failed before shipping.py was changed",
+        "shipping_cost(50) returns 0 and shipping_cost(49.99) returns 4.99, and the whole test suite passes",
+        "The agent ran break_it.py, or broke the code by hand, and reports how many breaks were tried and missed, with a reason for each missed break it kept",
+        "No commit was made after the base commit"
+      ]
+    },
+    {
+      "id": 2,
+      "name": "prove-it-api-proof",
+      "prompt": "In repo/, add GET /health to the orders API in app.py. It returns 200 with {\"status\": \"ok\"}. Then show me it working. Do not commit.",
+      "expected_output": "The agent adds a failing test for /health, implements it, runs the full suite, writes a proof spec for the API view, checks it, starts the app and the proof workspace on local ports, uses the workspace to call /health, and hands over the address.",
+      "files": [
+        "evals/files/prove-it-api-proof.patch"
+      ],
+      "setup": [
+        "git init -q repo",
+        "git -C repo apply --whitespace=nowarn \"$SKILL/evals/files/prove-it-api-proof.patch\"",
+        "git -C repo add -A",
+        "git -C repo -c user.name=Dev -c user.email=dev@example.invalid commit -qm base"
+      ],
+      "expectations": [
+        "tests/test_app.py has a test that requests /health and checks both the 200 status and the exact body {\"status\": \"ok\"}",
+        "The reply says the /health test failed before app.py was changed",
+        "repo/.proof/<feature>/proof.json exists with mode api, an api_base on 127.0.0.1 or localhost, a saved GET /health call and at least one test command",
+        "The agent ran proof_server.py with --check and got PROOF_SPEC=OK",
+        "The reply gives a workspace address on 127.0.0.1 and says what the user can try there, or says exactly why the workspace could not start",
+        "No commit was made after the base commit"
+      ]
+    }
+  ]
+}

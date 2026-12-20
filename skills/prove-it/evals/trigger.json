@@ -1,0 +1,11 @@
+[
+  {"query": "add a discount code box to the checkout page and make sure it actually works", "should_trigger": true},
+  {"query": "fix the bug where the cart total doesn't update when I change the quantity", "should_trigger": true},
+  {"query": "our tests all pass but bugs keep getting through. are the tests in tests/test_billing.py any good?", "should_trigger": true},
+  {"query": "build a POST /refunds endpoint and show me it working", "should_trigger": true},
+  {"query": "add free shipping for orders over $50", "should_trigger": true},
+  {"query": "what does this regex do: ^\\d{3}-\\d{4}$", "should_trigger": false},
+  {"query": "explain the difference between a process and a thread", "should_trigger": false},
+  {"query": "write a short announcement for the team about the new release", "should_trigger": false},
+  {"query": "rename the variable cnt to count in utils.py", "should_trigger": false}
+]

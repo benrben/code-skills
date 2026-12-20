@@ -1,0 +1,6 @@
+interface:
+  display_name: "Prove It"
+  short_description: "Plan, tests that fail first, build until green, then visual proof in a local workspace"
+  default_prompt: "Use $prove-it to plan what done means, write tests that fail first, build until every check passes, break the code on purpose to test the tests, and show me the proof."
+policy:
+  allow_implicit_invocation: true

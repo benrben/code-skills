@@ -1,0 +1,36 @@
+diff --git a/README.md b/README.md
+new file mode 100644
+index 0000000..1e49bcb
+--- /dev/null
++++ b/README.md
+@@ -0,0 +1,3 @@
++# Shop
++
++Run the tests with `python3 -m unittest discover -s tests`.
+diff --git a/shipping.py b/shipping.py
+new file mode 100644
+index 0000000..8727feb
+--- /dev/null
++++ b/shipping.py
+@@ -0,0 +1,7 @@
++"""Shipping cost for an order."""
++
++FLAT_RATE = 4.99
++
++
++def shipping_cost(order_total):
++    return FLAT_RATE
+diff --git a/tests/test_shipping.py b/tests/test_shipping.py
+new file mode 100644
+index 0000000..2e8a2cc
+--- /dev/null
++++ b/tests/test_shipping.py
+@@ -0,0 +1,8 @@
++import unittest
++
++from shipping import FLAT_RATE, shipping_cost
++
++
++class ShippingTest(unittest.TestCase):
++    def test_shipping_cost(self):
++        self.assertEqual(shipping_cost(10), FLAT_RATE)

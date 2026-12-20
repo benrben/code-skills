@@ -1,0 +1,48 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="proof-token" content="__PROOF_TOKEN__">
+<title>Proof</title>
+<link rel="stylesheet" href="/assets/workspace.css">
+<script type="module" src="/assets/js/app.js"></script>
+</head>
+<body>
+<header id="header"><div class="title-row"><h1>Loading the proof…</h1></div></header>
+<main id="main">
+  <aside class="panel left" id="left">
+    <div class="panel-head" data-max="left">
+      <span class="head-title">Feature flow</span>
+      <span class="grow"></span>
+      <button class="icon-button" id="expand-flow" title="Open the full diagram"><svg class="icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 3h6v6"/><path d="M9 21H3v-6"/><path d="m21 3-7 7"/><path d="m3 21 7-7"/></svg></button>
+      <button class="icon-button" id="collapse-left" title="Hide the sidebar"><svg class="icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="2"/><path d="M9 3v18"/></svg></button>
+    </div>
+    <div class="panel-body left-body">
+      <div id="flow" class="flow"></div>
+      <div class="section-head"><span class="head-title">Files</span><span class="muted" id="files-count"></span></div>
+      <div id="files" class="files"></div>
+    </div>
+    <div class="rail">
+      <button class="icon-button" id="expand-left" title="Show the sidebar"><svg class="icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="2"/><path d="M9 3v18"/></svg></button>
+      <div id="flow-rail"></div>
+    </div>
+  </aside>
+  <div class="resize" id="resize-left" title="Drag to resize. Double-click to reset."></div>
+  <section class="panel center" id="center">
+    <div class="panel-head tabs" data-max="center" id="center-tabs"></div>
+    <div class="panel-body center-body" id="center-body"></div>
+  </section>
+  <div class="resize" id="resize-right" title="Drag to resize. Double-click to reset."></div>
+  <section class="panel right" id="right">
+    <div class="panel-head tabs" data-max="right" id="right-tabs"></div>
+    <div class="right-body">
+      <div id="code-pane" class="code-pane"><div id="code-bar"></div><div id="code-body" class="code-body"></div></div>
+      <div id="checks-body" class="panel-body checks" hidden></div>
+      <div id="comments-body" class="panel-body comments" hidden></div>
+    </div>
+  </section>
+</main>
+<footer id="footer"></footer>
+</body>
+</html>

@@ -1,0 +1,277 @@
+{
+  "mode": "script",
+  "summary": "Plan, failing tests, build until it passes, then proof. Its scripts break code on purpose and serve this review page.",
+  "commands": [
+    {
+      "name": "Check this proof.json",
+      "command": [
+        "python3",
+        "skills/prove-it/scripts/proof_server.py",
+        "--root",
+        ".",
+        "--feature",
+        "prove-it",
+        "--check"
+      ]
+    },
+    {
+      "name": "List proven features",
+      "command": [
+        "python3",
+        "skills/prove-it/scripts/proof_server.py",
+        "--root",
+        ".",
+        "--list"
+      ]
+    },
+    {
+      "name": "Break the diagram code (about 2 min)",
+      "command": [
+        ".venv/bin/python",
+        "skills/prove-it/scripts/break_it.py",
+        "--root",
+        ".",
+        "--only",
+        "skills/prove-it/scripts/proof_diagram.py",
+        "--",
+        ".venv/bin/python",
+        "-m",
+        "unittest",
+        "tests.test_proof_workspace"
+      ],
+      "timeout": 900
+    }
+  ],
+  "tests": [
+    {
+      "name": "workspace tests",
+      "command": [
+        ".venv/bin/python",
+        "-m",
+        "unittest",
+        "-v",
+        "tests.test_proof_workspace",
+        "tests.test_proof_results",
+        "tests.test_proof_review",
+        "tests.test_proof_debug"
+      ]
+    },
+    {
+      "name": "break_it tests",
+      "command": [
+        ".venv/bin/python",
+        "-m",
+        "unittest",
+        "-v",
+        "tests.test_prove_it_break"
+      ]
+    },
+    {
+      "name": "Python 3.9",
+      "command": [
+        "/usr/bin/python3",
+        "-m",
+        "unittest",
+        "-v",
+        "tests.test_proof_workspace",
+        "tests.test_proof_results",
+        "tests.test_proof_review",
+        "tests.test_proof_debug",
+        "tests.test_prove_it_break"
+      ],
+      "timeout": 900
+    }
+  ],
+  "diagram": {
+    "nodes": [
+      {
+        "id": "skill",
+        "label": "SKILL.md: the 4 steps",
+        "layer": "guide",
+        "files": [
+          "skills/prove-it/SKILL.md",
+          "skills/prove-it/references/testing.md",
+          "skills/prove-it/references/proof.md"
+        ],
+        "kind": "file"
+      },
+      {
+        "id": "break",
+        "label": "break_it.py",
+        "layer": "scripts",
+        "files": [
+          "skills/prove-it/scripts/break_it.py",
+          "skills/prove-it/scripts/mutations.py",
+          "skills/prove-it/scripts/runner.py",
+          "skills/prove-it/scripts/changes.py"
+        ],
+        "tests": [
+          "break_it tests"
+        ],
+        "kind": "function"
+      },
+      {
+        "id": "spec",
+        "label": "proof.json check",
+        "layer": "scripts",
+        "files": [
+          "skills/prove-it/scripts/proof_store.py",
+          "skills/prove-it/scripts/proof_diagram.py"
+        ],
+        "tests": [
+          "workspace tests"
+        ],
+        "kind": "function"
+      },
+      {
+        "id": "server",
+        "label": "Workspace server",
+        "layer": "scripts",
+        "files": [
+          "skills/prove-it/scripts/proof_server.py",
+          "skills/prove-it/scripts/proof_actions.py"
+        ],
+        "tests": [
+          "workspace tests"
+        ],
+        "kind": "service"
+      },
+      {
+        "id": "results",
+        "label": "Test output reader",
+        "layer": "scripts",
+        "kind": "function",
+        "files": [
+          "skills/prove-it/scripts/proof_results.py"
+        ],
+        "tests": [
+          "workspace tests::Readers"
+        ]
+      },
+      {
+        "id": "review",
+        "label": "Comments and verdict",
+        "layer": "scripts",
+        "kind": "database",
+        "files": [
+          "skills/prove-it/scripts/proof_review.py"
+        ],
+        "tests": [
+          "workspace tests::ReviewStore"
+        ]
+      },
+      {
+        "id": "page",
+        "label": "Workspace page",
+        "layer": "page",
+        "files": [
+          "skills/prove-it/assets/workspace.html",
+          "skills/prove-it/assets/workspace.css",
+          "skills/prove-it/assets/js/app.js",
+          "skills/prove-it/assets/js/core.js",
+          "skills/prove-it/assets/js/layout.js",
+          "skills/prove-it/assets/js/flow.js",
+          "skills/prove-it/assets/js/center.js",
+          "skills/prove-it/assets/js/code.js",
+          "skills/prove-it/assets/js/checks.js",
+          "skills/prove-it/assets/js/highlight.js",
+          "skills/prove-it/assets/js/debug.js",
+          "skills/prove-it/assets/js/explain.js"
+        ],
+        "kind": "screen"
+      },
+      {
+        "id": "debug",
+        "label": "Recorder and playback",
+        "kind": "service",
+        "files": [
+          "skills/prove-it/scripts/proof_debug/recording.py",
+          "skills/prove-it/scripts/proof_debug/facts.py",
+          "skills/prove-it/scripts/proof_debug/runtime/sitecustomize.py",
+          "skills/prove-it/scripts/proof_debug/runtime/record.mjs"
+        ],
+        "tests": [
+          "workspace tests::Recorder",
+          "workspace tests::Recordings",
+          "workspace tests::TestFacts"
+        ]
+      }
+    ],
+    "edges": [
+      {
+        "from": "skill",
+        "to": "break",
+        "label": "step 3"
+      },
+      {
+        "from": "skill",
+        "to": "spec",
+        "label": "step 4"
+      },
+      {
+        "from": "spec",
+        "to": "server",
+        "label": "loads"
+      },
+      {
+        "from": "server",
+        "to": "page",
+        "label": "serves"
+      },
+      {
+        "from": "page",
+        "to": "server",
+        "label": "run, call, verdict"
+      },
+      {
+        "from": "server",
+        "to": "results",
+        "label": "reads test output"
+      },
+      {
+        "from": "server",
+        "to": "review",
+        "label": "saves comments"
+      },
+      {
+        "from": "server",
+        "to": "debug",
+        "label": "records a test"
+      },
+      {
+        "from": "page",
+        "to": "debug",
+        "label": "plays it back"
+      }
+    ]
+  },
+  "title": "Add the prove-it skill",
+  "scenarios": [
+    {
+      "name": "This proof.json is valid",
+      "command": [
+        "python3",
+        "skills/prove-it/scripts/proof_server.py",
+        "--root",
+        ".",
+        "--feature",
+        "prove-it",
+        "--check"
+      ],
+      "node": "spec",
+      "expected": "PROOF_SPEC=OK"
+    },
+    {
+      "name": "Proven features are listed",
+      "command": [
+        "python3",
+        "skills/prove-it/scripts/proof_server.py",
+        "--root",
+        ".",
+        "--list"
+      ],
+      "node": "server",
+      "expected": "prove-it with its last run"
+    }
+  ]
+}

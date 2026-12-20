@@ -23,3 +23,7 @@ evals/quality-results/latest.txt
 evals/complex-workspaces/
 evals/complex-results/20*/
 evals/complex-results/latest.txt
+/.proof/*/runs.jsonl
+/.proof/*/review.json
+/.proof/*/verdict.json
+/.proof/*/recordings/

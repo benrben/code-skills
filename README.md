@@ -1,12 +1,13 @@
 # code-skills
 
-Four Codex and Claude Code skills that make a coding agent work like a careful
+Five Codex and Claude Code skills that make a coding agent work like a careful
 developer on your project. They are shipped together as the `code-skills`
 plugin.
 
 | Skill | What it does |
 |---|---|
 | [code-discipline](skills/code-discipline/SKILL.md) | Twelve quality gates judge every change, and the agent repairs until they pass |
+| [prove-it](skills/prove-it/SKILL.md) | Plan, write tests that fail first, build until every check passes, then show visual proof in a local workspace |
 | [project-brain](skills/project-brain/SKILL.md) | `.brain/` keeps product truth, decisions, and past failures; a lookup finds the ones that cover the code you change |
 | [architecture-simplifier](skills/architecture-simplifier/SKILL.md) | Audits structure, cuts accidental complexity, and draws a visual report |
 | [agent-response](skills/agent-response/SKILL.md) | Clear, plain replies, with a diagram, page, or video when it helps |
@@ -14,8 +15,10 @@ plugin.
 The skills work together. code-discipline checks that `@brain:` pointers
 exist, and the brain check verifies the rest. architecture-simplifier reads
 the brain's decisions before it cuts, and hands each approved cut to
-code-discipline. The plugin ships all four skills. The `install.py` installer
-below installs code-discipline alone.
+code-discipline. prove-it runs the project's full checks, such as the
+code-discipline gates, as its "build until it passes" step. The plugin ships
+all five skills. The `install.py` installer below installs code-discipline
+alone.
 
 ## code-discipline
 
@@ -235,6 +238,43 @@ For a release of this repository, follow the [release check](docs/release-check.
 Each skill has test cases in `skills/<skill>/evals/`. In `evals.json` each case
 has a `setup` command, and `trigger.json` lists prompts that should and should
 not start the skill. skill-creator can run both files.
+
+## prove-it
+
+[prove-it](skills/prove-it/SKILL.md) makes the agent stop when the work is
+shown to be done, not when it looks done. It works in four steps:
+
+**plan → test → build until it passes → proof**
+
+The plan lists the cases in the user's words, with real values. The tests are
+written first and must fail before the code exists. The build runs the
+project's full checks until every one passes. The proof shows the result to
+you. A problem the proof finds becomes a new test.
+
+`break_it.py` breaks the changed lines on purpose, one at a time, and reports
+each break that no test caught. It works on a copy, so your files never
+change:
+
+```bash
+python3 skills/prove-it/scripts/break_it.py --root . -- python3 -m unittest
+```
+
+`proof_server.py` opens a local workspace for one feature, laid out like a
+code review. It shows the changed code, a diagram of the feature, and the
+tests with their runs. The proof sits beside them: screens before and after,
+an API panel, or a trace across screen, API and storage. You approve or ask for changes there.
+
+```bash
+python3 skills/prove-it/scripts/proof_server.py --root . --feature <name>
+```
+
+The workspace also explains each test: its sentence, the values it checks,
+and the lines it ran. The Debug tab records a test, command or scenario in
+Python or JavaScript, then plays it back like a debugger. You can step forward
+and back, set breakpoints, and see the values, the call stack and the checks.
+A scenario can ask
+for its own input values, so you can try the feature with your own data. The
+feature's records live in `.proof/<feature>/` in your project.
 
 ## agent-response
 
