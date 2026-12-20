@@ -20,12 +20,15 @@ import quality_self_update as update  # noqa: E402
 
 import repo_quality_gate  # noqa: E402
 
-BASE = f"{update.GITHUB_RAW_BASE}/v1/{update.SCRIPTS_PATH}"
+COMMIT = "0123456789abcdef0123456789abcdef01234567"
+LOOKUP = f"{update.GITHUB_API_BASE}/commits?sha=v1&per_page=1"
+BASE = f"{update.GITHUB_RAW_BASE}/{COMMIT}/{update.SCRIPTS_PATH}"
 REMOTE = {
+    LOOKUP: json.dumps([{"sha": COMMIT}]).encode(),
     f"{BASE}/repo_quality_gate.py": b"import os\nimport quality_loop\n",
     f"{BASE}/quality_loop.py": b"from __future__ import annotations\nfrom . import x\nimport quality_config\nimport json\n",
     f"{BASE}/quality_config.py": b'import os.path\nVERSION = "9.9.9"\n',
-    f"{update.GITHUB_RAW_BASE}/v1/{update.THRESHOLDS_PATH}": b'{"schema_version": 3}',
+    f"{update.GITHUB_RAW_BASE}/{COMMIT}/{update.THRESHOLDS_PATH}": b'{"schema_version": 3}',
 }
 
 
@@ -70,13 +73,15 @@ class StandaloneTests(unittest.TestCase):
         self.runner.write_text("old runner", encoding="utf-8")
         self.runner.chmod(0o755)
 
-    def run_update(self, reference: str = "v1") -> tuple[int, str, str]:
+    def run_update(
+        self, reference: str = "v1", download: Any = remote
+    ) -> tuple[int, str, str]:
         out, err = io.StringIO(), io.StringIO()
         with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
             code = update.update_from_github(
                 self.runner,
                 reference,
-                download=remote,
+                download=download,
                 run=FakeGit(self.directory, **{"rev-parse": completed(1)}),
             )
         return code, out.getvalue(), err.getvalue()
@@ -99,6 +104,44 @@ class StandaloneTests(unittest.TestCase):
             self.runner.read_bytes(), REMOTE[f"{BASE}/repo_quality_gate.py"]
         )
         self.assertEqual(self.runner.stat().st_mode & 0o777, 0o755)
+
+    def test_every_file_comes_from_the_one_commit_the_ref_named(self) -> None:
+        # A branch that moves mid-update must not mix files from two commits.
+        asked: list[str] = []
+
+        def recording(url: str) -> bytes:
+            asked.append(url)
+            return remote(url)
+
+        code, out, _ = self.run_update(download=recording)
+        self.assertEqual(code, 0)
+        self.assertEqual(asked[0], LOOKUP)
+        downloads = asked[1:]
+        self.assertEqual(len(downloads), 4)
+        for url in downloads:
+            with self.subTest(url=url):
+                self.assertTrue(url.startswith(f"{update.GITHUB_RAW_BASE}/{COMMIT}/"))
+        self.assertIn(COMMIT[:12], out)
+
+    def test_a_full_commit_is_used_without_a_lookup(self) -> None:
+        asked: list[str] = []
+
+        def recording(url: str) -> bytes:
+            asked.append(url)
+            return remote(url)
+
+        self.assertEqual(self.run_update(COMMIT, recording)[0], 0)
+        self.assertNotIn(LOOKUP, asked)
+        self.assertFalse(any("api.github.com" in url for url in asked))
+
+    def test_a_ref_github_cannot_name_a_commit_for_stops_the_update(self) -> None:
+        for answer in (b"[]", b"not json", b'[{"sha": "main"}]', b'{"sha": 1}'):
+            with self.subTest(answer=answer):
+                with mock.patch.dict(REMOTE, {LOOKUP: answer}):
+                    code, _, err = self.run_update()
+                self.assertEqual(code, 2)
+                self.assertIn("commit", err)
+                self.assertEqual(self.runner.read_text(), "old runner")
 
     def test_errors_exit_2(self) -> None:
         code, _, err = self.run_update("../main")
@@ -134,7 +177,7 @@ class StandaloneTests(unittest.TestCase):
 
     def test_version_module_is_fetched_when_not_imported(self) -> None:
         with mock.patch.object(update, "download_modules", return_value={"a.py": b""}):
-            version = update.update_standalone(self.directory, "v1", remote)
+            version = update.update_standalone(self.directory, COMMIT, remote)
         self.assertEqual(version, "9.9.9")
 
 

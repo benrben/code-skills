@@ -26,7 +26,13 @@ from pathlib import Path
 
 import source_files
 from diff_scope import ChangeSet
-from gate_types import GateItem, GateOutcome, outcome_for_items, plural
+from gate_types import (
+    GateItem,
+    GateOutcome,
+    block_on_unreadable,
+    outcome_for_items,
+    plural,
+)
 
 KEY = "comments"
 TITLE = "Comments"
@@ -275,14 +281,19 @@ def evaluate_comments(
     """Fail on any comment block over the limit or any missing pointer path."""
     files = comment_files(root, changes)
     items: list[GateItem] = []
+    unreadable: list[tuple[str, str]] = []
     for path in files:
         relative = source_files.normalize_path(path, root)
-        text = source_files.read_text(path)
+        try:
+            text = source_files.read_text(path)
+        except OSError as error:
+            unreadable.append((relative, error.strerror or str(error)))
+            continue
         items.extend(file_items(root, relative, text, changes, max_block_lines))
     blocks = sum(1 for item in items if item.metric == BLOCK_METRIC)
     pointers = len(items) - blocks
     limit = plural(max_block_lines, "line")
-    return outcome_for_items(
+    outcome = outcome_for_items(
         KEY,
         TITLE,
         items,
@@ -296,3 +307,6 @@ def evaluate_comments(
             "missing_pointers": pointers,
         },
     )
+    if unreadable:
+        block_on_unreadable(outcome, unreadable, "file")
+    return outcome

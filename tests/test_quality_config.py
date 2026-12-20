@@ -262,6 +262,13 @@ class ConfigTests(TemporaryDirectoryTest):
         self.assertIsNone(quality_config.write_initial_config(self.root))
         self.assertIsNone(quality_config.write_initial_thresholds(self.root))
 
+    def test_a_folder_inside_a_repository_gets_no_second_one(self) -> None:
+        subprocess.run(["git", "init", "-q"], cwd=self.root, check=True)
+        package = self.root / "packages" / "app"
+        package.mkdir(parents=True)
+        self.assertIsNone(quality_config.ensure_git_repository(package))
+        self.assertFalse((package / ".git").exists())
+
     def test_ensure_git_repository(self) -> None:
         message = quality_config.ensure_git_repository(self.root)
         self.assertIn("Initialized", message or "")

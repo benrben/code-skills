@@ -43,3 +43,6 @@ show that a test became weaker.
   the assertions (commit 52611c9).
 - The copy isolates files. It cannot isolate external services, absolute
   paths in test code or writes outside the temporary directory.
+- The copy holds every file Git lists, even under vendor/ or build/. It
+  shares the project's Git history, so tests that call git see the same
+  commits. Files Git ignores are not copied.

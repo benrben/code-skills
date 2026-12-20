@@ -42,12 +42,40 @@ def paired_changes(changes: ChangeSet) -> bool:
 
 
 def copy_current(root: Path, dest: Path) -> None:
-    for path in source_files.walk_files(root):
+    """Copy the files the tests may need into the empty ``dest``.
+
+    In Git that is every tracked and untracked non-ignored file, even under
+    folders the gates skip, such as vendor/ or build/. The copy also gets the
+    project's history, so tests that call git see the same commits. Outside
+    Git it is the gates' own file walk."""
+    listed = source_files.git_listed_files(root)
+    if listed is None:
+        paths = list(source_files.walk_files(root))
+    else:
+        _share_history(root, dest)
+        paths = [root / relative for relative in listed]
+    for path in paths:
         if path.is_symlink():
             raise ValueError(f"replay needs a regular file: {path.relative_to(root)}")
+        if not path.is_file():
+            continue
         target = dest / path.relative_to(root)
         target.parent.mkdir(exist_ok=True, parents=True)
         shutil.copy2(path, target)
+
+
+def _share_history(root: Path, dest: Path) -> None:
+    """Make ``dest`` a clone that borrows the project's objects and starts at
+    its HEAD. Without git the copy simply has no history."""
+    clone = subprocess.run(
+        ["git", "clone", "--shared", "--no-checkout", "-q", str(root), str(dest)],
+        capture_output=True,
+        check=False,
+    )
+    if clone.returncode == 0:
+        subprocess.run(
+            ["git", "-C", str(dest), "reset", "-q"], capture_output=True, check=False
+        )
 
 
 def restore_tests(root: Path, dest: Path, changes: ChangeSet) -> None:

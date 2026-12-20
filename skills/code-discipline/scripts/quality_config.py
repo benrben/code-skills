@@ -340,10 +340,20 @@ def write_initial_thresholds(root: Path) -> Path | None:
 
 
 def ensure_git_repository(root: Path) -> str | None:
-    """Create a git repository at ``root`` when none exists; the line to print."""
+    """Create a git repository at ``root`` when it is in none, not even one
+    of a parent folder; the line to print."""
     if (root / ".git").exists():
         return None
     try:
+        inside = subprocess.run(
+            ["git", "rev-parse", "--is-inside-work-tree"],
+            cwd=root,
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        if inside.returncode == 0 and inside.stdout.strip() == "true":
+            return None
         subprocess.run(["git", "init", "-q"], cwd=root, check=True, capture_output=True)
     except (OSError, subprocess.CalledProcessError):
         return "git is not available here: commit each green step once it is."

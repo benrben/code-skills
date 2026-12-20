@@ -27,6 +27,7 @@ from quality_tools import download_bytes
 GITHUB_REPOSITORY = "benrben/code-skills"
 GITHUB_DEFAULT_REF = "main"
 GITHUB_RAW_BASE = f"https://raw.githubusercontent.com/{GITHUB_REPOSITORY}"
+GITHUB_API_BASE = f"https://api.github.com/repos/{GITHUB_REPOSITORY}"
 SCRIPTS_PATH = "skills/code-discipline/scripts"
 THRESHOLDS_PATH = "skills/code-discipline/quality-thresholds.json"
 THRESHOLDS_FILE = "quality-thresholds.json"
@@ -48,6 +49,24 @@ def validate_update_ref(reference: str) -> str:
             "GitHub update ref may contain only letters, digits, '.', '_', '-', and '/'"
         )
     return reference
+
+
+def resolve_commit(reference: str, download: Download) -> str:
+    """The full commit ``reference`` names on GitHub now. Every file is then
+    fetched at that commit, so a branch that moves mid-update cannot mix files
+    from two commits."""
+    if re.fullmatch(r"[0-9a-f]{40}", reference):
+        return reference
+    url = f"{GITHUB_API_BASE}/commits?sha={quote(reference, safe='')}&per_page=1"
+    try:
+        listed = json.loads(download(url).decode("utf-8"))
+    except (UnicodeDecodeError, ValueError) as error:
+        raise ValueError(f"GitHub gave no commit for {reference}: {error}") from error
+    first = listed[0] if isinstance(listed, list) and listed else None
+    commit = first.get("sha") if isinstance(first, dict) else None
+    if not isinstance(commit, str) or not re.fullmatch(r"[0-9a-f]{40}", commit):
+        raise ValueError(f"GitHub gave no commit for {reference}")
+    return commit
 
 
 def github_raw_url(reference: str, relative_path: str) -> str:
@@ -72,11 +91,15 @@ def update_from_github(
         if (runner_path.parent.parent / "SKILL.md").is_file() and installer.is_file():
             command = [sys.executable, str(installer), "--update-current", "--ref"]
             return run([*command, reference], text=True, check=False).returncode
-        version = update_standalone(runner_path.parent, reference, download)
+        commit = resolve_commit(reference, download)
+        version = update_standalone(runner_path.parent, commit, download)
     except ValueError as error:
         print(f"error: {error}", file=sys.stderr)
         return 2
-    print(f"Updated the standalone quality engine to {version} from {reference}.")
+    print(
+        f"Updated the standalone quality engine to {version} from {reference} "
+        f"(commit {commit[:12]})."
+    )
     print("Repository-owned .quality/ files were not changed.")
     return 0
 

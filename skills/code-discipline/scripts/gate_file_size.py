@@ -27,7 +27,13 @@ import diff_scope
 import source_files
 from diff_scope import decode_change_paths as decode_change_paths
 from diff_scope import unquote_git_path as unquote_git_path
-from gate_types import BLOCKED, PASS, GateItem, GateOutcome, outcome_for_items, plural
+from gate_types import (
+    GateItem,
+    GateOutcome,
+    block_on_unreadable,
+    outcome_for_items,
+    plural,
+)
 
 KEY = "file_loc"
 TITLE = "File size"
@@ -245,25 +251,8 @@ def evaluate_file_size(
     if changes.incremental:
         outcome.details.extend(_debt_notes(sizes, max_lines))
     if measured.unreadable:
-        _block_on_unreadable(outcome, measured.unreadable)
+        block_on_unreadable(outcome, measured.unreadable, "production file")
     return outcome
-
-
-def _block_on_unreadable(
-    outcome: GateOutcome, unreadable: Sequence[tuple[str, str]]
-) -> None:
-    """A file the gate could not read was never measured, so a run that found
-    nothing else wrong is BLOCKED, not PASS. Real failures stay FAIL."""
-    names = ", ".join(path for path, _ in unreadable)
-    outcome.details.extend(
-        f"Could not read {path}: {reason}" for path, reason in unreadable
-    )
-    outcome.measurements["unreadable"] = [path for path, _ in unreadable]
-    if outcome.status == PASS:
-        outcome.status = BLOCKED
-        outcome.summary = (
-            f"Could not read {plural(len(unreadable), 'production file')}: {names}."
-        )
 
 
 def measure_files(

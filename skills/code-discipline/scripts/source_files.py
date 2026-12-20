@@ -260,7 +260,7 @@ def walk_files(root: Path) -> Iterable[Path]:
     """Every repository file: Git's tracked and untracked non-ignored files,
     or a directory walk outside Git. Third-party and generated folders are
     skipped."""
-    listed = _git_listed_files(root)
+    listed = git_listed_files(root)
     if listed is not None:
         for relative in listed:
             path = root / relative
@@ -270,7 +270,7 @@ def walk_files(root: Path) -> Iterable[Path]:
     yield from _walked_files(root)
 
 
-def _git_listed_files(root: Path) -> list[Path] | None:
+def git_listed_files(root: Path) -> list[Path] | None:
     """Tracked and untracked non-ignored files, or None outside a Git checkout."""
     if not (root / ".git").exists() or not shutil.which("git"):
         return None

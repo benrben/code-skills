@@ -74,6 +74,22 @@ def plural(count: int, noun: str, many: str | None = None) -> str:
     return f"{count} {noun if count == 1 else many or noun + 's'}"
 
 
+def block_on_unreadable(
+    outcome: GateOutcome, unreadable: Sequence[tuple[str, str]], noun: str
+) -> None:
+    """A file the gate could not read was never measured, so a run that found
+    nothing else wrong is BLOCKED, not PASS. Real failures stay FAIL.
+    ``unreadable`` holds (path, reason) pairs; ``noun`` names the files."""
+    names = ", ".join(path for path, _ in unreadable)
+    outcome.details.extend(
+        f"Could not read {path}: {reason}" for path, reason in unreadable
+    )
+    outcome.measurements["unreadable"] = [path for path, _ in unreadable]
+    if outcome.status == PASS:
+        outcome.status = BLOCKED
+        outcome.summary = f"Could not read {plural(len(unreadable), noun)}: {names}."
+
+
 def outcome_for_items(
     key: str,
     title: str,

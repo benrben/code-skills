@@ -4,6 +4,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[1]
 SCRIPTS = ROOT / "skills" / "code-discipline" / "scripts"
@@ -238,6 +239,41 @@ class ChangeScopeTests(GateTestCase):
             self.found("a.py", text, added("a.py", 2)),
             [(2, "pointer to", "docs/none.md")],
         )
+
+    def test_an_unreadable_file_blocks_only_this_gate(self) -> None:
+        self.write("a.py", "x = 1\n")
+        self.write("b.py", "y = 2\n")
+        original = source_files.read_text
+
+        def read_text(path: Path) -> str:
+            if path.name == "a.py":
+                raise PermissionError(13, "Permission denied")
+            return original(path)
+
+        with mock.patch.object(source_files, "read_text", read_text):
+            outcome = self.evaluate()
+        self.assertEqual(outcome.status, "blocked")
+        self.assertIn("a.py", outcome.summary)
+        self.assertIn("Could not read a.py: Permission denied", outcome.details)
+        self.assertEqual(outcome.measurements["unreadable"], ["a.py"])
+
+    def test_a_real_failure_stays_a_failure_beside_an_unreadable_file(
+        self,
+    ) -> None:
+        self.write("a.py", "x = 1\n")
+        self.write("b.py", PYTHON_BLOCK)
+        original = source_files.read_text
+
+        def read_text(path: Path) -> str:
+            if path.name == "a.py":
+                raise FileNotFoundError(2, "No such file or directory")
+            return original(path)
+
+        with mock.patch.object(source_files, "read_text", read_text):
+            outcome = self.evaluate()
+        self.assertEqual(outcome.status, "fail")
+        self.assertEqual(outcome.items[0].path, "b.py")
+        self.assertEqual(outcome.measurements["unreadable"], ["a.py"])
 
     def test_files_outside_the_change_are_not_read(self) -> None:
         self.write("other.py", PYTHON_BLOCK)
