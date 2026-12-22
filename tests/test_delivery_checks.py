@@ -77,6 +77,12 @@ class DeliveryChecks(unittest.TestCase):
                     self.note("`" + locator + "`", "--min-sources", "1"), 1
                 )
 
+    def test_a_line_range_is_a_locator(self):
+        for locator, code in {"L1-L2": 0, "L2-L2": 0, "L2-L1": 1, "L1-L3": 1}.items():
+            with self.subTest(locator=locator):
+                note = f"`worker.py#{locator}`"
+                self.assertEqual(self.note(note, "--min-sources", "1"), code)
+
     def test_escape_and_self_citation(self):
         (self.repo / "link.md").symlink_to(self.path)
         for path in [

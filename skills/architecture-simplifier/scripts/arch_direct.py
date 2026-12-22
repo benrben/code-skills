@@ -4,17 +4,19 @@ from __future__ import annotations
 
 import argparse
 import json
+import tokenize
 from collections import Counter
 from pathlib import Path
 from typing import Sequence
 
 from arch_graph import find_cycles
 from arch_imports import PythonImports
+from arch_scan import RULE_SKIP_DIRS, walk_code
 
 
 def _index(root: Path, source: Path) -> dict[str, str]:
     index: dict[str, str] = {}
-    for path in sorted(source.rglob("*")):
+    for path in walk_code(source, RULE_SKIP_DIRS):
         if path.is_symlink():
             raise ValueError(f"Review link before scanning: {path}")
         if not path.is_file() or path.suffix != ".py":
@@ -40,7 +42,8 @@ def measure(root: Path, src: str) -> dict[str, object]:
         visitor = PythonImports(
             path.relative_to(source).as_posix(), "", index, direct=True
         )
-        visitor.read(path.read_text(encoding="utf-8-sig"))
+        with tokenize.open(path) as handle:
+            visitor.read(handle.read())
         if visitor.failed:
             raise ValueError(f"Cannot parse {filename}")
         imports[filename] = sorted(visitor.files - {filename})
@@ -54,13 +57,22 @@ def measure(root: Path, src: str) -> dict[str, object]:
     }
 
 
-def main(argv: Sequence[str] | None = None) -> None:
+def main(argv: Sequence[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--root", required=True, type=Path)
-    parser.add_argument("--src", required=True)
+    flags = (
+        ("--root", "Repository root directory."),
+        ("--src", "The Python import root, inside the repository."),
+    )
+    for flag, help_text in flags:
+        parser.add_argument(flag, required=True, help=help_text)
     args = parser.parse_args(argv)
-    print(json.dumps(measure(args.root, args.src), sort_keys=True))
+    try:
+        report = measure(Path(args.root), args.src)
+    except (OSError, SyntaxError, ValueError) as error:
+        parser.error(str(error))
+    print(json.dumps(report, sort_keys=True))
+    return 0
 
 
 if __name__ == "__main__":
-    main()
+    raise SystemExit(main())

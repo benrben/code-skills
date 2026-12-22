@@ -107,7 +107,7 @@ use the feature yourself, the way a user would:
 
 Then open the workspace for the user. The user reviews it like a pull
 request. The left column shows the parts from the plan's diagram, each
-passed, failed or not yet checked, and the changed files. The center shows
+passed, failed, out of date or not yet checked, and the changed files. The center shows
 the feature. The right column shows the changed code, each test case and
 the comments. One click on a failure replays its scenario, scrolls the code
 to the failing line and shows the expected and actual result.
@@ -120,7 +120,7 @@ comment for each test.
 | --- | --- |
 | `ui` | The screen, before and after, to click and try |
 | `api` | An API panel with saved calls and the OpenAPI list |
-| `full` | The screen, and a trace of each step: screen, API, database |
+| `full` | The screen, the API panel, and a trace of each step: screen, API, database |
 | `script` | Buttons that run the code the way a user would, with the output |
 
 ```bash
@@ -132,12 +132,17 @@ script, use the `script` view. Its buttons run the code for real, so the
 user sees the output, not only the tests. For a one-line fix, the test run
 and one real run in your answer are enough.
 
+A pass counts only for the code it ran on: after a change, the page marks
+it as old.
+
 Before you hand it over, open the page yourself. Run all checks, each
 scenario and each saved call, and check that every panel shows what it
 should. Then give the user the address, what to try, and what you did not
-check. The user leaves comments, then approves or requests changes in the
+check.
+
+The user leaves comments, then approves or requests changes in the
 page, and the answer is saved with it. On "request changes", read their
-comments and fix each one.
+comments and fix each one. Stop the workspace when the user is done.
 
 Never prove a change by running an action that cannot be undone, such as
 sending email, charging money, deleting data or publishing, against real

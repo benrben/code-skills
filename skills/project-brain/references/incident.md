@@ -5,17 +5,18 @@ an observed failure, identify a minimal test and add at least one control
 that must pass before and after the fix. Use a trusted external Python
 unittest file. It reads the exported checkout from the TARGET_ROOT
 environment variable. Test names start with `regression.` and include the
-class and method.
+class and method. `<skill-directory>` is the folder that holds `SKILL.md`.
 
 ```bash
-python scripts/compare_incident.py --root /path/to/repo \
+python3 <skill-directory>/scripts/compare_incident.py --root /path/to/repo \
   --before BROKEN_SHA --after FIXED_SHA --suite /path/to/repro.py \
   --case regression.Invoice.test_credit --incident billing-42
 ```
 
 The program runs the same suite against two temporary Git exports. It
 leaves local edits alone. It rejects changed case sets, skipped tests,
-errors, absent controls and any failing candidate case. A successful
+errors, absent controls and any failing candidate case. A blocked run
+names the test and its error. A successful
 receipt identifies both revisions and the exact suite bytes.
 
 It permits

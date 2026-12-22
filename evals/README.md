@@ -1,7 +1,10 @@
-# Evaluate the four skills
+# Evaluate the skills
 
 See the [174 agent runs](agent-comparison.md) for the paired results,
 instruction experiments and release evidence.
+
+These results cover the four skills that existed at the time. prove-it came
+later, and only its own test cases in `skills/prove-it/evals/` cover it.
 
 See the [60 stress cases](stress.md) for the failure matrix and replay commands.
 See [joint verification](joint-verification.md) for the release checks and property sweeps.

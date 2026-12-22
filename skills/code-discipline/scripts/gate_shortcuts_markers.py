@@ -60,11 +60,21 @@ def _marker(
     return Marker(label, kind, re.compile(pattern), frozenset(extensions), tests_only)
 
 
+# A marker that means something else outside test files.
+_test_marker = functools.partial(_marker, tests_only=True)
+
 PYTHON = (".py", ".pyi")
 JAVASCRIPT = (".js", ".jsx", ".mjs", ".cjs", ".ts", ".tsx", ".mts", ".cts")
 JVM = (".java", ".kt", ".kts", ".groovy", ".scala")
 GO = (".go",)
 RUBY = (".rb",)
+PHP = (".php",)
+RUST = (".rs",)
+SWIFT = (".swift",)
+DART = (".dart",)
+ELIXIR = (".ex", ".exs")
+DOTNET = (".cs", ".fs", ".vb")
+C_FAMILY = (".c", ".h", ".cc", ".cpp", ".cxx", ".hpp", ".hh", ".hxx", ".m", ".mm")
 
 # Receivers that test frameworks hang ``.skip`` / ``.only`` on, possibly
 # through modifiers such as ``test.concurrent.skip``.
@@ -114,9 +124,18 @@ MARKERS: tuple[Marker, ...] = (
     ),
     _marker("@SuppressWarnings", SUPPRESSION, r"@SuppressWarnings\b"),
     _marker("@SuppressLint", SUPPRESSION, r"@SuppressLint\b"),
-    _marker("@Suppress(", SUPPRESSION, r"@Suppress\("),
+    _marker("@Suppress(", SUPPRESSION, r"@(?:file:)?Suppress\("),
+    _marker("@SuppressFBWarnings", SUPPRESSION, r"@SuppressFBWarnings\b"),
+    _marker("CHECKSTYLE:OFF", SUPPRESSION, r"\bCHECKSTYLE:\s*OFF\b"),
+    _marker("@nowarn", SUPPRESSION, r"@nowarn\b", (".scala",)),
     _marker("[SuppressMessage(", SUPPRESSION, r"\[(?:assembly:\s*)?SuppressMessage\("),
     _marker("#pragma warning disable", SUPPRESSION, r"#\s*pragma\s+warning\s+disable"),
+    _marker(
+        "#pragma warning(disable:",
+        SUPPRESSION,
+        r"#\s*pragma\s+warning\s*\([^)]*\bdisable\s*:",
+    ),
+    _marker("cppcheck-suppress", SUPPRESSION, r"\bcppcheck-suppress"),
     _marker(
         "#pragma diagnostic ignored",
         SUPPRESSION,
@@ -127,6 +146,23 @@ MARKERS: tuple[Marker, ...] = (
     _marker("swiftlint:disable", SUPPRESSION, r"\bswiftlint:\s*disable"),
     _marker("@phpstan-ignore", SUPPRESSION, r"@phpstan-ignore"),
     _marker("@psalm-suppress", SUPPRESSION, r"@psalm-suppress\b"),
+    _marker("phpcs:ignore", SUPPRESSION, r"\bphpcs:\s*(?:ignore|disable)"),
+    _marker("# nosec", SUPPRESSION, r"#\s*nosec\b", PYTHON),
+    _marker("#nosec", SUPPRESSION, r"//\s*#nosec\b", GO),
+    _marker("# ty: ignore", SUPPRESSION, r"#\s*ty:\s*ignore\b", PYTHON),
+    _marker("# pyre-ignore", SUPPRESSION, r"#\s*pyre-(?:ignore|fixme)\b", PYTHON),
+    _marker("# ruff: disable", SUPPRESSION, r"#\s*ruff:\s*disable\b", PYTHON),
+    _marker("tslint:disable", SUPPRESSION, r"\btslint:disable"),
+    _marker("oxlint-disable", SUPPRESSION, r"\boxlint-disable"),
+    _marker(
+        "$FlowFixMe",
+        SUPPRESSION,
+        r"\$Flow(?:FixMe|Ignore|Issue|ExpectedError)",
+        JAVASCRIPT,
+    ),
+    _marker("// ignore:", SUPPRESSION, r"//\s*ignore(?:_for_file)?:", DART),
+    _marker("credo:disable", SUPPRESSION, r"\bcredo:disable"),
+    _marker("shellcheck disable", SUPPRESSION, r"#\s*shellcheck\s+disable="),
     # coverage.py's default exclusion accepts upper-case spellings too.
     _marker(
         "pragma: no cover", COVERAGE_EXCLUSION, r"(?i:#\s*pragma[:\s]?\s*no\s*cover)"
@@ -140,6 +176,16 @@ MARKERS: tuple[Marker, ...] = (
     _marker("lizard forgive", COVERAGE_EXCLUSION, r"\blizard\s+forgive"),
     _marker("coverage:ignore", COVERAGE_EXCLUSION, r"\bcoverage:ignore"),
     _marker("LCOV_EXCL", COVERAGE_EXCLUSION, r"\bLCOV_EXCL"),
+    _marker("$COVERAGE-OFF$", COVERAGE_EXCLUSION, r"\$COVERAGE-OFF\$"),
+    _marker("coveralls-ignore", COVERAGE_EXCLUSION, r"\bcoveralls-ignore"),
+    _marker(":nocov:", COVERAGE_EXCLUSION, r"#\s*:nocov:", RUBY),
+    _marker("#[coverage(off)]", COVERAGE_EXCLUSION, r"#!?\[coverage\(off\)", RUST),
+    _marker(
+        "@codeCoverageIgnore",
+        COVERAGE_EXCLUSION,
+        r"@codeCoverageIgnore(?:Start)?\b|#\[(?:[\w\\]*\\)?CodeCoverageIgnore\b",
+        PHP,
+    ),
     # JaCoCo drops methods annotated @Generated. @GeneratedValue (JPA) is not
     # matched: it is ordinary entity mapping.
     _marker("@Generated", COVERAGE_EXCLUSION, r"@(?:\w+\.)*Generated\b", JVM),
@@ -172,11 +218,24 @@ MARKERS: tuple[Marker, ...] = (
     _marker(
         ".skip(",
         TEST_SKIP,
-        _TEST_RECEIVER + r"\.(?:skip|skipIf|runIf|todo|fails|failing)\b",
+        _TEST_RECEIVER + r"\.(?:skip|skipIf|runIf|todo|fails|failing|fixme)\b",
         JAVASCRIPT,
     ),
     _marker(".only(", TEST_FOCUS, _TEST_RECEIVER + r"\.only\b", JAVASCRIPT),
     _marker("this.skip(", TEST_SKIP, r"\bthis\.skip\s*\(", JAVASCRIPT),
+    # node:test and AVA skip through the test's own argument or its options.
+    _test_marker(
+        "t.skip(",
+        TEST_SKIP,
+        r"^\s*(?:return\s+)?t\.skip\s*\(",
+        JAVASCRIPT,
+    ),
+    _test_marker(
+        "{ skip: true }",
+        TEST_SKIP,
+        r"\b(?:it|describe|test|suite)\s*\(.*\{[^{}]*\bskip\s*:\s*(?:true\b|[\"'`])",
+        JAVASCRIPT,
+    ),
     # ``xit``/``fit`` take a test name; requiring it keeps ``fit(x, y)`` out.
     _marker(
         "xit(",
@@ -191,34 +250,95 @@ MARKERS: tuple[Marker, ...] = (
         JAVASCRIPT,
     ),
     # RSpec and Minitest calls, only at the start of a statement in a test file.
-    _marker(
+    _test_marker(
         "xit(",
         TEST_SKIP,
         r"^\s*x(?:it|describe|context|specify)\b(?=\s*(?:$|[(\"':#]|do\b))",
         RUBY,
-        tests_only=True,
     ),
-    _marker(
+    _test_marker(
         "fit(",
         TEST_FOCUS,
         r"^\s*f(?:it|describe|context)\b(?=\s*(?:$|[(\"':#]|do\b))",
         RUBY,
-        tests_only=True,
     ),
-    _marker(
+    _test_marker(
         "skip/pending",
         TEST_SKIP,
         r"^\s*(?:skip|pending)\b(?=\s*(?:$|[(\"'#]|(?:if|unless|do)\b))",
         RUBY,
-        tests_only=True,
     ),
-    _marker("t.Skip(", TEST_SKIP, r"\b(?:t|b|tb|f)\.Skip(?:Now|f)?\s*\(", GO),
-    _marker("#[ignore]", TEST_SKIP, r"#\[ignore\b"),
-    _marker("@Ignore", TEST_SKIP, r"@Ignore\b"),
+    _test_marker(
+        "skip: true",
+        TEST_SKIP,
+        r"^\s*(?:it|describe|context|specify|scenario|feature)\b.*,\s*"
+        r"(?::(?:skip|pending)\b|(?:skip|pending):\s*(?:true\b|[\"']))",
+        RUBY,
+    ),
+    _marker(
+        "t.Skip(",
+        TEST_SKIP,
+        r"(?:\b(?:t|b|tb|f)|\bT\(\))\.Skip(?:Now|f)?\s*\(",
+        GO,
+    ),
+    # Ginkgo: X and P leave a spec out, F runs only that spec.
+    _test_marker(
+        "XIt(",
+        TEST_SKIP,
+        r"^\s*[XP](?:It|Describe|DescribeTable|Context|When|Specify|Entry)\(\s*\"",
+        GO,
+    ),
+    _test_marker(
+        "FIt(",
+        TEST_FOCUS,
+        r"^\s*F(?:It|Describe|DescribeTable|Context|When|Specify|Entry)\(\s*\"",
+        GO,
+    ),
+    _marker("#[ignore]", TEST_SKIP, r"#\[(?:cfg_attr\([^\]\"]*,\s*)?ignore\b(?!\s*\()"),
+    # Room and other libraries have an ``@Ignore`` of their own for entities.
+    _test_marker("@Ignore", TEST_SKIP, r"@Ignore\b", JVM),
     _marker("@Disabled", TEST_SKIP, r"@Disabled"),
-    _marker("[Ignore]", TEST_SKIP, r"\[Ignore\b"),
+    _marker(
+        "@Test(enabled = false)",
+        TEST_SKIP,
+        r"@Test\s*\([^)]*\benabled\s*=\s*false\b",
+        JVM,
+    ),
+    # An attribute at the start of a line, alone or in a list of attributes.
+    _marker(
+        "[Ignore]",
+        TEST_SKIP,
+        r"^\s*(?:\[[^\]]*\]\s*)*\[<?(?:[^\]\"]*[,;]\s*)?Ignore\b(?!\s*=)",
+        DOTNET,
+    ),
+    _marker("Assert.Ignore(", TEST_SKIP, r"\bAssert\.Ignore\s*\(", DOTNET),
     _marker("[Fact(Skip =", TEST_SKIP, r"\[(?:Fact|Theory)\s*\([^\]]*\bSkip\s*="),
     _marker("XCTSkip", TEST_SKIP, r"\bXCTSkip"),
+    # A Swift Testing trait; SwiftUI's ``.disabled(isBusy)`` takes a Bool.
+    _marker(
+        ".disabled(",
+        TEST_SKIP,
+        r"@(?:Test|Suite)\b.*\.disabled\s*\(|^\s*\.disabled\s*\(\s*\"",
+        SWIFT,
+    ),
+    _marker("markTestSkipped(", TEST_SKIP, r"\bmarkTest(?:Skipped|Incomplete)\(", PHP),
+    _marker("@Skip", TEST_SKIP, r"^\s*@Skip\b", DART),
+    _test_marker(
+        "skip: true",
+        TEST_SKIP,
+        r"\bskip:\s*(?:true\b|[\"'])",
+        DART,
+    ),
+    _marker(
+        "@tag :skip", TEST_SKIP, r"^\s*@(?:module|describe)?tag\s+:?skip\b", ELIXIR
+    ),
+    _marker("GTEST_SKIP", TEST_SKIP, r"\bGTEST_SKIP\s*\(", C_FAMILY),
+    _marker(
+        "DISABLED_",
+        TEST_SKIP,
+        r"\bT(?:EST|YPED_TEST)(?:_F|_P)?\s*\([^)]*\bDISABLED_",
+        C_FAMILY,
+    ),
 )
 
 

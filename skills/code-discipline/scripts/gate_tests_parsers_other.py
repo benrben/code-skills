@@ -136,13 +136,35 @@ _RSPEC = re.compile(
 )
 
 
-def _rspec_fields(sums: list[int]) -> dict[str, int]:
+_RSPEC_OPTIONS = re.compile(
+    r"^Run options:((?:\s+(?:include|exclude) \{.*\}$)+)", re.MULTILINE
+)
+_RSPEC_FILTER = re.compile(r"^\s*(include|exclude) \{", re.MULTILINE)
+_RSPEC_IGNORED = "All examples were filtered out; ignoring {"
+
+
+def _rspec_left_out(text: str) -> int:
+    """RSpec names its filters but not how many examples they left out, so
+    a filtered run counts at least one. An ``include`` that matched nothing
+    is dropped by RSpec, which then runs everything."""
+    filters = _RSPEC_FILTER.findall("\n".join(_RSPEC_OPTIONS.findall(text)))
+    included = "include" in filters and _RSPEC_IGNORED not in text
+    return int(included or "exclude" in filters)
+
+
+def parse_rspec(text: str) -> TestExecution | None:
+    """RSpec: ``12 examples, 1 failure, 2 pending``."""
+    sums = summed_rows(_RSPEC, text)
+    if sums is None:
+        return None
     examples, failures, pending, outside = sums
-    return {"executed": examples, "failed": failures + outside, "skipped": pending}
-
-
-# RSpec: ``12 examples, 1 failure, 2 pending``.
-parse_rspec = column_parser("rspec", _RSPEC, _rspec_fields)
+    return measured_execution(
+        "rspec",
+        executed=examples,
+        failed=failures + outside,
+        skipped=pending,
+        deselected=_rspec_left_out(text),
+    )
 
 
 # minitest says ``runs`` (``tests`` with minitest-reporters) and ``skips``;

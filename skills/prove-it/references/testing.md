@@ -115,30 +115,43 @@ python3 <skill-directory>/scripts/break_it.py --root . -- .venv/bin/python -m py
 
 The breaks flip comparisons, such as `>` to `>=` and `==` to `!=`. They
 swap `and` and `or`, `True` and `False`, and `+` and `-`. They also add 1 to
-a number, drop a `not`, and return `None`, `null` or `nil`. It leaves test files, comments, one-line
-strings, Python docstrings and imports alone. A string that spans lines in
-another language can still be broken; treat such a miss as harmless. It
-works on Python, JavaScript and TypeScript, Ruby, and the C-like languages.
+a number, drop a `not`, and return `None`, `null` or `nil`. They leave test
+files, comments, one-line strings, Python docstrings and imports alone. A
+string that spans lines in another language can still be broken; treat such
+a miss as harmless. The script works on Python, JavaScript and TypeScript,
+Ruby, and the C-like languages.
+
+A break that is not valid code proves nothing: every test would fail on it.
+The script never makes such a break, so `tried` counts only real ones.
 
 By default it works on a copy of the project in a temporary folder, so a
 running dev server never sees a broken file. The copy holds the files git
 tracks plus new files, and it links `.venv`, `venv` and `node_modules`. Add
-`--link .env` for another ignored file the tests need. Use `--in-place` only
-when the tests must run inside the real folder; every file is restored
-afterwards, even on Ctrl-C.
+`--link .env` for another ignored file the tests need.
+
+The tests must import the copy, not your own folder. The script handles
+editable Python installs and npm workspace packages, and it keeps `uv run`
+from changing your environment. Check another setup by hand: when every
+break is missed, the tests probably still read the original files.
+
+Use `--in-place` only when the tests must run inside the real folder. Every
+file gets its exact bytes back afterwards, also when you press Ctrl-C or stop
+the script with `kill`. Only `kill -9` leaves a broken file behind.
 
 | Result | Exit code | Meaning |
 | --- | --- | --- |
-| `BREAK_IT=PASS` | 0 | The tests caught every break |
+| `BREAK_IT=PASS` | 0 | The tests caught every break they were given, and at least one was tried |
 | `BREAK_IT=FAIL` | 1 | Some breaks were missed; each one is listed with its line |
-| `BREAK_IT=NONE` | 0 | No changed source lines, so nothing was checked |
-| `BREAK_IT=BLOCKED` | 2 | The tests fail before any break, or the command cannot run |
+| `BREAK_IT=NONE` | 0 | There was nothing to break, so nothing was checked. For committed work, give `--base` |
+| `BREAK_IT=BLOCKED` | 2 | The tests fail before any break, the command cannot run, or the run was stopped early |
 
 Options: `--max` (default 30 breaks), `--per-line` (default 2),
 `--timeout` (seconds per test run, default 300), `--json`. Add
 `--only <path>` to break only the files under that path. The breaks are
 taken in file order, so a large change can use up `--max` on its first
-files; check the rest with `--only`.
+files. The output then ends with `skipped=<number>`, the breaks it did not
+try. A pass says nothing about those. Raise `--max`,
+or check the rest with `--only`.
 
 For each missed break, do one of two things:
 

@@ -74,9 +74,8 @@ available.
    - `file_loc.max_lines` is kept.
    - `test_execution.min_executed` and `max_skipped` move to `tests`.
 
-   Other old limits are dropped. The runner
-   migrates in memory and writes the file back only in flows that already
-   write thresholds, such as `--init`.
+   Other old limits are dropped. The runner migrates in memory and never
+   writes the file back.
 4. Configure non-mutating, non-installing check commands as JSON argument arrays. Use
    `["bash", "-lc", "..."]` only when a check truly needs pipes, globbing,
    command substitution, or another shell feature.
@@ -419,8 +418,8 @@ Run these in order and retain the generated JSON state and HTML report:
 ```
 
 The first run installs any missing pinned tools into the skill cache. Add
-`--no-install` to prove the cache and repository already contain every required
-tool; a missing tool then reports `BLOCKED`. Confirm all configured commands
+`--no-install` to download nothing. The run then uses the tools in the skill
+cache and the current interpreter, and a missing tool reports `BLOCKED`. Confirm all configured commands
 appear in command evidence, all applicable gates pass, thresholds in
 `.quality/quality-gate-state.json` match `.quality/quality-thresholds.json`, and
 the full command exits 0.

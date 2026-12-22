@@ -138,6 +138,16 @@ class RunAnalysisTests(RepositoryTestCase):
         self.assertEqual(self.statuses(approved)["tests"], "pass")
         self.assertEqual(approved.baselines["tests_executed"], 2)
 
+    def test_a_failing_suite_gives_no_coverage_even_with_tests_off(self) -> None:
+        path = self.root / "tests" / "test_calc.py"
+        path.write_text(path.read_text().replace("(1, 2), 3)", "(1, 2), 4)"))
+        settings = config(gates={"tests": False}, sections={})
+        analysis = self.analyze(settings, selection=frozenset({"tests", "coverage"}))
+        gates = {gate.key: gate for gate in analysis.gates}
+        self.assertEqual(gates["coverage"].status, "blocked")
+        self.assertIn("test run failed", gates["coverage"].summary)
+        self.assertIn("ignored unknown section 'sections'", analysis.notes)
+
     def test_unknown_test_runner_blocks_coverage(self) -> None:
         settings = config()
         settings["test"]["command"] = [

@@ -119,18 +119,19 @@ def match_report_paths(
 
     Exact matches are resolved first, so a dependency's ``src/lib.rs`` can
     never take over a file the report already names exactly. A suffix match
-    is kept only when no other unresolved report path claims the same file.
-    Unmatched and ambiguous report paths are left out.
+    is kept only when no other unresolved report path claims the same file. A
+    path that names a file on disk which the gates leave out, such as
+    ``dist/util.js``, is that file and never ``src/util.js``. Unmatched and ambiguous report paths are left out.
     """
     resolver = ReportPathResolver(root, known_paths)
     matched: dict[str, str] = {}
     pending: list[str] = []
     for report_path in report_paths:
         exact = resolver.exact(report_path)
-        if exact is None:
-            pending.append(report_path)
-        else:
+        if exact is not None:
             matched[report_path] = exact
+        elif not (root / resolver.relative(report_path)).is_file():
+            pending.append(report_path)
     claimed = set(matched.values())
     claims: dict[str, list[str]] = {}
     for report_path in pending:

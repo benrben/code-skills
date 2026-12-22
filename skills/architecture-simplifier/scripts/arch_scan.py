@@ -2,15 +2,27 @@
 
 from __future__ import annotations
 
+import ast
+import codecs
 import dataclasses
 import hashlib
+import io
+import itertools
 import os
 import pathlib
 import re
+import subprocess
+import tokenize
 from collections import Counter
 from collections.abc import Iterable
 
-from arch_imports import SCRIPT_SUFFIXES, PythonImports, python_index, ScriptResolver
+from arch_imports import (
+    SCRIPT_SUFFIXES,
+    PythonImports,
+    PythonNames,
+    ScriptResolver,
+    without_noise,
+)
 
 OTHER_SOURCE = frozenset(
     ".rs .java .kt .kts .swift .cs .php .rb .c .cpp .cc .cxx .h .hpp .scala .dart "
@@ -35,8 +47,12 @@ _RAW_PATTERNS = {
         r"^\s*(?:export\s+)?(?:abstract\s+class|interface)\s+\w+|"
         r"^\s*class\s+\w+\([^)]*\b(?:ABC|Protocol)\b"
     ),
-    "fn": r"^\s*(?:async\s+)?def\s+(\w+)\(([^)]*)\)|function\s+(\w+)\(([^)]*)\)",
-    "flag": r"(?::\s*bool(?:ean)?\b|=\s*(?:True|False|true|false)\b)",
+    "fn": (
+        r"(?m)^[ \t]*(?:export\s+)?(?:default\s+)?(?:async\s+)?"
+        r"function\b\s*\*?\s*(\w*)[^(]*\(([^)]*)\)"
+    ),
+    "fwds": r"""(?m)^[ \t]*(?:import|export)\b[^;'"()=]*?\bfrom\s*['"][^'"\n]+['"]""",
+    "flag": r"(?::\s*boolean\b|=\s*(?:true|false)\b)",
 }
 RX = {k: re.compile(v) for k, v in _RAW_PATTERNS.items()}
 PY_IMPORT_RE = RX["py"]
@@ -46,6 +62,7 @@ CLASS_RE = RX["cls"]
 ABSTRACT_RE = RX["abs"]
 FUNC_DEF_RE = RX["fn"]
 BOOL_FLAG_RE = RX["flag"]
+SCRIPT_FORWARD_RE = RX["fwds"]
 
 
 @dataclasses.dataclass(frozen=True)
@@ -108,7 +125,7 @@ def scan_repository(root: pathlib.Path, src_subdir: str = "") -> ScanResult:
         p.suffix.lower() for p in candidates if p.suffix.lower() in OTHER_SOURCE
     )
     raw_paths = [p for p in candidates if p.suffix.lower() in SOURCE_EXTS]
-    index = python_index(base, raw_paths)
+    names = PythonNames(resolved_root, base, raw_paths)
     scripts = {
         p.relative_to(base).as_posix()
         for p in raw_paths
@@ -116,11 +133,13 @@ def scan_repository(root: pathlib.Path, src_subdir: str = "") -> ScanResult:
     }
     resolver = ScriptResolver(scripts)
     resolver.configure(resolved_root, base)
-    go_module = _go_module(base)
-    parsed = [_parse_file(base, path, index, resolver, go_module) for path in raw_paths]
+    go_module = _go_module(resolved_root, base)
+    parsed = [_parse_file(base, path, names, resolver, go_module) for path in raw_paths]
     owners = _owners(parsed)
     module_set = set(owners.values())
-    files = tuple(_assign(source, facts, owners, module_set) for source, facts in parsed)
+    files = tuple(
+        _assign(source, facts, owners, module_set) for source, facts in parsed
+    )
     smells = tuple(_find_folder_smells(base, raw_paths))
     return ScanResult(
         source_root=rel_base,
@@ -128,14 +147,19 @@ def scan_repository(root: pathlib.Path, src_subdir: str = "") -> ScanResult:
         modules=tuple(sorted(module_set)),
         folder_smells=smells,
         unsupported=dict(unsupported),
-        unresolved=tuple(resolver.unresolved),
+        unresolved=(*names.unresolved, *resolver.unresolved),
         resolved=resolver.resolved,
     )
 
 
 def _resolve_source_root(root: pathlib.Path, src_subdir: str) -> pathlib.Path:
+    if not root.is_dir():
+        raise ValueError(f"{root} is not a folder")
     if src_subdir:
-        return (root / src_subdir).resolve()
+        chosen = (root / src_subdir).resolve()
+        if not chosen.is_dir() or not chosen.is_relative_to(root):
+            raise ValueError(f"--src {src_subdir} is not a folder inside {root}")
+        return chosen
     candidate = root / "src"
     base = candidate.resolve() if candidate.is_dir() else root.resolve()
     return _unwrap_single_package(base)
@@ -143,10 +167,7 @@ def _resolve_source_root(root: pathlib.Path, src_subdir: str) -> pathlib.Path:
 
 def _unwrap_single_package(base: pathlib.Path) -> pathlib.Path:
     for _ in range(2):
-        child = _sole_package_dir(base)
-        if child is None:
-            break
-        base = child
+        base = _sole_package_dir(base) or base
     return base
 
 
@@ -164,16 +185,43 @@ def _sole_package_dir(base: pathlib.Path) -> pathlib.Path | None:
     return dirs[0] if len(dirs) == 1 else None
 
 
+def _ignored_by_git(base: pathlib.Path) -> tuple[str, ...]:
+    """Untracked files and folders that Git ignores: environments and build output."""
+    command = ["git", "ls-files", "-oi", "--exclude-standard", "--directory", "-z"]
+    try:
+        done = subprocess.run(command, cwd=base, capture_output=True)
+    except OSError:
+        return ()
+    names = done.stdout.decode("utf-8", errors="surrogateescape").split("\0")
+    # "./" means that the whole scan root is ignored, which says nothing about its files.
+    return () if "./" in names else tuple(name for name in names if name)
+
+
+def walk_code(base: pathlib.Path, skip: frozenset[str]) -> Iterable[pathlib.Path]:
+    """Every path below a folder, without entering hidden or skipped folders or
+    a virtual environment, whatever its name is."""
+    for folder, dirs, names in os.walk(base):
+        here = pathlib.Path(folder)
+        dirs[:] = sorted(
+            name
+            for name in dirs
+            if not (name.startswith(".") or name in skip)
+            and not (here / name / "pyvenv.cfg").is_file()
+        )
+        yield from (here / name for name in sorted([*dirs, *names]))
+
+
 def _iter_source_files(base: pathlib.Path) -> Iterable[pathlib.Path]:
-    for path in base.rglob("*"):
-        if not path.is_file() or path.suffix.lower() not in SOURCE_EXTS | OTHER_SOURCE:
+    ignored = set(_ignored_by_git(base))
+    for path in walk_code(base, SKIP_DIRS):
+        if path.suffix.lower() not in SOURCE_EXTS | OTHER_SOURCE or not path.is_file():
             continue
-        rel_parts = path.relative_to(base).parts
-        if any(part in SKIP_DIRS or part.startswith(".") for part in rel_parts[:-1]):
-            continue
-        if _is_test_filename(path.name):
-            continue
-        yield path
+        rel = path.relative_to(base)
+        above = {f"{folder.as_posix()}/" for folder in rel.parents}
+        if ignored.isdisjoint(above | {rel.as_posix()}) and not _is_test_filename(
+            rel.name
+        ):
+            yield path
 
 
 RULE_SKIP_DIRS = frozenset(
@@ -188,16 +236,9 @@ def find_layer_rules(root: pathlib.Path) -> tuple[str, ...]:
     """Files where the project states its own layer order, so a cycle it allows
     on purpose is read before it is reported as a defect. Each file needs two
     signals: a rule file's name and rule content."""
-    found = []
-    for folder, dirs, names in os.walk(root):
-        dirs[:] = sorted(d for d in dirs if not d.startswith(".") and d not in RULE_SKIP_DIRS)
-        for name in sorted(names):
-            path = pathlib.Path(folder) / name
-            if _states_layers(path):
-                found.append(path.relative_to(root).as_posix())
-                if len(found) >= MAX_LAYER_RULES:
-                    return tuple(found)
-    return tuple(found)
+    rules = (path for path in walk_code(root, RULE_SKIP_DIRS) if _states_layers(path))
+    found = itertools.islice(rules, MAX_LAYER_RULES)
+    return tuple(path.relative_to(root).as_posix() for path in found)
 
 
 def _rule_kind(name: str) -> tuple[str, ...]:
@@ -209,7 +250,9 @@ def _rule_kind(name: str) -> tuple[str, ...]:
         return ("importlinter", "layers")
     if lower.startswith(".dependency-cruiser"):
         return ("forbidden",)
-    is_test = _is_test_filename(lower) and pathlib.PurePosixPath(lower).suffix in SOURCE_EXTS
+    is_test = (
+        _is_test_filename(lower) and pathlib.PurePosixPath(lower).suffix in SOURCE_EXTS
+    )
     if is_test and any(word in lower for word in RULE_NAME_WORDS):
         return ("import", "layer")
     return ()
@@ -255,42 +298,49 @@ def _owners(parsed: list[tuple[SourceFile, _ImportFacts]]) -> dict[str, str]:
 
 
 def _read_imports(
-    rel: str,
-    text: str,
-    context: tuple[str, dict[str, str], ScriptResolver, str],
-) -> tuple[_ImportFacts, bool]:
-    package, index, scripts, go_module = context
+    rel: str, text: str, context: tuple[PythonNames, ScriptResolver, str]
+) -> tuple[_ImportFacts, PythonImports | None]:
+    names, scripts, go_module = context
     ext = pathlib.PurePosixPath(rel).suffix.lower()
     if ext == ".py":
-        reader = PythonImports(rel, package, index)
+        reader = PythonImports(rel, "", {}, names=names)
         reader.read(text)
-        facts = _ImportFacts(tuple(reader.targets), frozenset(reader.load_targets),
-                             frozenset(reader.files), frozenset(reader.load_files), True)
-        return facts, reader.failed
+        facts = _ImportFacts(
+            tuple(reader.targets),
+            frozenset(reader.load_targets),
+            frozenset(reader.files),
+            frozenset(reader.load_files),
+            True,
+        )
+        return facts, reader
+    files: set[str] = set()
     if ext == ".go":
-        targets, files = _go_imports(text, go_module), set()
+        targets = _go_imports(text, go_module)
     else:
         targets, files = scripts.imports(text, rel)
     # Under a go.mod, Go paths start at the module. Without one, and for
     # unresolved script paths, the module name can sit anywhere in the path.
     anchored = ext == ".go" and bool(go_module)
-    return _ImportFacts(tuple(targets), frozenset(targets), frozenset(files),
-                        frozenset(files), anchored), False
+    return _ImportFacts(
+        tuple(targets), frozenset(targets), frozenset(files), frozenset(files), anchored
+    ), None
 
 
 def _parse_file(
     base: pathlib.Path,
     path: pathlib.Path,
-    index: dict[str, str],
+    names: PythonNames,
     scripts: ScriptResolver,
     go_module: str = "",
 ) -> tuple[SourceFile, _ImportFacts]:
     data = path.read_bytes()
-    text = data.decode("utf-8", errors="replace")
+    text = data.decode(_encoding(path, data), errors="replace")
     rel = path.relative_to(base).as_posix()
-    facts, failed = _read_imports(rel, text, (base.name, index, scripts, go_module))
-    code_lines, forward_lines = _count_lines(text)
-    classes, abstracts, flag_names = _count_design_signals(text)
+    facts, reader = _read_imports(rel, text, (names, scripts, go_module))
+    tree = reader.tree if reader else None
+    code_lines, forward_lines = _count_lines(text, tree)
+    classes, abstracts = _count_classes(text)
+    flag_names = _python_flags(tree) if reader else _script_flags(text)
     source = SourceFile(
         rel_path=rel,
         module="",
@@ -304,7 +354,7 @@ def _parse_file(
         flag_funcs=len(flag_names),
         flag_func_names=tuple(flag_names),
         file_imports=tuple(sorted(facts.files - {rel})),
-        parse_error=failed,
+        parse_error=bool(reader and reader.failed),
         sha256=hashlib.sha256(data).hexdigest(),
     )
     return source, facts
@@ -319,7 +369,9 @@ def _assign(
     """Name the file's module and the modules it imports, at load time or later."""
     mod = owners[source.rel_path]
 
-    def modules(targets: Iterable[str], files: Iterable[str]) -> tuple[set[str], list[str]]:
+    def modules(
+        targets: Iterable[str], files: Iterable[str]
+    ) -> tuple[set[str], list[str]]:
         found, deep = _extract_module_imports(targets, mod, module_set, facts.anchored)
         found.update(owners.get(target, top_folder(target)) for target in files)
         found.discard(mod)
@@ -334,7 +386,9 @@ def _assign(
         deep_imports=len(deep_targets),
         deep_import_targets=tuple(deep_targets),
         late_imports=tuple(sorted(imports - loaded)),
-        late_file_imports=tuple(sorted(facts.files - facts.load_files - {source.rel_path})),
+        late_file_imports=tuple(
+            sorted(facts.files - facts.load_files - {source.rel_path})
+        ),
     )
 
 
@@ -355,20 +409,37 @@ def _extract_module_imports(
     return found, deep_targets
 
 
-def _go_module(base: pathlib.Path) -> str:
-    manifest = base / "go.mod"
-    if not manifest.is_file():
-        return ""
-    data = manifest.read_text(encoding="utf-8", errors="replace")
-    name = re.search(r'(?m)^\s*module\s+["`]?([^"\s`]+)', data)
-    return name.group(1) if name else ""
+def _encoding(path: pathlib.Path, data: bytes) -> str:
+    """Python files can declare an encoding. A byte order mark is never code."""
+    if path.suffix.lower() == ".py":
+        try:
+            declared, _ = tokenize.detect_encoding(io.BytesIO(data).readline)
+            return codecs.lookup(declared).name
+        except (SyntaxError, LookupError):
+            pass  # An unknown declared encoding is read as UTF-8 below.
+    return "utf-8-sig"
+
+
+def _go_module(root: pathlib.Path, base: pathlib.Path) -> str:
+    """The import path of the scan root, from the closest go.mod at or above it."""
+    for folder in (base, *base.parents):
+        manifest = folder / "go.mod"
+        if manifest.is_file():
+            data = manifest.read_text(encoding="utf-8", errors="replace")
+            name = re.search(r'(?m)^\s*module\s+["`]?([^"\s`]+)', data)
+            if not name:
+                return ""
+            return (
+                pathlib.PurePosixPath(name[1]) / base.relative_to(folder)
+            ).as_posix()
+        if folder == root:
+            break
+    return ""
 
 
 # Consume comments and quoted strings as units so punctuation inside them
 # cannot close an import group or introduce a fake declaration.
-_GO_TOKEN = re.compile(
-    r'//[^\n]*|/\*[\s\S]*?\*/|`[^`]*`|"(?:\\.|[^"\\])*"|\w+|[().]'
-)
+_GO_TOKEN = re.compile(r'//[^\n]*|/\*[\s\S]*?\*/|`[^`]*`|"(?:\\.|[^"\\])*"|\w+|[().]')
 
 
 def _go_group(tokens: Iterable[str]) -> list[str]:
@@ -422,16 +493,40 @@ def _match_module(
     return None, 0
 
 
-def _count_lines(text: str) -> tuple[int, int]:
-    code = 0
-    forward = 0
-    for raw in text.splitlines():
+def _forward_spans(text: str, tree: ast.Module | None) -> set[int]:
+    """Lines of statements that only pass names on, when they span several lines."""
+    if tree is not None:
+        spans = [
+            (node.lineno, node.end_lineno or node.lineno)
+            for node in tree.body
+            if isinstance(node, (ast.Import, ast.ImportFrom)) or _names_exports(node)
+        ]
+    else:
+        spans = [
+            (text.count("\n", 0, m.start()) + 1, text.count("\n", 0, m.end()) + 1)
+            for m in SCRIPT_FORWARD_RE.finditer(text)
+        ]
+    return {line for start, end in spans for line in range(start, end + 1)}
+
+
+def _names_exports(node: ast.stmt) -> bool:
+    return isinstance(node, ast.Assign) and any(
+        isinstance(target, ast.Name) and target.id == "__all__"
+        for target in node.targets
+    )
+
+
+def _count_lines(text: str, tree: ast.Module | None = None) -> tuple[int, int]:
+    code = forward = 0
+    spans = _forward_spans(text, tree)
+    for number, raw in enumerate(text.split("\n"), 1):
         line = raw.strip()
         if not line or line.startswith(("#", "//", "/*", "*")):
             continue
         code += 1
         if (
-            PY_IMPORT_RE.match(line)
+            number in spans
+            or PY_IMPORT_RE.match(line)
             or JS_IMPORT_RE.search(line)
             or FORWARD_RE.match(line)
         ):
@@ -439,64 +534,64 @@ def _count_lines(text: str) -> tuple[int, int]:
     return code, forward
 
 
-def _has_flag_smell(params: str) -> bool:
-    """Flag >=2 positional bool params or >=3 total bool params (ignore 2 kw-only options)."""
-    positional = 0
-    total = 0
-    in_kwonly = False
-    for raw in params.split(","):
-        part = raw.strip()
-        if part == "*":
-            in_kwonly = True
-            continue
-        if BOOL_FLAG_RE.search(part):
-            total += 1
-            if not in_kwonly:
-                positional += 1
+def _is_flag_smell(positional: int, total: int) -> bool:
+    """Two positional switches, or three of any kind. Two keyword options are fine."""
     return positional >= 2 or total >= 3
 
 
-def _count_design_signals(text: str) -> tuple[int, int, list[str]]:
-    classes = 0
-    abstracts = 0
-    flag_names: list[str] = []
-    for line in text.splitlines():
-        if CLASS_RE.match(line):
-            classes += 1
-            if ABSTRACT_RE.match(line):
-                abstracts += 1
-        func_match = FUNC_DEF_RE.match(line)
-        if func_match:
-            name = func_match.group(1) or func_match.group(3) or "fn"
-            params = func_match.group(2) or func_match.group(4) or ""
-            if _has_flag_smell(params):
-                flag_names.append(name)
-    return classes, abstracts, flag_names
+def _is_switch(arg: ast.arg, default: ast.expr | None) -> bool:
+    named = isinstance(arg.annotation, ast.Name) and arg.annotation.id == "bool"
+    return named or (
+        isinstance(default, ast.Constant) and isinstance(default.value, bool)
+    )
+
+
+def _python_flags(tree: ast.Module | None) -> list[str]:
+    """Functions with several boolean switches, however their parameters are laid out."""
+    found = []
+    for node in ast.walk(tree) if tree else ():
+        if not isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            continue
+        args = node.args
+        plain = [*args.posonlyargs, *args.args]
+        gaps: list[ast.expr | None] = [None] * (len(plain) - len(args.defaults))
+        positional = sum(map(_is_switch, plain, [*gaps, *args.defaults]))
+        keyword = sum(map(_is_switch, args.kwonlyargs, args.kw_defaults))
+        if _is_flag_smell(positional, positional + keyword):
+            found.append((node.lineno, node.name))
+    return [name for _, name in sorted(found)]
+
+
+def _script_flags(text: str) -> list[str]:
+    found = []
+    for match in FUNC_DEF_RE.finditer(without_noise(text)):
+        switches = sum(bool(BOOL_FLAG_RE.search(part)) for part in match[2].split(","))
+        if _is_flag_smell(switches, switches):
+            found.append(match[1] or "fn")
+    return found
+
+
+def _count_classes(text: str) -> tuple[int, int]:
+    declared = [line for line in text.splitlines() if CLASS_RE.match(line)]
+    return len(declared), sum(bool(ABSTRACT_RE.match(line)) for line in declared)
 
 
 def _find_folder_smells(
     base: pathlib.Path, paths: list[pathlib.Path]
 ) -> list[FolderSmell]:
-    counts: dict[str, int] = {}
+    counts = Counter(path.relative_to(base).parent.as_posix() for path in paths)
     smells: list[FolderSmell] = []
     seen_bags: set[str] = set()
-    seen_deep: set[str] = set()
-
-    for path in paths:
-        rel = path.relative_to(base)
-        folder = rel.parent.as_posix()
-        counts[folder] = counts.get(folder, 0) + 1
-        depth = len(rel.parts) - 1
-        if depth > 4 and folder not in seen_deep:
-            seen_deep.add(folder)
-            smells.append(FolderSmell(folder, "deep_tree", f"depth {depth} (>4)"))
-        for idx, part in enumerate(rel.parts[:-1]):
-            bag_path = "/".join(rel.parts[: idx + 1])
+    for folder in counts:
+        parts = pathlib.PurePosixPath(folder).parts
+        if len(parts) > 4:
+            smells.append(FolderSmell(folder, "deep_tree", f"depth {len(parts)} (>4)"))
+        for idx, part in enumerate(parts, 1):
+            bag_path = "/".join(parts[:idx])
             if part.lower() in GRAB_BAG_NAMES and bag_path not in seen_bags:
                 seen_bags.add(bag_path)
-                smells.append(
-                    FolderSmell(bag_path, "grab_bag", f"grab-bag folder '{part}'")
-                )
+                reason = f"grab-bag folder '{part}'"
+                smells.append(FolderSmell(bag_path, "grab_bag", reason))
 
     for folder, count in sorted(counts.items()):
         if count > 10:

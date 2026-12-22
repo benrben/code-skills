@@ -10,8 +10,10 @@ from typing import Sequence
 
 def check_locator(path: Path, key: str) -> None:
     text = path.read_text(encoding="utf-8-sig")
-    if re.fullmatch(r"L[0-9]+", key):
-        if 1 <= int(key[1:]) <= len(text.splitlines()):
+    lines = re.fullmatch(r"L([0-9]+)(?:-L([0-9]+))?", key)
+    if lines:
+        first, last = int(lines[1]), int(lines[2] or lines[1])
+        if 1 <= first <= last <= len(text.splitlines()):
             return
     elif key and re.search(r"(?<!\w)" + re.escape(key) + r"(?!\w)", text):
         return

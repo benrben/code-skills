@@ -123,11 +123,12 @@ class _BlockReader:
         self._start = 0
         self._fence = ""
         self._front_matter = has_front_matter
+        self._content = 0  # Where the text of the open list item starts.
 
     def feed(self, number: int, line: str) -> None:
         if self._skipped(number, line):
             return
-        if not self._lines and line.expandtabs(4).startswith("    "):
+        if not self._lines and self._is_code(line):
             return
         if not line.strip():
             self.flush()
@@ -135,10 +136,22 @@ class _BlockReader:
             self._table_row(number, line)
         elif _HEADING.match(line):
             self._single(number, _HEADING.sub("", line))
-        elif _LIST_ITEM.match(line):
+        elif item := _LIST_ITEM.match(line):
+            self._content = len(item.group().expandtabs(4))
             self._open(number, _LIST_ITEM.sub("", line))
         else:
             self._continue(number, _QUOTE.sub("", line))
+
+    def _is_code(self, line: str) -> bool:
+        """Indented code starts four columns past the text of its list item."""
+        if not line.strip():
+            return False
+        expanded = line.expandtabs(4)
+        indent = len(expanded) - len(expanded.lstrip())
+        if indent >= self._content + 4:
+            return True
+        self._content = min(self._content, indent)
+        return False
 
     def _skipped(self, number: int, line: str) -> bool:
         """True for front matter and fenced code, including their markers."""
@@ -334,10 +347,10 @@ def check_text(
 def read_input(name: str) -> str:
     if name == STDIN:
         return sys.stdin.read()
-    return Path(name).read_text(encoding="utf-8")
+    return Path(name).read_text(encoding="utf-8-sig")
 
 
-def parse_arguments(arguments: Sequence[str] | None) -> argparse.Namespace:
+def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         description="Flag long sentences, long paragraphs, and listed words."
     )
@@ -351,17 +364,22 @@ def parse_arguments(arguments: Sequence[str] | None) -> argparse.Namespace:
     parser.add_argument(
         "--summary", action="store_true", help="print one line of counts per file"
     )
-    return parser.parse_args(arguments)
+    return parser
 
 
 def main(arguments: Sequence[str] | None = None) -> int:
     """Print the findings; return 1 when there are any, otherwise 0."""
-    options = parse_arguments(arguments)
+    parser = build_parser()
+    options = parser.parse_args(arguments)
     limits = Limits(options.max_words, options.max_sentences, options.instruction_words)
     words = load_word_list(options.words)
     total = 0
     for name in options.files:
-        report = check_text(name, read_input(name), words, limits)
+        try:
+            text = read_input(name)
+        except (OSError, UnicodeDecodeError) as error:
+            parser.error(f"cannot read {name}: {error}")
+        report = check_text(name, text, words, limits)
         total += len(report.findings)
         for line in _report_lines(report, options.summary):
             print(line)

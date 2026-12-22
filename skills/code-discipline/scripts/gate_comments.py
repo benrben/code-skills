@@ -48,8 +48,8 @@ POINTER_LIMIT = (
 SLASH = "//"
 _HASH_FILES = (".py", ".pyi", ".rb", ".pl", ".r", ".ex", ".exs", ".gd")
 _SLASH_FILES = (
-    ".js .jsx .mjs .cjs .ts .tsx .java .kt .kts .go .rs .php .cs .c .h .cc .cpp "
-    ".cxx .hpp .swift .scala .dart .groovy .sol .zig .m .mm .vue"
+    ".js .jsx .mjs .cjs .ts .tsx .mts .cts .java .kt .kts .go .rs .php .cs .c .h .cc .cpp "
+    ".cxx .hpp .hh .hxx .swift .scala .dart .groovy .sol .zig .m .mm .vue .svelte"
 ).split()
 LINE_MARKERS: dict[str, str] = {
     **dict.fromkeys(_HASH_FILES, "#"),
@@ -193,10 +193,11 @@ def comment_runs(numbers: Iterable[int]) -> list[Run]:
 
 
 def first_code_line(lines: Sequence[str], comments: dict[int, str]) -> int:
-    """The first line that is neither blank nor a full-line comment; one past
-    the end when the file has no code."""
+    """The first line that is neither blank, a full-line comment, nor PHP's
+    opening tag; one past the end when the file has no code."""
     for number, line in enumerate(lines, start=1):
-        if line.strip() and number not in comments:
+        text = line.strip()
+        if text and text.lower() != "<?php" and number not in comments:
             return number
     return len(lines) + 1
 

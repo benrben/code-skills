@@ -156,6 +156,25 @@ class RunCommandTests(unittest.TestCase):
         self.assertEqual(runner([PYTHON, "-c", "pass"], 30).returncode, 0)
 
 
+class InheritedEnvironmentTests(unittest.TestCase):
+    def test_named_variables_are_left_out(self) -> None:
+        code = "import os; print(os.environ.get('GIT_DIR'), os.environ['KEPT'])"
+        with mock.patch.dict(os.environ, {"GIT_DIR": "/repo/.git", "KEPT": "yes"}):
+            run = quality_commands.run_command(
+                [PYTHON, "-c", code],
+                Path.cwd(),
+                30,
+                without=quality_commands.GIT_PLACE_VARIABLES,
+            )
+        self.assertEqual(run.output.split(), ["None", "yes"])
+
+    def test_a_command_that_asks_for_input_ends(self) -> None:
+        run = quality_commands.run_command(
+            [PYTHON, "-c", "import sys; print(repr(sys.stdin.read()))"], Path.cwd(), 30
+        )
+        self.assertEqual(run.output.strip(), "''")
+
+
 class PlatformTests(unittest.TestCase):
     def test_process_group_options(self) -> None:
         self.assertEqual(

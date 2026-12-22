@@ -21,6 +21,7 @@ from portable_vulnerabilities import (
     REQUIREMENT_PIN,
     REQUIREMENTS_NAME,
     classify_lockfile,
+    is_requirements_file,
 )
 
 # What a manifest without a lockfile means: the agent must add one ("fail"),
@@ -217,12 +218,52 @@ def _requirements_declares(text: str) -> bool:
     return any(_REQUIREMENT.match(line) for line in text.splitlines())
 
 
+# A name, then nothing, extras, a version, a marker, a URL, or a comment.
+_PIP_LINE = re.compile(
+    r"[A-Za-z0-9][\w.-]*\s*(?:\[[^]]*\]\s*)?(?:$|[=<>!~;@#\\(])|\w[\w+.-]*://"
+)
+
+
+def _reads_as_requirements(text: str) -> bool:
+    """For names that also suit prose, such as ``system-requirements.txt`` or
+    ``docs/requirements/login.txt``: every entry must read as a requirement."""
+    lines = [line for line in text.splitlines() if _REQUIREMENT.match(line)]
+    return bool(lines) and all(_PIP_LINE.match(line.strip()) for line in lines)
+
+
 REQUIREMENTS_RULE = ManifestRule(
     _requirements_declares,
     PYTHON_LOCKS,
     search_parents=True,
     locks_itself=requirements_pinned,
 )
+NAMED_REQUIREMENTS_RULE = dataclasses.replace(
+    REQUIREMENTS_RULE, declares=_reads_as_requirements
+)
+# pip-compile input; the pinned output is a requirements file next to it.
+PIP_COMPILE_RULE = ManifestRule(
+    _reads_as_requirements, PYTHON_LOCKS, re.compile(r".*\.txt"), search_parents=True
+)
+_PIP_COMPILE_INPUT = re.compile(
+    r"(?:.*/)?(?:[^/]*[-_.])?requirements(?:[-_.][^/]*)?\.in|(?:.*/)?requirements/[^/]+\.in"
+)
+CONDA_RULE = ManifestRule(
+    _pattern(r"^dependencies:[ \t]*\n\s*-\s"), (), when_unlocked=_cannot_inventory
+)
+
+
+def _setup_rule(install_requires: str) -> ManifestRule:
+    """setup.py and setup.cfg describe a package to publish, whose users choose
+    the versions, so a missing lockfile blocks instead of failing."""
+    return ManifestRule(
+        _pattern(install_requires),
+        PYTHON_LOCKS,
+        REQUIREMENTS_NAME,
+        search_parents=True,
+        when_unlocked=_cannot_inventory,
+    )
+
+
 DOTNET_RULE = ManifestRule(
     _pattern(r"<PackageReference\b"),
     ("packages.lock.json",),
@@ -230,13 +271,17 @@ DOTNET_RULE = ManifestRule(
 )
 GRADLE_RULE = ManifestRule(
     _pattern(
-        r"^\s*(?:implementation|api|compileOnly|runtimeOnly|testImplementation|"
-        r"testRuntimeOnly|annotationProcessor|kapt|ksp|classpath)\b\s*[(\"']"
+        # Any configuration (``debugImplementation``), then a coordinate, a
+        # version-catalog entry, or a map; never another module of the build.
+        r"^\s*(?:implementation|api|compileOnly|runtimeOnly|annotationProcessor|"
+        r"classpath|kapt\w*|ksp\w*|\w+(?:Implementation|Api|CompileOnly|RuntimeOnly|"
+        r"AnnotationProcessor))\b(?!\s*\(?\s*projects?\b)\s*(?:[(\"']|libs\.|group:)"
     ),
     (),
     re.compile(r".*gradle\.lockfile"),
     when_unlocked=_cannot_inventory,
 )
+DENO_RULE = ManifestRule(_pattern(r"[\"'](?:npm|jsr):"), ("deno.lock",))
 MANIFEST_RULES: dict[str, ManifestRule] = {
     "package.json": ManifestRule(
         _package_json_declares,
@@ -287,28 +332,81 @@ MANIFEST_RULES: dict[str, ManifestRule] = {
     ),
     "build.gradle": GRADLE_RULE,
     "build.gradle.kts": GRADLE_RULE,
+    "build.sbt": ManifestRule(
+        _pattern(r"^\s*(?:\w+\s*/\s*)*libraryDependencies\b"),
+        (),
+        when_unlocked=_cannot_inventory,
+    ),
+    "setup.py": _setup_rule(r"^[^#\n]*\binstall_requires\s*=\s*[\[(]\s*[\"']"),
+    "setup.cfg": _setup_rule(r"^install_requires[ \t]*=\s*(?:[^\s#]|#.*\n\s+\w)"),
+    "environment.yml": CONDA_RULE,
+    "environment.yaml": CONDA_RULE,
+    "Podfile": ManifestRule(_pattern(r"^\s*pod\s+[\"']"), ("Podfile.lock",)),
+    "deno.json": DENO_RULE,
+    "deno.jsonc": DENO_RULE,
 }
 
 
-def manifest_rule(name: str) -> ManifestRule | None:
-    rule = MANIFEST_RULES.get(name)
-    if rule is None and REQUIREMENTS_NAME.fullmatch(name):
+def manifest_rule(path: str) -> ManifestRule | None:
+    """The rule for a manifest, given its file name or repository path."""
+    file = PurePosixPath(path)
+    rule = MANIFEST_RULES.get(file.name)
+    if rule is not None:
+        return rule
+    if (
+        re.match(r"requirements[-_.]", file.name, re.IGNORECASE)
+        and file.suffix == ".txt"
+    ):
         return REQUIREMENTS_RULE
-    if rule is None and PurePosixPath(name).suffix in {".csproj", ".fsproj", ".vbproj"}:
-        return DOTNET_RULE
-    return rule
+    if is_requirements_file(path):
+        return NAMED_REQUIREMENTS_RULE
+    if _PIP_COMPILE_INPUT.fullmatch(path):
+        return PIP_COMPILE_RULE
+    return DOTNET_RULE if file.suffix in {".csproj", ".fsproj", ".vbproj"} else None
 
 
 # Files that pin versions without being a lockfile this gate parses.
 CHECKSUM_FILES = frozenset({"go.sum"})
 
 
-def is_dependency_file(name: str) -> bool:
+def is_dependency_file(path: str) -> bool:
     return (
-        manifest_rule(name) is not None
-        or classify_lockfile(name) is not None
-        or name in CHECKSUM_FILES
+        manifest_rule(path) is not None
+        or classify_lockfile(path) is not None
+        or PurePosixPath(path).name in CHECKSUM_FILES
     )
+
+
+_INCLUDED = re.compile(r"^\s*(?:-r|--requirement)[ \t=]*([^\s#]+)", re.MULTILINE)
+
+
+def _text_or_nothing(path: Path) -> str:
+    """File text, or "" when the file cannot be read (then it proves nothing)."""
+    try:
+        return path.read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return ""
+
+
+def _with_included_requirements(root: Path, files: Iterable[str]) -> set[str]:
+    """``files`` and every file their ``-r`` lines name, whatever it is called."""
+    found = set(files)
+    waiting = [path for path in found if is_requirements_file(path)]
+    while waiting:
+        path = root / waiting.pop()
+        for name in _INCLUDED.findall(_text_or_nothing(path)):
+            if source_files.is_file_within(path.parent / name, root):
+                included = source_files.normalize_path(path.parent / name, root)
+                if included not in found:
+                    found.add(included)
+                    waiting.append(included)
+    return found
+
+
+def dependency_role(path: str) -> str:
+    """The name that decides how to read a listed file. A file that no name rule
+    knows is in the list because a requirements file includes it."""
+    return path if is_dependency_file(path) else "requirements.txt"
 
 
 # Folders that hold sample projects for tests rather than the project's own
@@ -328,16 +426,17 @@ FIXTURE_FOLDERS = frozenset(
 def dependency_files(root: Path) -> list[str]:
     """Repository-relative manifests, lockfiles, and checksum files outside
     fixture folders."""
-    found = (
+    walked = (
         source_files.normalize_path(path, root)
         for path in source_files.walk_files(root)
     )
-    return sorted(
+    named = (
         relative
-        for relative in found
-        if is_dependency_file(PurePosixPath(relative).name)
+        for relative in walked
+        if is_dependency_file(relative)
         and not FIXTURE_FOLDERS.intersection(PurePosixPath(relative).parts[:-1])
     )
+    return sorted(_with_included_requirements(root, named))
 
 
 def _directory(relative: str) -> str:
@@ -393,9 +492,10 @@ class LockIndex:
             return True
         if rule.lock_pattern is None or not rule.lock_pattern.fullmatch(name):
             return False
-        if not REQUIREMENTS_NAME.fullmatch(name):
+        path = _join(directory, name)
+        if not name.endswith(".txt"):
             return True
-        return requirements_pinned(self.read(_join(directory, name)))
+        return is_requirements_file(path) and requirements_pinned(self.read(path))
 
     def _covers(self, lock: str, manifest: str) -> bool:
         """Whether a parent-folder lockfile includes the workspace member
@@ -412,12 +512,7 @@ class LockIndex:
         return _mentions_path(text, member.as_posix())
 
     def read(self, relative: str) -> str:
-        """File text, or "" when the file cannot be read (then it proves
-        nothing)."""
-        try:
-            return (self.root / relative).read_text(encoding="utf-8", errors="replace")
-        except OSError:
-            return ""
+        return _text_or_nothing(self.root / relative)
 
 
 def _join(directory: str, name: str) -> str:
@@ -481,7 +576,7 @@ def check_manifest(root: Path, relative: str, index: LockIndex) -> ManifestCheck
     """Raises OSError when the manifest cannot be read and ValueError when a
     JSON manifest is malformed."""
     path = root / relative
-    rule = manifest_rule(path.name)
+    rule = manifest_rule(dependency_role(relative))
     if rule is None:
         raise ValueError(f"{relative} is not a dependency manifest")
     text = path.read_text(encoding="utf-8", errors="replace")

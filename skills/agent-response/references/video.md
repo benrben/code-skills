@@ -1,7 +1,7 @@
 # Explainer video
 
 Use this mode when a transformation, moving mechanism, or timed sequence helps
-teach the concept, or when the user explicitly requests video.
+teach the concept. Use it too when the user asks for a video.
 
 “3Blue1Brown” or “3b1b” refers to Grant Sanderson's visual mathematics work.
 Translate that cue into geometric reasoning, persistent objects, consistent

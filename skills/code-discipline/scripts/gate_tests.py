@@ -157,6 +157,8 @@ PARSER_FAMILIES: tuple[tuple[Parser, ...], ...] = (
     (other_parsers.parse_ruby_xunit,),
     (other_parsers.parse_exunit,),
     (parsers.parse_mocha,),
+    (parsers.parse_deno,),
+    (parsers.parse_bun,),
     (other_parsers.parse_dart,),
     (other_parsers.parse_ctest,),
     (other_parsers.parse_meson,),
@@ -224,20 +226,46 @@ def _attribute_count(element: ElementTree.Element, name: str) -> int:
         return 0
 
 
+_JUNIT_TOTALS = {
+    "executed": ("tests",),
+    "failed": ("failures", "errors"),
+    "skipped": ("skipped", "disabled"),
+}
+
+
+def _marked_cases(suite: ElementTree.Element) -> dict[str, int]:
+    """Counts from the suite's own ``<testcase>`` elements."""
+    cases = suite.findall("testcase")
+    marks = [{child.tag for child in case} for case in cases]
+    failed = sum(1 for tags in marks if tags & {"failure", "error"})
+    skipped = sum(1 for tags in marks if tags & {"skipped", "disabled"})
+    return {"executed": len(cases), "failed": failed, "skipped": skipped}
+
+
+def _suite_counts(suite: ElementTree.Element) -> dict[str, int]:
+    """The larger of a suite's totals and its marked cases, because some
+    writers leave a total out. The totals of a suite that holds suites may
+    include theirs, so only its own cases count."""
+    marked = _marked_cases(suite)
+    if suite.tag == "testsuite" and suite.find("testsuite") is not None:
+        return marked
+    return {
+        field: max(marked[field], sum(_attribute_count(suite, name) for name in names))
+        for field, names in _JUNIT_TOTALS.items()
+    }
+
+
 def _junit_suites(path: Path) -> list[ElementTree.Element]:
-    """The innermost ``<testsuite>`` elements of one report, so nested
-    suites and ``<testsuites>`` totals are not counted twice. A file that is
-    not readable XML contributes nothing."""
+    """Every ``<testsuite>`` of one report, or a ``<testsuites>`` root that
+    holds only totals. A file that is not readable XML contributes nothing."""
     try:
         root = ElementTree.parse(path).getroot()
     except (ElementTree.ParseError, OSError):
         return []
-    leaves = [
-        suite for suite in root.iter("testsuite") if suite.find("testsuite") is None
-    ]
-    if not leaves and root.tag == "testsuites" and root.get("tests"):
+    suites = list(root.iter("testsuite"))
+    if not suites and root.tag == "testsuites" and root.get("tests"):
         return [root]
-    return leaves
+    return suites
 
 
 def read_junit_reports(paths: Iterable[Path]) -> TestExecution | None:
@@ -247,17 +275,14 @@ def read_junit_reports(paths: Iterable[Path]) -> TestExecution | None:
     suites = [suite for path in paths for suite in _junit_suites(path)]
     if not suites:
         return None
-    executed = sum(_attribute_count(suite, "tests") for suite in suites)
-    failed = sum(
-        _attribute_count(suite, "failures") + _attribute_count(suite, "errors")
-        for suite in suites
-    )
-    skipped = sum(
-        _attribute_count(suite, "skipped") + _attribute_count(suite, "disabled")
-        for suite in suites
-    )
+    counts: Counter[str] = Counter()
+    for suite in suites:
+        counts.update(_suite_counts(suite))
     return measured_execution(
-        "junit", executed=executed, failed=failed, skipped=skipped
+        "junit",
+        executed=counts["executed"],
+        failed=counts["failed"],
+        skipped=counts["skipped"],
     )
 
 

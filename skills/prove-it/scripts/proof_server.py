@@ -30,6 +30,7 @@ import changes
 import proof_actions
 import proof_review
 import proof_store
+import runner
 from proof_debug import facts, recording
 
 PAGE = Path(__file__).resolve().parents[1] / "assets" / "workspace.html"
@@ -37,6 +38,8 @@ ASSET = re.compile(r"^/assets/((?:js/)?[a-z-]+\.(js|css))$")
 ASSET_TYPES = {"js": "text/javascript", "css": "text/css"}
 LOCAL_HOSTS = ("127.0.0.1", "localhost")
 MAX_BODY = 1_000_000
+# Errors that say what is wrong with the request or the proof.
+EXPECTED = (ValueError, TypeError, KeyError, FileNotFoundError, RuntimeError)
 Json = dict[str, Any]
 
 
@@ -71,7 +74,10 @@ class Workspace:
         }
 
     def code(self, query: Json) -> Json:
-        return {"files": proof_store.code_view(self.root, self.base)}
+        return {
+            "files": proof_store.code_view(self.root, self.base),
+            "digest": proof_store.code_digest(self.root, self.spec(query)),
+        }
 
     def operations(self, query: Json) -> Json:
         return {"operations": proof_actions.operations(self.root, self.spec(query))}
@@ -140,6 +146,17 @@ def verdict_args(body: Json) -> tuple[str, str]:
     return str(body.get("status")), str(body.get("note", ""))
 
 
+def result_of(action: Callable[[], Json]) -> tuple[int, Json]:
+    """The status and data for one request. The page always gets an answer."""
+    try:
+        return 200, action()
+    except (*EXPECTED, runner.Stopped) as error:
+        return 400, {"error": str(error)}
+    except Exception as error:
+        reason = f"the workspace failed: {type(error).__name__}: {error}"
+        return 500, {"error": reason}
+
+
 def make_handler(space: Workspace) -> type[BaseHTTPRequestHandler]:
     reads: dict[str, Callable[[Json], Json]] = {
         "/api/overview": space.overview,
@@ -186,10 +203,7 @@ def make_handler(space: Workspace) -> type[BaseHTTPRequestHandler]:
             return parsed.path, values
 
         def serve(self, action: Callable[[], Json]) -> None:
-            try:
-                self.answer(200, action())
-            except (ValueError, KeyError, FileNotFoundError, RuntimeError) as error:
-                self.answer(400, {"error": str(error)})
+            self.answer(*result_of(action))
 
         def do_GET(self) -> None:
             path, values = self.query()
@@ -216,7 +230,11 @@ def make_handler(space: Workspace) -> type[BaseHTTPRequestHandler]:
 
         def shot(self, values: Json) -> None:
             feature = values.get("feature") or space.feature
-            found = proof_store.shot_path(space.root, feature, values.get("name", ""))
+            name = values.get("name", "")
+            try:
+                found = proof_store.shot_path(space.root, feature, name)
+            except ValueError:
+                found = None
             if found is None:
                 self.answer(404, {"error": "no such screenshot"})
                 return
@@ -233,10 +251,10 @@ def make_handler(space: Workspace) -> type[BaseHTTPRequestHandler]:
             if path not in writes:
                 self.answer(404, {"error": f"no action {path}"})
                 return
-            size = min(int(self.headers.get("Content-Length") or 0), MAX_BODY)
             try:
+                size = min(int(self.headers.get("Content-Length") or 0), MAX_BODY)
                 body = json.loads(self.rfile.read(size) or b"{}")
-            except json.JSONDecodeError:
+            except ValueError:
                 self.answer(400, {"error": "send a JSON body"})
                 return
             self.serve(
@@ -278,21 +296,36 @@ def check(root: Path, feature: str) -> int:
     return 0
 
 
+def bind(root: Path, args: argparse.Namespace) -> ThreadingHTTPServer:
+    """The server on its port, or a RuntimeError that says why it cannot start."""
+    changes.check_base(root, args.base)
+    space = Workspace(root, args.feature, args.base)
+    try:
+        return ThreadingHTTPServer(("127.0.0.1", args.port), make_handler(space))
+    except (OSError, OverflowError) as error:
+        reason = getattr(error, "strerror", None) or error
+        raise RuntimeError(f"port {args.port} cannot be used: {reason}") from error
+
+
+def interrupt() -> None:
+    raise KeyboardInterrupt
+
+
 def serve(root: Path, args: argparse.Namespace) -> int:
     if check(root, args.feature):
         return 1
-    space = Workspace(root, args.feature, args.base)
-    server = ThreadingHTTPServer(("127.0.0.1", args.port), make_handler(space))
-    port = server.server_address[1]
-    print(
-        f"PROOF_WORKSPACE=http://127.0.0.1:{port}/?feature={args.feature}", flush=True
-    )
     try:
-        server.serve_forever()
-    except KeyboardInterrupt:
-        print("PROOF_WORKSPACE=STOPPED")
-    finally:
-        server.server_close()
+        server = bind(root, args)
+    except RuntimeError as error:
+        print(f"PROOF_WORKSPACE=BLOCKED\n{error}")
+        return 2
+    address = f"http://127.0.0.1:{server.server_address[1]}/?feature={args.feature}"
+    with server, runner.stops_handled(interrupt):
+        try:
+            print(f"PROOF_WORKSPACE={address}", flush=True)
+            server.serve_forever()
+        except KeyboardInterrupt:
+            print("PROOF_WORKSPACE=STOPPED", flush=True)
     return 0
 
 

@@ -49,6 +49,7 @@ from quality_config import (
     VERSION,
     flat_folders,
     gate_choices,
+    unknown_sections,
 )
 from quality_model import FAST, FULL, GATE_ORDER, PARTIAL, Analysis, GateRun
 from quality_run_tests import TestRunRequest, TestRunResult, run_tests
@@ -187,7 +188,7 @@ def run_analysis(
         mode=PARTIAL if selection is not None else FAST if fast else FULL,
         gates=gates,
         version=VERSION,
-        notes=[*tools.setup_notes, *notes],
+        notes=[*tools.setup_notes, *unknown_sections(config), *notes],
     )
     analysis.baselines = updated_baselines(previous_state, analysis, changes.kind)
     return analysis
@@ -264,6 +265,11 @@ def _tests(run: _Run) -> GateOutcome:
 
 def _coverage(run: _Run) -> GateOutcome:
     tests = run.tests
+    if not gate_choices(run.config)[0]["tests"] and _suite_failed(tests.outcome):
+        summary = (
+            f"The test run failed, so it proves no coverage. {tests.outcome.summary}"
+        )
+        return GateOutcome("coverage", "Coverage", BLOCKED, summary)
     return gate_coverage.evaluate_coverage(
         run.root,
         run.scoped_source,
@@ -276,6 +282,10 @@ def _coverage(run: _Run) -> GateOutcome:
         prerequisite=tests.prerequisite,
         measures=tests.measures,
     )
+
+
+def _suite_failed(outcome: GateOutcome) -> bool:
+    return bool(outcome.measurements.get("returncode"))
 
 
 def _complexity(run: _Run) -> GateOutcome:

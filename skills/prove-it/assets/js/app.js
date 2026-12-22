@@ -14,9 +14,22 @@ function noteFailingPaths() {
 }
 
 async function loadFiles() {
-  state.files = (await api("/api/code")).files;
+  const { files, digest } = await api("/api/code");
+  Object.assign(state, { files, code: digest });
   state.testFiles = (await api("/api/tests")).files;
   noteFailingPaths();
+}
+
+// The code can change while this page is in the background: look again on return.
+async function refreshCode() {
+  if (!state.spec) return;
+  try {
+    if ((await api("/api/code")).digest === state.code) return;
+    await loadFiles();
+    render();
+  } catch (error) {
+    toast(error.message, "error");
+  }
 }
 
 // A test run from elsewhere, such as a recording: keep it and refresh the code.
@@ -103,7 +116,7 @@ function failureOf(scenario) {
 }
 
 // The center tab that shows a scenario's result, by "kind:mode" or by kind alone.
-const RESULT_TAB = { open: "preview", "request:api": "requests", "command:script": "run" };
+const RESULT_TAB = { open: "preview", "request:api": "requests", "request:full": "requests", "command:script": "run" };
 
 // Saved calls and commands (script and api modes) run as themselves; spec scenarios go through /api/scenario.
 async function fetchScenario(scenario, inputs) {
@@ -124,7 +137,7 @@ export async function runScenario(scenario, failure = null, inputs = undefined) 
   try {
     state.scenarioResult = await fetchScenario(scenario, inputs);
     if (state.scenarioResult.kind === "request") {
-      state.requestDraft = draftOf(scenario.request);
+      state.requestDraft = draftOf(state.scenarioResult.request || scenario.request);
       state.response = state.scenarioResult.answer;
     }
     state.centerTab = RESULT_TAB[state.scenarioResult.kind + ":" + state.spec.mode] || RESULT_TAB[state.scenarioResult.kind] || state.centerTab;
@@ -230,8 +243,9 @@ async function load() {
     await loadFiles();
     state.currentFile = firstFile();
     state.centerTab = defaultTab();
-    if (data.spec.mode === "api") state.operations = (await api("/api/operations")).operations;
+    if (["api", "full"].includes(data.spec.mode)) state.operations = (await api("/api/operations")).operations;
     render();
+    window.addEventListener("focus", refreshCode);
     if (data.spec.trace) pollTrace();
   } catch (error) {
     $("center-body").replaceChildren(Object.assign(document.createElement("p"), { className: "empty error", textContent: error.message }));

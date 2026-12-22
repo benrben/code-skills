@@ -1,7 +1,7 @@
 // The center: try the feature. Scenarios, the live app, before/after, the trace,
 // and a console for APIs and scripts.
 
-import { $, el, icon, api, state, scenarios, scenarioOutcome, statusIcon, nodeById, parsedJson, short, kindOf, draftOf, groupNamed, onRender, render } from "./core.js";
+import { $, el, icon, api, state, scenarios, scenarioOutcome, resultOutcome, statusIcon, nodeById, parsedJson, short, kindOf, draftOf, groupNamed, onRender, render } from "./core.js";
 import { runScenario, selectNode } from "./app.js";
 import { debugView, record, openRecording } from "./debug.js";
 
@@ -9,7 +9,7 @@ const DEBUG = ["debug", "Debug", "bug"];
 const TABS = {
   ui: [["preview", "Preview", "screen"], ["compare", "Compare", "split"], DEBUG, ["shots", "Screenshots", "image"]],
   api: [["requests", "Requests", "send"], ["trace", "Trace", "trace"], DEBUG, ["shots", "Screenshots", "image"]],
-  full: [["preview", "Preview", "screen"], ["compare", "Compare", "split"], ["trace", "Trace", "trace"], DEBUG, ["shots", "Screenshots", "image"]],
+  full: [["preview", "Preview", "screen"], ["compare", "Compare", "split"], ["requests", "Requests", "send"], ["trace", "Trace", "trace"], DEBUG, ["shots", "Screenshots", "image"]],
   script: [["run", "Run", "terminal"], DEBUG, ["shots", "Screenshots", "image"]],
 };
 
@@ -153,30 +153,40 @@ function traceView() {
     })));
 }
 
-const LINKED_TEXT = { passed: "The linked test passed", failed: "The linked test failed" };
+const LINKED_TEXT = { passed: "The linked test passed", failed: "The linked test failed", stale: "The linked test passed before the last change. Run it again." };
 
-// What happened, for each kind of scenario result: { actual: text, ok: status }.
+// What happened, for each kind of scenario result.
 const ACTUAL = {
-  request(result, linked) {
-    const answer = result.answer;
-    const fine = answer.status >= 200 && answer.status < 400;
-    return { actual: answer.error || `HTTP ${answer.status} · ${short((answer.body || "").replace(/\s+/g, " "), 120)}`, ok: fine ? linked : "failed" };
+  request({ answer }) {
+    return answer.error || `HTTP ${answer.status} · ${short((answer.body || "").replace(/\s+/g, " "), 120)}`;
   },
-  command(result) {
-    const lines = (result.run.output || "").trim().split("\n");
-    return { actual: `${result.run.outcome} · ${short(lines[lines.length - 1] || "", 120)}`, ok: result.run.outcome === "passed" ? "passed" : "failed" };
+  command({ run }) {
+    const lines = (run.output || "").trim().split("\n");
+    const code = run.exit ? ` with exit code ${run.exit}` : "";
+    return `${run.outcome}${code} · ${short(lines[lines.length - 1] || "", 120)}`;
   },
 };
 
-function linkedActual(result, linked) {
+// Why the linked test says nothing about this scenario.
+function unlinkedText(scenario) {
+  const check = scenario.check;
+  if (!check) return "Try it above; no test checks this yet";
+  const group = groupNamed(check.test);
+  return group && group.run ? `The last run of ${check.test} names no case ${check.case}` : "The linked test has not run yet";
+}
+
+// { actual: text, ok: status } for the strip under the view.
+function verdictOf(scenario, result) {
+  const linked = scenarioOutcome(scenario);
+  if (result && ACTUAL[result.kind]) return { actual: ACTUAL[result.kind](result), ok: resultOutcome(scenario, result, linked) };
   if (state.scenarioFailure) return { actual: state.scenarioFailure.message || LINKED_TEXT.failed, ok: "failed" };
-  return { actual: LINKED_TEXT[linked] || "Try it above; no test checks this yet", ok: linked };
+  return { actual: LINKED_TEXT[linked] || unlinkedText(scenario), ok: linked };
 }
 
 function verdictStrip(scenario) {
   const result = state.scenarioResult;
   if (!scenario || (!scenario.expected && !result)) return null;
-  const { actual, ok } = (ACTUAL[result && result.kind] || linkedActual)(result, scenarioOutcome(scenario));
+  const { actual, ok } = verdictOf(scenario, result);
   return el("div", { class: "verdict-strip " + ok + (scenario.expected ? "" : " single") },
     scenario.expected ? el("div", {}, el("span", { class: "label", textContent: "Expected" }), el("span", { textContent: scenario.expected })) : null,
     el("div", {}, el("span", { class: "label", textContent: scenario.expected ? "Actual" : "Result" }), statusIcon(ok, 12), el("span", { class: "mono", textContent: actual, title: actual })));

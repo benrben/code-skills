@@ -159,7 +159,7 @@ echo "Draft text." | python3 <skill-directory>/scripts/style_check.py -
 ```
 
 The check prints each finding with its line and ends with `STYLE_ITEMS=n`. It
-exits 1 when it finds anything.
+exits 1 when it finds anything, and 2 when it cannot read a file.
 
 Common commands such as “Run” and “Open”
 use a 20-word limit. The checker guesses from the opening verb. It can miss

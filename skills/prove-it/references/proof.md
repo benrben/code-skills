@@ -12,6 +12,7 @@ leave comments, and approve or ask for changes.
 - [Start and check](#start-and-check)
 - [The page](#the-page)
 - [Scenarios](#scenarios)
+- [Results that count](#results-that-count)
 - [Test output](#test-output)
 - [What each test checks](#what-each-test-checks)
 - [The debugger](#the-debugger)
@@ -32,8 +33,8 @@ feature name uses lowercase letters, digits, `.`, `_` and `-`.
 | File | Written by | Holds |
 | --- | --- | --- |
 | `proof.json` | You | What to show: the view, the addresses, the tests and saved calls |
-| `shots/` | You | Screenshots, such as `before-checkout.png` and `after-checkout.png` |
-| `runs.jsonl` | The workspace | One line for each test run: outcome, time, output |
+| `shots/` | You | Screenshots, such as `before-checkout.png`: PNG, JPEG, GIF or WebP, with any name that does not start with a dot |
+| `runs.jsonl` | The workspace | One line for each test run: outcome, exit code, time, output and an id of the code it ran on |
 | `review.json` | The workspace | The user's comments and the files they marked Viewed |
 | `verdict.json` | The workspace | The user's answer: approved or changes requested, with a note |
 | `recordings/` | The workspace | Each recorded test or command, for the debugger |
@@ -67,7 +68,10 @@ Write `.proof/<feature>/proof.json`:
   ],
   "scenarios": [
     {"name": "SAVE10 on a 2-latte cart", "open": "/checkout?code=SAVE10", "node": "route",
-     "expected": "Total 7.20", "check": {"test": "cart tests", "case": "test_save10"}}
+     "expected": "Total 7.20", "check": {"test": "cart tests", "case": "test_save10"}},
+    {"name": "An unknown code is refused", "node": "route", "status": 422,
+     "request": {"method": "POST", "path": "/api/cart/discount", "body": {"code": "NOPE"}},
+     "expected": "HTTP 422 with a reason"}
   ],
   "diagram": {
     "nodes": [
@@ -89,15 +93,15 @@ Write `.proof/<feature>/proof.json`:
 | --- | --- | --- |
 | `mode` | All | `ui`, `api`, `full` or `script` |
 | `title` | Optional | A short name for the change, like a pull request title. The header shows it |
-| `summary` | All | One sentence: what the user should see working |
+| `summary` | Optional | One sentence: what the user should see working |
 | `after_url` | `ui`, `full` | The changed app |
 | `before_url` | Optional | The app at the base commit, for a side-by-side view |
 | `api_base` | `api`, `full` | The only address the API panel may call |
 | `openapi` | Optional | An OpenAPI JSON file in the project, or a path such as `/openapi.json` on `api_base` |
 | `headers` | Optional | Headers for every API call, such as a test-account token |
 | `requests` | Optional | Saved calls: `name`, `method`, `path` (starts with `/`) and `body` |
-| `trace` | `full` | A JSON-lines file in the project that the app writes, see below |
-| `tests` | All | At least one test: `name`, `command` as a list of words, optional `timeout` in seconds and `report` |
+| `trace` | Optional, best with `full` | A JSON-lines file in the project that the app writes, see below |
+| `tests` | All | At least one test: a unique `name`, `command` as a list of words, optional `timeout` in whole seconds and `report` |
 | `commands` | `script` | Commands that run the code the way a user would, in the same shape as `tests` |
 | `scenarios` | Optional | Named cases the user can reproduce in one click, see below |
 | `diagram` | Optional | The parts of the feature and the calls between them, see below |
@@ -119,9 +123,16 @@ python3 <skill-directory>/scripts/proof_server.py --root . --list
 
 `--check` prints `PROOF_SPEC=OK`, or `PROOF_SPEC=INVALID` and each problem.
 The start command prints `PROOF_WORKSPACE=<address>` and keeps running.
-Start it in the background. It picks a free port, unless you give `--port`.
+Start it in the background, and keep its process id. It picks a free port,
+unless you give `--port`. When it cannot start, it prints
+`PROOF_WORKSPACE=BLOCKED` with the reason and exits with code 2.
+
 `--base` sets the commit the code panel compares against (default `HEAD`).
-For committed work, use the commit before the feature.
+For committed work, use the commit before the feature. In a repository with
+no commit yet, every file counts as new.
+
+To stop the workspace, press Ctrl-C or send `kill <process id>`. It stops a
+test that still runs, prints `PROOF_WORKSPACE=STOPPED` and exits with code 0.
 
 Before you hand the address to the user, open the page and check it:
 
@@ -129,10 +140,10 @@ Before you hand the address to the user, open the page and check it:
 2. Run all runs every test. The Checks tab lists each case by name, not
    one line for the whole command.
 3. Each scenario runs and its result matches `expected`.
-4. In `api` mode, each saved call returns the answer the plan expects.
+4. In `api` and `full` mode, each saved call returns the answer the plan expects.
 5. In `ui` and `full` mode, the screen loads in the frame. Some apps refuse
-   to load in a frame. The page then shows "open in a new tab", and your
-   screenshots carry the proof.
+   to load in a frame. The user can then press "Open in a new tab" above
+   the frame, and your screenshots carry the proof.
 
 Stop the workspace and any app copies you started when the user is done.
 
@@ -145,11 +156,11 @@ The page remembers the sizes and the light or dark theme.
 
 | Place | Shows |
 | --- | --- |
-| Header | The `title`, the `summary`, the branch and its base, how many checks passed and failed, and how many files changed |
+| Header | The `title`, the `summary`, the branch and its base, how many checks passed, failed or are out of date, and how many files changed |
 | Left | The feature flow: each diagram box as a card in call order, with its kind, its status and how many files and tests it has. Below it, the tree of changed files |
 | Center | The feature itself, in tabs that depend on the view. Below it, an Expected and Actual strip for the last scenario |
 | Right | Three tabs: Code (the changed file, with its diff), Checks (each test case, failures first) and Comments |
-| Footer | Review progress: open failures, files viewed, open comments. Then Comment, Request changes and Approve |
+| Footer | Review progress: open failures, old or missing results, files viewed, open comments. Then Comment, Request changes and Approve |
 
 The center tabs for each view:
 
@@ -157,8 +168,11 @@ The center tabs for each view:
 | --- | --- |
 | `ui` | Preview, Compare, Debug, Screenshots |
 | `api` | Requests, Trace, Debug, Screenshots |
-| `full` | Preview, Compare, Trace, Debug, Screenshots |
+| `full` | Preview, Compare, Requests, Trace, Debug, Screenshots |
 | `script` | Run, Debug, Screenshots |
+
+Compare needs `before_url`, Trace needs `trace`, and Screenshots needs a
+picture in `shots/`. Without it, the tab is hidden.
 
 The main path through the page is one click on a failure. Clicking a failing
 check, or a red card, selects its part and runs its scenario. The code
@@ -184,6 +198,7 @@ status of each.
 | `request` | Or a call to send to `api_base`: `method`, `path` and `body` |
 | `command` | Or a command to run, as a list of words |
 | `expected` | Optional: what the user should see. The strip shows it beside the actual result |
+| `status` | Optional: the HTTP status or the exit code that is right, such as `422` for a refusal |
 | `node` | Optional: the diagram box the case belongs to |
 | `check` | Optional: `test` names one of `tests`, and `case` one test case in it. The case's last result is the scenario's status |
 | `inputs` | Optional: values the user can change, as `{"name": default}`. Write `{name}` where each one goes |
@@ -191,12 +206,23 @@ status of each.
 A scenario takes one of `open`, `request` and `command`. Add one for each
 case in the plan. Add one for each failure you fixed, so the user can watch
 it work. With `check`, a click on that test's failure runs the scenario.
+A case that only a test covers needs just a `name` and a `check`.
+
+Give `status` when the right answer is a refusal. The strip then shows a
+pass for that exact number and a failure for any other. Without it, a 4xx
+answer or a failed command never shows as a pass. No answer, a 5xx answer
+and a timeout always count as a failure, unless `status` names that number.
+
+`case` is a test's name, its class or its full id. For a test with many
+inputs, `test_code` covers all of them and `test_code[2]` covers one. When
+the last run names no such case, the scenario shows no result.
 
 With `inputs`, the user tries the case with their own values. The page shows
 a box for each input under the scenario list. The workspace puts the value
 where `{name}` stands in the `open` path, the request's `path` and `body`, or
 the command's words. In a body, a string that is only `"{qty}"` becomes a
-number when the default is a number:
+number when the default is a number. In a path, the value is URL-encoded, so
+`a&b` stays one value. `--check` reports a `{name}` that `inputs` leaves out:
 
 ```json
 {"name": "Apply a code", "request": {"method": "POST", "path": "/api/total",
@@ -206,6 +232,20 @@ number when the default is a number:
 
 A value fills whole words of a command and never goes through a shell. Do
 not put `{name}` inside a `sh -c` string, where a value could run as code.
+
+## Results that count
+
+A pass proves something only for the code it ran on. Each run saves an id of
+the code: every tracked and new file, without the proof records. Files that
+git ignores do not count, and neither do the `report` and `trace` files.
+
+When the code changes, earlier passes turn amber. The page says "passed
+before the last change", and no longer says "All checks pass". Run the tests
+again to make them count. A failure stays a failure until a new run passes.
+
+Values and lines from a recording follow the same rule. After a change, the
+page hides them until you record again. If a test writes a new file into the
+project, add that file to `.gitignore`. Otherwise its own result looks old.
 
 ## Test output
 
@@ -222,16 +262,19 @@ the test command. It knows these outputs:
 Jest, Vitest, Playwright, Go, Java and most other tools can write JUnit XML.
 The workspace reads `report` only when the run wrote it, so an old file does
 not show up as a new result. When it cannot read any names, the whole command
-shows as one check.
+shows as one check. When two cases have one name, the page shows the longer
+id of each, with its class or file.
 
 ## What each test checks
 
 The Checks tab shows each test case with a sentence about what it checks.
-The sentence is the test's docstring, or else its first comment. Open a case
-to see each check in it, such as each `assertEqual` line. After a recording,
-each check shows the values it compared. The case also says how many changed
-lines the test ran. Give
-each test a docstring or a first comment that says what it proves.
+The sentence is the test's docstring, or else its first comment, so give
+each test one that says what it proves.
+
+Open a case to see each check in it, such as each `assertEqual` line. After a recording,
+each check shows the values it compared, such as `got 7.20, 7.20`. A plain
+`assert` in Python shows no values: the recorder sees only checks that are
+calls. The case also says how many changed lines the test ran.
 
 The workspace reads the changed test files. It reads Python tests
 (`unittest` and `pytest`) from their code. It reads JavaScript tests from
@@ -275,6 +318,8 @@ test case marks only that test's lines.
 
 It records only the changed `.py`, `.js`, `.mjs` and `.cjs` files, and keeps
 the first 4,000 steps of each process. Tests run slower while recorded.
+A coverage tool takes over the Python recorder. When a recording is empty,
+try the test without it, such as without `pytest --cov`.
 
 ## The UI view
 
@@ -298,15 +343,19 @@ at the moments the plan names, such as the cart before and after the code.
 
 ## The API view
 
-The Requests tab is a small API client. The user picks a saved call (marked ★)
-or an operation from the OpenAPI document, edits the body and sends it. The
-answer shows its status, time and body. With "run the tests after each call"
-on, the tests run after every call.
+The Requests tab is a small API client. The user picks a saved call (marked
+with a check) or an operation from the OpenAPI document, edits the body and
+sends it. The answer shows its status, time and body. The workspace follows
+a redirect only on the same host. For any other host, it shows the address
+the app redirects to and does not call it.
 
 FastAPI serves `/openapi.json` by default. For other frameworks, point
 `openapi` at a JSON file in the project. YAML is not read.
 
 ## The full-stack view
+
+The Requests tab works as in the API view, so the user can call the API
+beside the screen.
 
 The Trace tab shows each step of one user action as it happens: the screen,
 the API, the database. Selecting a part shows only its steps.
@@ -334,10 +383,8 @@ writes it. Ask the user before you add the hook, because it changes the app.
 ## The script view
 
 Use it for a change with no screen and no API. Examples are a command-line
-tool, a script and a library. The left side has a button for each entry in
-`commands` in the Run tab. Each one runs from the project root and shows its
-full output. Lines in changed code that the output names turn red, as with
-tests.
+tool, a script and a library. The Run tab has a button for each entry in
+`commands`. Each one runs from the project root and shows its full output.
 
 ```json
 {
@@ -375,7 +422,8 @@ Each box shows what the workspace knows about it:
 | Look | Meaning |
 | --- | --- |
 | ✕ red | One of its test cases last failed, a failing test names one of its files, or its last trace step failed |
-| ✓ green | All of its tests last passed, or its last trace step passed |
+| ✓ green | All of its tests passed on the code as it is, or its last trace step passed |
+| ↻ amber | All of its tests passed, but the code has changed since |
 | ○ gray | Not exercised: nothing has checked it yet |
 
 Clicking a card opens its code, filters the Checks and the Trace to it, and
@@ -393,10 +441,11 @@ The user reviews the proof as they would a pull request.
 - **Viewed.** Each file has a Viewed box. If the file changes after that,
   the box clears, so the user sees what is new.
 - **Comments.** A comment can sit on the whole change, a code line, a part,
-  a test case, a scenario or a screenshot. The Comments tab lists them, and
+  a test case or a screenshot. The Comments tab lists them, and
   each can be resolved.
 - **Approve or Request changes.** The footer buttons save the answer and an
-  optional note in `verdict.json`. Approve asks again while checks fail.
+  optional note in `verdict.json`. Approve warns when a check
+  fails, a result is older than the code, or a test never ran.
 
 When the user requests changes, read `review.json` and `verdict.json`. Fix
 each open comment, run the tests again, and resolve nothing yourself: the
@@ -410,7 +459,8 @@ user resolves their own comments.
   receives it. Every action that runs, calls or saves needs the key, so
   another website in the browser cannot trigger them.
 - It runs only the commands in `proof.json`, and calls only `api_base`.
-  The page cannot choose a command or a host.
+  The page cannot choose a command or a host. Your `headers` never go to
+  another host, not even after a redirect.
 - Never point `api_base`, `after_url` or the saved calls at production.
   Never prove an action that cannot be undone, such as sending email,
   charging money or deleting data, on real accounts. Use a test account,

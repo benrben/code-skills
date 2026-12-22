@@ -8,11 +8,15 @@ from pathlib import PurePosixPath
 from arch_scan import GRAB_BAG_NAMES, SOURCE_EXTS, ScanResult, SourceFile
 
 MAX_GRAPH_NODES = 9
+# Nodes of the map that are no module of the project.
+INVENTED = {"_other": "other/", "_core": "new core/"}
 
 
 def shown(module: str) -> str:
     """A folder module reads ``name/``; a top-level file that is its own module reads as the file."""
-    return module if PurePosixPath(module).suffix.lower() in SOURCE_EXTS else f"{module}/"
+    return (
+        module if PurePosixPath(module).suffix.lower() in SOURCE_EXTS else f"{module}/"
+    )
 
 
 def degrees(edges: list[tuple[str, str]]) -> tuple[dict[str, int], dict[str, int]]:
@@ -140,11 +144,12 @@ def layout_proposed(
 ) -> dict[str, object]:
     kept_all = tuple(m for m in scan.modules if m not in wrappers and m not in bags)
     shown, base_edges, hidden_n, hidden_f = _summarize_modules(
-        scan, kept_all, edges, cycle_nodes
+        scan, kept_all, _past_wrappers(edges, wrappers), cycle_nodes
     )
-    clean_edges = _clean_proposed_edges(list(shown), base_edges, cycle_nodes)
-    cols = _proposed_columns(list(shown), clean_edges, bool(cycle_nodes))
-    nodes = _place_proposed_nodes(scan, cols)
+    core = "_core" if "core" in scan.modules else "core"
+    clean_edges = _clean_proposed_edges(list(shown), base_edges, cycle_nodes, core)
+    cols = _proposed_columns(list(shown), clean_edges, core if cycle_nodes else "")
+    nodes = _place_proposed_nodes(scan, cols, core)
     if hidden_n:
         _append_grouped_node(cols, 1, 248, 48, nodes, f"+{hidden_n} slices", hidden_f)
     lanes = [
@@ -161,6 +166,22 @@ def layout_proposed(
     }
 
 
+def _past_wrappers(
+    edges: list[tuple[str, str]], wrappers: set[str]
+) -> list[tuple[str, str]]:
+    """Callers of a removed wrapper import its target instead."""
+    target = {src: dst for src, dst in edges if src in wrappers}
+    result = set()
+    for src, dst in edges:
+        seen = {src}
+        while dst in target and dst not in seen:
+            seen.add(dst)
+            dst = target[dst]
+        if src not in wrappers and src != dst:
+            result.add((src, dst))
+    return sorted(result)
+
+
 def build_reuse_items(
     scan: ScanResult,
     bags: set[str],
@@ -175,7 +196,9 @@ def build_reuse_items(
     for bag in sorted(bags)[:1]:
         items.append({"name": f"{bag}/ helpers", "x": 0.25, "y": 0.74, "quad": "aha"})
     for wrap in sorted(wrappers)[:1]:
-        items.append({"name": f"{shown(wrap)} layer", "x": 0.26, "y": 0.28, "quad": "crp"})
+        items.append(
+            {"name": f"{shown(wrap)} layer", "x": 0.26, "y": 0.28, "quad": "crp"}
+        )
     if not items and scan.modules:
         items.append({"name": scan.modules[0], "x": 0.74, "y": 0.26, "quad": "rule3"})
     return items
@@ -271,7 +294,7 @@ def _make_node(
 ) -> dict[str, object]:
     return {
         "id": mod,
-        "name": "other/" if mod == "_other" else shown(mod),
+        "name": INVENTED.get(mod) or shown(mod),
         "role": role,
         "files": files,
         "status": status,
@@ -330,7 +353,7 @@ def _node_role(mod: str, status: str, col_idx: int) -> str:
 
 
 def _clean_proposed_edges(
-    kept: list[str], edges: list[tuple[str, str]], cycle_nodes: set[str]
+    kept: list[str], edges: list[tuple[str, str]], cycle_nodes: set[str], core: str
 ) -> list[tuple[str, str]]:
     kept_set = set(kept)
     clean = [
@@ -342,12 +365,12 @@ def _clean_proposed_edges(
     ]
     for mod in sorted(cycle_nodes):
         if mod in kept_set:
-            clean.append((mod, "core"))
+            clean.append((mod, core))
     return sorted(set(clean))
 
 
 def _proposed_columns(
-    kept: list[str], clean_edges: list[tuple[str, str]], has_core: bool
+    kept: list[str], clean_edges: list[tuple[str, str]], core: str
 ) -> list[list[str]]:
     in_deg, out_deg = degrees(clean_edges)
     cols: list[list[str]] = [[], [], []]
@@ -358,20 +381,20 @@ def _proposed_columns(
             cols[2].append(mod)
         else:
             cols[1].append(mod)
-    if has_core:
-        cols[2].append("core")
+    if core:
+        cols[2].append(core)
     return cols
 
 
 def _place_proposed_nodes(
-    scan: ScanResult, cols: list[list[str]]
+    scan: ScanResult, cols: list[list[str]], core: str
 ) -> list[dict[str, object]]:
     x_positions = [40, 248, 465]
     roles = ("Shell", "Feature Slice", "Pure Core / IO")
     nodes: list[dict[str, object]] = []
     for col_idx, mods in enumerate(cols):
         for row_idx, mod in enumerate(mods):
-            files = 2 if mod == "core" else file_count(scan, mod)
+            files = 2 if mod == core else file_count(scan, mod)
             nodes.append(
                 _make_node(
                     mod,

@@ -10,21 +10,26 @@ import sys
 from collections.abc import Sequence
 
 from arch_graph import build_report_data
-from arch_report import render_html_report
+from arch_report import add_verdicts, render_html_report
 from arch_scan import scan_repository
 
 
 def main(argv: Sequence[str] | None = None) -> int:
-    args = _parse_args(argv)
+    parser = _build_parser()
+    args = parser.parse_args(argv)
     root = pathlib.Path(args.root).resolve()
-    scan = scan_repository(root, src_subdir=args.src)
-    report = build_report_data(root, scan, use_git=not args.no_git)
+    try:
+        scan = scan_repository(root, src_subdir=args.src)
+        report = build_report_data(root, scan, use_git=not args.no_git)
+        add_verdicts(report, "rejected", args.reject)
+        add_verdicts(report, "note", args.note)
+    except ValueError as error:
+        parser.error(str(error))
 
-    available = {item["id"] for item in report["cuts"]}
-    for requested in args.check_cut:
-        if report["status"] != "OK" or requested not in available:
-            print("STALE_OR_INCOMPLETE: obtain a new review before acting.", file=sys.stderr)
-            return 1
+    problems = _check_cuts(report, args.check_cut)
+    if problems:
+        print("\n".join(problems), file=sys.stderr)
+        return 1
     if args.json:
         json_path = pathlib.Path(args.json)
         json_path.parent.mkdir(parents=True, exist_ok=True)
@@ -39,7 +44,42 @@ def main(argv: Sequence[str] | None = None) -> int:
     return 2 if report["status"] == "UNSUPPORTED" else 0
 
 
-def _parse_args(argv: Sequence[str] | None) -> argparse.Namespace:
+def _check_cuts(report: dict[str, object], requested: list[str]) -> list[str]:
+    """Why a reviewed cut cannot go ahead: it is gone, or the scan has gaps."""
+    cuts = report["cuts"]
+    assert isinstance(cuts, list)
+    available = {cut["id"] for cut in cuts}
+    problems = [
+        f"STALE: {item} is not in this scan. The code or the scan options changed "
+        "since the review. Repeat the review's --src and --no-git options. If it is "
+        "still missing, find the cut by its title in a new report and review it again."
+        for item in requested
+        if item not in available
+    ]
+    if requested and report["status"] != "OK":
+        problems.append(
+            f"INCOMPLETE: {report['scope']}. An ID cannot prove a cut while files or "
+            "imports are missing. Check these by hand before you act: "
+            + (_omissions(report) or "no usable source files")
+        )
+    return problems
+
+
+def _omissions(report: dict[str, object], limit: int = 5) -> str:
+    coverage = report["coverage"]
+    assert isinstance(coverage, dict)
+    gaps = [
+        *(f"{path} (cannot be parsed)" for path in coverage["parseErrors"]),
+        *(f"{item} (not found)" for item in coverage["unresolved"]),
+        *(f"{n} {ext} files" for ext, n in coverage["unsupported"].items()),
+    ]
+    more = (
+        f"; {len(gaps) - limit} more in the --json report" if len(gaps) > limit else ""
+    )
+    return "; ".join(gaps[:limit]) + more
+
+
+def _build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="arch_analyze",
         description="Analyze module architecture and render the HTML report.",
@@ -55,9 +95,24 @@ def _parse_args(argv: Sequence[str] | None) -> argparse.Namespace:
     parser.add_argument(
         "--no-git", action="store_true", help="Skip git log change-coupling analysis."
     )
-    parser.add_argument("--check-cut", action="append", default=[],
-                        help="Require this reviewed ID to survive a fresh complete scan. Repeat per ID.")
-    return parser.parse_args(argv)
+    repeated = (
+        (
+            "--check-cut",
+            "ID",
+            "Require this reviewed ID to survive a fresh complete scan.",
+        ),
+        ("--reject", "ID=REASON", "Show this cut as rejected, with the reason."),
+        ("--note", "ID=TEXT", "Show a finding from your review on this cut."),
+    )
+    for flag, shape, help_text in repeated:
+        parser.add_argument(
+            flag,
+            action="append",
+            default=[],
+            metavar=shape,
+            help=f"{help_text} Repeat per ID.",
+        )
+    return parser
 
 
 def _print_summary(report: dict[str, object], html_path: str) -> None:
@@ -87,6 +142,9 @@ def _print_summary(report: dict[str, object], html_path: str) -> None:
             f"Layer rules: {', '.join(rules)} (the project's own layer checks: "
             "read them before you call a cycle a defect)"
         )
+    rejected = sum("rejected" in cut for cut in cuts)
+    if rejected:
+        print(f"Rejected in review: {rejected}")
     print(f"ARCH_CUTS={len(cuts)}")
     if html_path:
         print(f"HTML report: {html_path}")

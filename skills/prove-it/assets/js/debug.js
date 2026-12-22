@@ -1,7 +1,7 @@
 // The debugger: record a test, then play it back like a debugger, forward and
 // back, with the values at each step, the call stack, breakpoints and the checks.
 
-import { el, icon, api, state, groups, statusIcon, short, human, toast, render, fileByPath } from "./core.js";
+import { el, icon, api, state, groups, statusIcon, short, human, toast, render, fileByPath, bareName } from "./core.js";
 import { sameTest } from "./explain.js";
 import { afterRun } from "./app.js";
 
@@ -44,7 +44,7 @@ function keepSummary(recording) {
 
 // The first step worth seeing: the error or failed check of the focused test, else where it starts.
 function firstStop(recording, focus) {
-  const test = focus ? recording.tests.find((t) => t.id === focus || t.name === focus || sameTest(t.id, { id: focus, name: focus.split(".").pop() })) : null;
+  const test = focus ? recording.tests.find((t) => t.id === focus || t.name === focus || sameTest(t.id, { id: focus, name: bareName(focus).split(".").pop() })) : null;
   const inTest = (index) => !test || (index >= test.start && index < (test.end ?? recording.steps.length));
   const error = recording.steps.findIndex((step, i) => step.event === "exception" && inTest(i));
   if (error >= 0) return error;
@@ -220,6 +220,7 @@ function recordBar() {
   return el("div", { class: "debug-bar" },
     recording ? [statusIcon(recording.outcome, 13), el("strong", { textContent: recording.focus ? human(recording.focus.split(".").pop()) : recording.title }),
       el("span", { class: "muted small", textContent: `${recording.steps.length} steps · ${recording.at.replace("T", " ")}` + (recording.truncated ? " · cut short" : "") })] : el("strong", { textContent: "Debugger" }),
+    recording && recording.code !== state.code ? el("span", { class: "stale-text small", title: "The code changed after this recording. Record it again.", textContent: "older code" }) : null,
     el("span", { class: "grow" }),
     state.recordingBusy ? el("span", { class: "muted small" }, el("span", { class: "spinner" }), ` Recording ${state.recordingBusy}… tests run slower while recorded`) : null,
     recordingPicker(),

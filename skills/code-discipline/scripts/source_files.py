@@ -2,7 +2,8 @@
 
 Globs are anchored at the repository root. ``**/`` matches zero or more
 directories, ``**`` matches anything, ``*`` and ``?`` never cross a ``/``.
-Matching ignores case so ``Tests/`` and ``tests/`` behave the same.
+Matching ignores case so ``Tests/`` and ``tests/`` behave the same, except in a
+standard test pattern that names a capital, such as ``*Test.java``.
 """
 
 from __future__ import annotations
@@ -13,7 +14,7 @@ import re
 import shutil
 import subprocess
 from collections.abc import Iterable, Sequence
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from typing import Any, Protocol
 
 SOURCE_EXTENSIONS = frozenset(
@@ -26,6 +27,8 @@ SOURCE_EXTENSIONS = frozenset(
         ".cjs",
         ".ts",
         ".tsx",
+        ".mts",
+        ".cts",
         ".java",
         ".kt",
         ".kts",
@@ -40,6 +43,8 @@ SOURCE_EXTENSIONS = frozenset(
         ".cpp",
         ".cxx",
         ".hpp",
+        ".hh",
+        ".hxx",
         ".swift",
         ".scala",
         ".lua",
@@ -57,6 +62,7 @@ SOURCE_EXTENSIONS = frozenset(
         ".pl",
         ".r",
         ".vue",
+        ".svelte",
     }
 )
 
@@ -69,6 +75,8 @@ EXTENSION_LANGUAGES = {
     ".cjs": "JavaScript",
     ".ts": "TypeScript",
     ".tsx": "TypeScript",
+    ".mts": "TypeScript",
+    ".cts": "TypeScript",
     ".java": "Java",
     ".kt": "Kotlin",
     ".kts": "Kotlin",
@@ -83,6 +91,8 @@ EXTENSION_LANGUAGES = {
     ".cpp": "C++",
     ".cxx": "C++",
     ".hpp": "C++",
+    ".hh": "C++",
+    ".hxx": "C++",
     ".swift": "Swift",
     ".scala": "Scala",
     ".lua": "Lua",
@@ -100,7 +110,11 @@ EXTENSION_LANGUAGES = {
     ".pl": "Perl",
     ".r": "R",
     ".vue": "Vue",
+    ".svelte": "Svelte",
 }
+
+# Extensions the analysis tools do not know, and the one they read the same way.
+_READ_AS = {".mts": ".ts", ".cts": ".ts", ".hxx": ".hpp", ".svelte": ".vue"}
 
 # Third-party code, tool caches, and generated build output. ``bin`` is not
 # here: committed scripts in ``bin/`` are production code.
@@ -139,6 +153,21 @@ DEFAULT_EXCLUDED_DIRS = frozenset(
     }
 )
 
+# Folders of ``DEFAULT_EXCLUDED_DIRS`` that a project may also use for its own
+# source, such as ``src/build/`` or ``app/coverage/``.
+OUTPUT_DIRS = frozenset({"build", "coverage", "dist", "obj", "out", "target"})
+_MANIFESTS = (
+    "package.json",
+    "Cargo.toml",
+    "pom.xml",
+    "build.gradle",
+    "build.gradle.kts",
+    "pyproject.toml",
+)
+_BUNDLE_SUFFIXES = frozenset(
+    {".js", ".jsx", ".mjs", ".cjs", ".ts", ".tsx", ".mts", ".cts"}
+)
+
 # Gate output that is never source text.
 GENERATED_DIRS = frozenset({".quality"})
 
@@ -163,6 +192,21 @@ DEFAULT_TEST_PATTERNS = (
     "**/*Tests.kt",
     "**/*Tests.cs",
     "**/*Tests.swift",
+    "**/*Test.cs",
+    "**/*Test.php",
+    "**/*Test.swift",
+    "**/*Test.scala",
+    "**/*Spec.scala",
+    "**/*Spec.groovy",
+    "**/*.*Tests/**",
+    "**/*Tests/**/*.swift",
+    "**/*Test/java/**",
+    "**/*Test/kotlin/**",
+    "**/tests.py",
+)
+# ``*Test.cs`` must not match ``Latest.cs``, nor ``*Tests/`` match ``contests/``.
+_CASED_TEST_PATTERNS = frozenset(
+    pattern for pattern in DEFAULT_TEST_PATTERNS if pattern != pattern.lower()
 )
 
 TOOLING_FILE_PATTERNS = (
@@ -205,7 +249,8 @@ def _glob_regex(pattern: str) -> re.Pattern[str]:
         else:
             parts.append(re.escape(pattern[index]))
             index += 1
-    return re.compile("".join(parts), re.IGNORECASE)
+    flags = 0 if pattern in _CASED_TEST_PATTERNS else re.IGNORECASE
+    return re.compile("".join(parts), flags)
 
 
 def glob_matches(relative: str, pattern: str) -> bool:
@@ -226,6 +271,13 @@ def first_match(relative: str, patterns: Sequence[str]) -> str | None:
 
 def is_test_path(relative: str) -> bool:
     return matches_any(relative, DEFAULT_TEST_PATTERNS)
+
+
+def tool_name(relative: str) -> str:
+    """The name under which lizard and Pygments recognise the file's language."""
+    path = PurePosixPath(relative)
+    suffix = _READ_AS.get(path.suffix.lower())
+    return relative if suffix is None else path.with_suffix(suffix).as_posix()
 
 
 def is_tooling_path(relative: str) -> bool:
@@ -259,30 +311,78 @@ def _excluded(relative_parts: Sequence[str]) -> bool:
 def walk_files(root: Path) -> Iterable[Path]:
     """Every repository file: Git's tracked and untracked non-ignored files,
     or a directory walk outside Git. Third-party and generated folders are
-    skipped."""
+    skipped, but not the project's own tracked source in a folder that only
+    has the name of a build folder."""
     listed = git_listed_files(root)
-    if listed is not None:
-        for relative in listed:
-            path = root / relative
-            if not _excluded(relative.parts) and is_file_within(path, root):
-                yield path
+    if listed is None:
+        yield from _walked_files(root)
         return
-    yield from _walked_files(root)
+    own_source = _tracked_source_in_output_folders(root, listed)
+    for relative in listed:
+        path = root / relative
+        if _excluded(relative.parts) and relative.as_posix() not in own_source:
+            continue
+        if is_file_within(path, root):
+            yield path
+
+
+def _tracked_source_in_output_folders(root: Path, listed: list[Path]) -> set[str]:
+    if not any(OUTPUT_DIRS.intersection(path.parts[:-1]) for path in listed):
+        return set()
+    tracked = set(git_ls_files(root, "--cached") or ())
+    return {name for name in tracked if _is_own_source(name, tracked)}
+
+
+def _is_own_source(relative: str, tracked: set[str]) -> bool:
+    """A build tool writes next to the project's manifest, or at the root. What
+    it writes there (bundles, and all of ``obj/`` and ``target/``) is output even
+    when it is committed; everything else that Git tracks is source."""
+    *folders, _name = relative.split("/")
+    outputs = [index for index, name in enumerate(folders) if name in OUTPUT_DIRS]
+    others = DEFAULT_EXCLUDED_DIRS - OUTPUT_DIRS | GENERATED_DIRS
+    if not outputs or others.intersection(folders):
+        return False
+    first = outputs[0]
+    parent = "/".join(folders[:first])
+    if first and not any(f"{parent}/{name}" in tracked for name in _MANIFESTS):
+        return True
+    bundle = Path(relative).suffix.lower() in _BUNDLE_SUFFIXES
+    return not bundle and folders[first] not in ("obj", "target")
 
 
 def git_listed_files(root: Path) -> list[Path] | None:
     """Tracked and untracked non-ignored files, or None outside a Git checkout."""
-    if not (root / ".git").exists() or not shutil.which("git"):
+    listed = git_ls_files(root, "-co", "--exclude-standard")
+    return None if listed is None else [Path(name) for name in listed]
+
+
+def git_ls_files(root: Path, *options: str) -> list[str] | None:
+    """File names from ``git ls-files``, or None when Git cannot list ``root``.
+
+    ``root`` may be a package inside a larger repository. A folder that the
+    larger repository ignores has nothing to list, so it counts as outside Git."""
+    if not shutil.which("git"):
         return None
     listed = subprocess.run(
-        ["git", "-C", str(root), "ls-files", "-co", "--exclude-standard", "-z"],
+        ["git", "-C", str(root), "ls-files", *options, "-z"],
         stdout=subprocess.PIPE,
         stderr=subprocess.DEVNULL,
         check=False,
     )
-    if listed.returncode != 0:
+    if listed.returncode != 0 or _ignored_by_outer_repository(root):
         return None
-    return [Path(os.fsdecode(raw)) for raw in listed.stdout.split(b"\0") if raw]
+    return [os.fsdecode(raw) for raw in listed.stdout.split(b"\0") if raw]
+
+
+def _ignored_by_outer_repository(root: Path) -> bool:
+    if (root / ".git").exists():
+        return False
+    ignored = subprocess.run(
+        ["git", "-C", str(root), "check-ignore", "-q", "."],
+        stderr=subprocess.DEVNULL,
+        check=False,
+    )
+    return ignored.returncode == 0
 
 
 def _walked_files(root: Path) -> Iterable[Path]:

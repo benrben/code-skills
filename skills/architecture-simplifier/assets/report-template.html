@@ -441,6 +441,9 @@ svg.arch-svg { width: 100%; height: auto; display: block; }
   align-items: center;
   gap: 9px;
 }
+.cut-card.rejected { opacity: 0.72; border-style: dashed; }
+.cut-card.rejected .cut-title { text-decoration: line-through; cursor: default; }
+.cut-card.rejected .score-gain { color: var(--muted); background: var(--surface-alt); }
 .cut-check { width: 18px; height: 18px; accent-color: var(--accent); cursor: pointer; flex: none; }
 .action-pill {
   font-size: 11px;
@@ -924,6 +927,12 @@ svg.arch-svg { width: 100%; height: auto; display: block; }
   });
   $("print-btn").addEventListener("click", () => print());
 
+  // A module that is not drawn on its own belongs to the "other" box.
+  const onMap = (graph, ids) => {
+    const drawn = new Set(graph.nodes.map((n) => n.id));
+    return new Set(ids.map((id) => (drawn.has(id) ? id : "_other")).filter((id) => drawn.has(id)));
+  };
+
   function projected() {
     const picked = data.cuts.filter((c) => c.selected);
     const m = {
@@ -934,7 +943,7 @@ svg.arch-svg { width: 100%; height: auto; display: block; }
     };
     const all = picked.length > 0 && picked.length === data.cuts.length;
     const graph = all ? data.graphs.proposed : data.graphs.current;
-    const focus = !all && picked.length ? new Set(picked.flatMap(c => c.nodes)) : null;
+    const focus = !all && picked.length ? onMap(graph, picked.flatMap((c) => c.nodes)) : null;
     const label = all ? "Concept sketch · verify by rescanning" : focus ? "Current map · affected modules" : "Current map";
     return { picked, graph, focus, label, m };
   }
@@ -993,7 +1002,7 @@ svg.arch-svg { width: 100%; height: auto; display: block; }
     const inc = dep.filter((e) => e.to === id).map((e) => e.from);
     const out = dep.filter((e) => e.from === id).map((e) => e.to);
     const git = graph.edges.filter((e) => e.kind === "git" && (e.from === id || e.to === id))
-      .map((e) => (e.from === id ? e.to : e.from));
+      .map((e) => ({ id: e.from === id ? e.to : e.from, label: e.label }));
     const inst = inc.length + out.length === 0 ? 0 : out.length / (inc.length + out.length);
     return { inc, out, git, inst };
   }
@@ -1054,10 +1063,11 @@ svg.arch-svg { width: 100%; height: auto; display: block; }
     const nodes = graph.nodes.map((n) => {
       const sel = activeSet && activeSet.has(n.id);
       const dim = activeSet && !neighbors.has(n.id);
+      const name = fitted(n.name, W - 48, 7.4);
       return `
         <g class="node-g st-${n.status} ${sel ? "selected" : ""} ${dim ? "dimmed" : ""}" data-id="${esc(n.id)}" ${interactive ? 'tabindex="0" role="button"' : ""}>
           <rect class="node-rect" x="${n.x}" y="${n.y}" width="${W}" height="${H}" />
-          <text class="node-name" x="${n.x + 10}" y="${n.y + 22}">${esc(n.name)}</text>
+          <title>${esc(n.name)}</title><text class="node-name" x="${n.x + 10}" y="${n.y + 22}"${name.squeeze}>${name.text}</text>
           <text class="node-sub" x="${n.x + 10}" y="${n.y + 40}">${esc(n.role)}</text>
           <rect class="node-badge-bg" x="${n.x + W - 34}" y="${n.y + 9}" width="26" height="16" />
           <text class="node-badge-txt" x="${n.x + W - 21}" y="${n.y + 20}" text-anchor="middle">${n.files}f</text>
@@ -1105,7 +1115,7 @@ svg.arch-svg { width: 100%; height: auto; display: block; }
         <span>Imports</span>
         <div class="chips">${s.out.length ? s.out.map((x) => `<span class="chip">${esc(x)}</span>`).join("") : '<span class="chip">Leaf</span>'}</div>
       </div>
-      ${s.git.length ? `<div class="meter-row"><span>Git co-change</span><div class="chips">${s.git.map((x) => `<span class="chip">${esc(x)} · 78%</span>`).join("")}</div></div>` : ""}
+      ${s.git.length ? `<div class="meter-row"><span>Git co-change</span><div class="chips">${s.git.map((x) => `<span class="chip">${esc(x.id)}${x.label ? " · " + esc(x.label) : ""}</span>`).join("")}</div></div>` : ""}
     `;
   }
 
@@ -1133,19 +1143,37 @@ svg.arch-svg { width: 100%; height: auto; display: block; }
   $("v-current").addEventListener("click", () => { mapMode = "current"; renderMaps(); });
   $("v-proposed").addEventListener("click", () => { mapMode = "proposed"; renderMaps(); });
 
+  // Long names shrink to their box, and very long ones lose their middle.
+  function fitted(text, room, perLetter) {
+    const letters = Array.from(String(text));
+    const most = Math.floor(room / (perLetter * 0.72));
+    const cutTo = letters.length > most
+      ? [...letters.slice(0, Math.ceil(most / 2) - 1), "…", ...letters.slice(-(Math.floor(most / 2)))] : letters;
+    const squeeze = cutTo.length * perLetter > room ? ` textLength="${room}" lengthAdjust="spacingAndGlyphs"` : "";
+    return { text: esc(cutTo.join("")), squeeze };
+  }
+
+  // A label centred in its box at (x, y).
+  function boxLabel(x, y, width, name) {
+    const label = fitted(name, width - 8, 7.4);
+    return `<text class="md-txt" x="${x}" y="${y}"${label.squeeze}>${label.text}</text>`;
+  }
+
   function miniDiagramSVG(cut) {
     const kind = cut.diagram;
     if (kind === "files") {
-      return '<code>' + cut.files.map(esc).join(" · ") + '</code>';
+      const more = cut.files.length - 3;
+      return '<code>' + cut.files.slice(0, 3).map(esc).join(" · ") + (more > 0 ? ` · ${more} more` : "") + '</code>';
     }
     const ns = cut.nodes || [];
-    const n0 = esc((ns[0] || "modA") + "/");
-    const n1 = esc((ns[1] || "modB") + "/");
+    const moduleName = (n) => (/\.(py|go|[cm]?[jt]sx?)$/i.test(n) ? n : n + "/");
+    const n0 = moduleName(ns[0] || "module");
+    const n1 = moduleName(ns[1] || "module");
     if (kind === "wrapper") {
       return `<svg viewBox="0 0 420 62" aria-hidden="true">
         <rect class="md-box" x="6" y="16" width="54" height="30"/><text class="md-txt" x="33" y="31">caller</text>
         <line class="md-arr" x1="60" y1="31" x2="78" y2="31"/>
-        <rect class="md-box warn" x="78" y="16" width="76" height="30"/><text class="md-txt" x="116" y="31">${n0}</text>
+        <rect class="md-box warn" x="78" y="16" width="76" height="30"/>${boxLabel(116, 31, 76, n0)}
         <line class="md-arr" x1="154" y1="31" x2="170" y2="31"/>
         <rect class="md-box" x="170" y="16" width="56" height="30"/><text class="md-txt" x="198" y="31">target</text>
         <text class="md-big-arrow" x="248" y="31">→</text>
@@ -1156,50 +1184,63 @@ svg.arch-svg { width: 100%; height: auto; display: block; }
     }
     if (kind === "cycle") {
       return `<svg viewBox="0 0 420 62" aria-hidden="true">
-        <rect class="md-box bad" x="10" y="16" width="80" height="30"/><text class="md-txt" x="50" y="31">${n0}</text>
+        <rect class="md-box bad" x="10" y="16" width="80" height="30"/>${boxLabel(50, 31, 80, n0)}
         <path class="md-arr bad" d="M 90 24 Q 112 10 134 24"/>
         <path class="md-arr bad" d="M 134 38 Q 112 52 90 38"/>
-        <rect class="md-box bad" x="134" y="16" width="80" height="30"/><text class="md-txt" x="174" y="31">${n1}</text>
+        <rect class="md-box bad" x="134" y="16" width="80" height="30"/>${boxLabel(174, 31, 80, n1)}
         <text class="md-big-arrow" x="236" y="31">→</text>
-        <rect class="md-box good" x="256" y="4" width="72" height="23"/><text class="md-txt" x="292" y="15.5">${n0}</text>
-        <rect class="md-box good" x="256" y="35" width="72" height="23"/><text class="md-txt" x="292" y="46.5">${n1}</text>
+        <rect class="md-box good" x="256" y="4" width="72" height="23"/>${boxLabel(292, 15.5, 72, n0)}
+        <rect class="md-box good" x="256" y="35" width="72" height="23"/>${boxLabel(292, 46.5, 72, n1)}
         <line class="md-arr good" x1="328" y1="16" x2="348" y2="28"/>
         <line class="md-arr good" x1="328" y1="46" x2="348" y2="34"/>
         <rect class="md-box good" x="348" y="16" width="66" height="30"/><text class="md-txt" x="381" y="31">core/</text>
       </svg>`;
     }
     if (kind === "bag") {
+      const stat = fitted(cut.stat, 160, 5.4);
       return `<svg viewBox="0 0 420 62" aria-hidden="true">
-        <rect class="md-box bad" x="24" y="12" width="170" height="38"/><text class="md-txt" x="109" y="26">${n0}</text>
-        <text x="109" y="41" text-anchor="middle" font-size="9.5" fill="var(--muted)" font-weight="700">${esc(cut.stat)}</text>
+        <rect class="md-box bad" x="24" y="12" width="170" height="38"/>${boxLabel(109, 26, 170, n0)}
+        <text x="109" y="41" text-anchor="middle" font-size="9.5" fill="var(--muted)" font-weight="700"${stat.squeeze}>${stat.text}</text>
         <text class="md-big-arrow" x="220" y="31">→</text>
         <rect class="md-box good" x="246" y="4" width="78" height="23"/><text class="md-txt" x="285" y="15.5">slice A</text>
         <rect class="md-box good" x="246" y="35" width="78" height="23"/><text class="md-txt" x="285" y="46.5">slice B</text>
         <rect class="md-box good" x="334" y="16" width="78" height="30"/><text class="md-txt" x="373" y="31">owners</text>
       </svg>`;
     }
+    if (ns.length < 2) {
+      return `<svg viewBox="0 0 420 62" aria-hidden="true">
+        <rect class="md-box" x="10" y="16" width="74" height="30"/><text class="md-txt" x="47" y="31">callers</text>
+        <line class="md-arr warn" x1="84" y1="31" x2="104" y2="31"/>
+        <rect class="md-box warn" x="104" y="16" width="100" height="30"/>${boxLabel(154, 31, 100, n0)}
+        <text class="md-big-arrow" x="226" y="31">→</text>
+        <rect class="md-box good" x="246" y="16" width="60" height="30"/><text class="md-txt" x="276" y="31">API</text>
+        <line class="md-arr good" x1="306" y1="31" x2="320" y2="31"/>
+        <rect class="md-box good" x="320" y="16" width="94" height="30"/>${boxLabel(367, 31, 94, n0)}
+      </svg>`;
+    }
+    const git = /git/i.test(cut.principle);
     return `<svg viewBox="0 0 420 62" aria-hidden="true">
-      <rect class="md-box" x="10" y="16" width="74" height="30"/><text class="md-txt" x="47" y="31">${n0}</text>
+      <rect class="md-box" x="10" y="16" width="74" height="30"/>${boxLabel(47, 31, 74, n0)}
       <line class="md-arr warn" x1="84" y1="31" x2="144" y2="31"/>
-      <text x="114" y="23" text-anchor="middle" font-size="9.5" fill="var(--warn)" font-weight="800">git link</text>
-      <rect class="md-box" x="144" y="16" width="74" height="30"/><text class="md-txt" x="181" y="31">${n1}</text>
+      <text x="114" y="23" text-anchor="middle" font-size="9.5" fill="var(--warn)" font-weight="800">${git ? "git link" : "imports"}</text>
+      <rect class="md-box" x="144" y="16" width="74" height="30"/>${boxLabel(181, 31, 74, n1)}
       <text class="md-big-arrow" x="236" y="31">→</text>
-      <rect class="md-box good" x="252" y="16" width="54" height="30"/><text class="md-txt" x="279" y="31">${n0}</text>
+      <rect class="md-box good" x="252" y="16" width="54" height="30"/>${boxLabel(279, 31, 54, n0)}
       <line class="md-arr good" x1="306" y1="31" x2="318" y2="31"/>
-      <rect class="md-box good" x="318" y="16" width="40" height="30"/><text class="md-txt" x="338" y="31">dto</text>
+      <rect class="md-box good" x="318" y="16" width="40" height="30"/><text class="md-txt" x="338" y="31">${git ? "dto" : "port"}</text>
       <line class="md-arr good" x1="358" y1="31" x2="370" y2="31"/>
-      <rect class="md-box good" x="370" y="16" width="44" height="30"/><text class="md-txt" x="392" y="31">${n1}</text>
+      <rect class="md-box good" x="370" y="16" width="44" height="30"/>${boxLabel(392, 31, 44, n1)}
     </svg>`;
   }
 
   function renderCuts() {
     $("cuts-pill").textContent = `${projected().picked.length} of ${data.cuts.length} selected`;
     $("cuts-grid").innerHTML = data.cuts.map((c, idx) => {
-      const mile = c.selected ? "in proposal" : "unselected";
+      const mile = c.rejected ? "rejected" : c.selected ? "in proposal" : "unselected";
       return `
-      <article class="cut-card ${c.selected ? "selected" : ""}" data-cut="${esc(c.id)}">
+      <article class="cut-card ${c.selected ? "selected" : ""} ${c.rejected ? "rejected" : ""}" data-cut="${esc(c.id)}">
         <div class="cut-top">
-          <input class="cut-check" type="checkbox" id="c-${esc(c.id)}" data-id="${esc(c.id)}" ${c.selected ? "checked" : ""}>
+          <input class="cut-check" type="checkbox" id="c-${esc(c.id)}" data-id="${esc(c.id)}" ${c.selected ? "checked" : ""} ${c.rejected ? "disabled" : ""}>
           <span class="step-mile">#${idx + 1}</span>
           <span class="action-pill ${esc(c.severity)}">${esc(c.action)}</span>
           <span class="principle-tag">${esc(c.principle)}</span>
@@ -1212,6 +1253,8 @@ svg.arch-svg { width: 100%; height: auto; display: block; }
           <details class="cut-details" open>
             <summary>How to fix &amp; verify ▾</summary>
             <div class="cut-details-body">
+              ${c.rejected ? `<div><strong>Rejected:</strong> ${esc(c.rejected)}</div>` : ""}
+              ${c.note ? `<div><strong>Review note:</strong> ${esc(c.note)}</div>` : ""}
               <div><strong>Verify first:</strong> ${esc(c.fence)}</div>
               <div><strong>Steps:</strong> ${esc(c.handoff)}</div>
             </div>
@@ -1232,7 +1275,7 @@ svg.arch-svg { width: 100%; height: auto; display: block; }
     $("cuts-grid").querySelectorAll(".cut-card").forEach((card) => {
       const cut = data.cuts.find((x) => x.id === card.dataset.cut);
       card.addEventListener("mouseenter", () => {
-        if (mapMode === "compare" && cut) { hoverNodes = new Set(cut.nodes); renderMaps(); }
+        if (mapMode === "compare" && cut) { hoverNodes = onMap(data.graphs.current, cut.nodes); renderMaps(); }
       });
       card.addEventListener("mouseleave", () => {
         if (hoverNodes) { hoverNodes = null; renderMaps(); }
@@ -1274,7 +1317,7 @@ svg.arch-svg { width: 100%; height: auto; display: block; }
     const { picked } = projected();
     if (!picked.length) return "Select one or more cuts above to build the refactor plan.";
     return "Review these proposals only. Check callers and current source before requesting approval:\n" +
-      picked.map((c, i) => `${i + 1}. [${c.id}] ${c.title} (${c.action})`).join("\n") +
+      picked.map((c, i) => `${i + 1}. [${c.id}] ${c.title} (${c.action})${c.note ? " Review note: " + c.note : ""}`).join("\n") +
       "\nNo edits or commits authorized. Report trade-offs and counterexamples.";
   }
 
@@ -1325,8 +1368,8 @@ svg.arch-svg { width: 100%; height: auto; display: block; }
   }
 
   $("issue-search").addEventListener("input", (ev) => { issueQuery = ev.target.value; renderIssues(); });
-  $("all-btn").addEventListener("click", () => { data.cuts.forEach((c) => { c.selected = true; }); refreshAll(); });
-  $("quick-btn").addEventListener("click", () => { data.cuts.forEach((c) => { c.selected = /low/i.test(c.risk); }); refreshAll(); });
+  $("all-btn").addEventListener("click", () => { data.cuts.forEach((c) => { c.selected = !c.rejected; }); refreshAll(); });
+  $("quick-btn").addEventListener("click", () => { data.cuts.forEach((c) => { c.selected = !c.rejected && /low/i.test(c.risk); }); refreshAll(); });
   $("none-btn").addEventListener("click", () => { data.cuts.forEach((c) => { c.selected = false; }); refreshAll(); });
   $("preview-btn").addEventListener("click", () => {
     const box = $("prompt-box");

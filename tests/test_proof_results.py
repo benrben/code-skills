@@ -108,6 +108,97 @@ TypeError: nope</error>
 """
 
 
+PYTEST_TWINS = """\
+tests/a/test_total.py::test_total FAILED                                 [ 20%]
+tests/a/test_total.py::test_p[two words] FAILED                          [ 40%]
+tests/a/test_total.py::test_p[x] PASSED                                  [ 60%]
+tests/b/test_total.py::test_total PASSED                                 [ 80%]
+tests/b/test_total.py::test_q[a - b] FAILED                              [100%]
+
+=================================== FAILURES ===================================
+__________________________________ test_total __________________________________
+tests/a/test_total.py:3: AssertionError
+_______________________________ test_p[two words] ______________________________
+tests/a/test_total.py:6: AssertionError
+_________________________________ test_q[a - b] ________________________________
+tests/b/test_total.py:9: AssertionError
+=========================== short test summary info ============================
+FAILED tests/a/test_total.py::test_total - assert 1 == 2
+FAILED tests/a/test_total.py::test_p[two words] - AssertionError: no
+FAILED tests/b/test_total.py::test_q[a - b] - AssertionError: q
+========================= 3 failed, 2 passed in 0.01s ==========================
+"""
+
+PYTEST_SAME_TITLE = """\
+tests/a/test_x.py::test_go FAILED                                        [ 50%]
+tests/b/test_x.py::test_go FAILED                                        [100%]
+=================================== FAILURES ===================================
+___________________________________ test_go ____________________________________
+tests/a/test_x.py:3: AssertionError
+___________________________________ test_go ____________________________________
+shared.py:7: ValueError
+============================== 2 failed in 0.01s ===============================
+"""
+
+XDIST = """\
+[gw0] [ 33%] PASSED tests/test_a.py::test_one
+[gw1] [ 66%] FAILED tests/test_a.py::TestC::test_p[two words]
+[gw0] [100%] SKIPPED tests/test_a.py::test_later
+=================== 1 failed, 1 passed, 1 skipped in 0.31s ===================
+"""
+
+UNITTEST_NOISY = """\
+setUpClass (test_sub.S) ... ERROR
+test_noisy (test_sub.T.test_noisy) ... warning: x
+ok
+test_s (test_sub.T.test_s) ...
+  test_s (test_sub.T.test_s) (n=1) ... FAIL
+  test_s (test_sub.T.test_s) (n=2) ... FAIL
+
+======================================================================
+FAIL: test_s (test_sub.T.test_s) (n=1)
+----------------------------------------------------------------------
+AssertionError: 1 != 0
+
+----------------------------------------------------------------------
+Ran 2 tests in 0.001s
+
+FAILED (failures=2, errors=1)
+"""
+
+UNITTEST_TWINS = """\
+test_total (shop.test_a.Total.test_total) ... FAIL
+test_total (shop.test_b.Total.test_total) ... ok
+
+======================================================================
+FAIL: test_total (shop.test_a.Total.test_total)
+----------------------------------------------------------------------
+AssertionError: 1 != 2
+
+----------------------------------------------------------------------
+Ran 2 tests in 0.001s
+
+FAILED (failures=1)
+"""
+
+PLAYWRIGHT = """\
+<testsuites>
+  <testsuite name="checkout.spec.ts" hostname="chromium">
+    <testcase name="applies SAVE10" classname="checkout.spec.ts" time="1,234.5">
+      <failure message="expected 7.20">checkout.spec.ts:12:5</failure>
+    </testcase>
+  </testsuite>
+  <testsuite name="checkout.spec.ts" hostname="firefox">
+    <testcase name="applies SAVE10" classname="checkout.spec.ts" time="soon"/>
+  </testsuite>
+  <testsuite name="cart.spec.ts" hostname="firefox">
+    <testcase name="each" classname="the cart. All of it"/>
+    <testcase name="each" classname="the cart. All of it"><skipped/></testcase>
+  </testsuite>
+</testsuites>
+"""
+
+
 def by_id(found: dict[str, Any]) -> dict[str, Any]:
     return {item["id"]: item for item in found["cases"]}
 
@@ -258,6 +349,105 @@ class Readers(unittest.TestCase):
         self.assertEqual(results.message(["  ", "last words"]), "last words")
         self.assertEqual(results.message([]), "")
         self.assertEqual(len(results.message(["E" * 900])), 500)
+
+    def outcomes(self, found: dict[str, Any]) -> dict[str, str]:
+        self.assertEqual(len(by_id(found)), len(found["cases"]), "ids must be unique")
+        return {item["id"]: item["outcome"] for item in found["cases"]}
+
+    def test_the_same_test_name_in_two_files_stays_two_cases(self) -> None:
+        found = results.read(PYTEST_TWINS, self.root)
+        self.assertEqual(
+            self.outcomes(found),
+            {
+                "tests.a.test_total.test_total": "failed",
+                "tests.b.test_total.test_total": "passed",
+                "test_total.test_p[two words]": "failed",
+                "test_total.test_p[x]": "passed",
+                "test_total.test_q[a - b]": "failed",
+            },
+        )
+        cases = by_id(found)
+        self.assertEqual(
+            {key: item["where"] for key, item in cases.items() if item["where"]},
+            {
+                "tests.a.test_total.test_total": [["tests/a/test_total.py", 3]],
+                "test_total.test_p[two words]": [["tests/a/test_total.py", 6]],
+                "test_total.test_q[a - b]": [["tests/b/test_total.py", 9]],
+            },
+        )
+        self.assertEqual(cases["test_total.test_p[x]"]["message"], "")
+        self.assertEqual(
+            cases["test_total.test_q[a - b]"]["message"], "AssertionError: q"
+        )
+
+    def test_two_failures_with_one_title_each_keep_their_own_place(self) -> None:
+        cases = by_id(results.read(PYTEST_SAME_TITLE, self.root))
+        self.assertEqual(
+            cases["tests.a.test_x.test_go"]["where"], [["tests/a/test_x.py", 3]]
+        )
+        self.assertEqual(cases["tests.b.test_x.test_go"]["where"], [["shared.py", 7]])
+
+    def test_a_pass_never_hides_a_failure_of_the_same_test(self) -> None:
+        lines = "a.py::test_x FAILED [ 50%]\na.py::test_x PASSED [100%]\n"
+        found = results.read(lines, self.root)
+        self.assertEqual(self.outcomes(found), {"a.test_x": "failed"})
+
+    def test_parallel_and_colored_pytest_output_names_every_case(self) -> None:
+        expected = {
+            "test_a.test_one": "passed",
+            "TestC.test_p[two words]": "failed",
+            "test_a.test_later": "skipped",
+        }
+        self.assertEqual(self.outcomes(results.read(XDIST, self.root)), expected)
+        colored = PYTEST.replace("PASSED", "\x1b[32mPASSED\x1b[0m").replace(
+            "====", "\x1b[31m====\x1b[0m"
+        )
+        self.assertEqual(
+            results.read(colored, self.root), results.read(PYTEST, self.root)
+        )
+
+    def test_quiet_pytest_totals_have_no_border(self) -> None:
+        found = results.read("...F\n1 failed, 3 passed in 0.02s\n", self.root)
+        self.assertEqual(found["totals"], {"passed": 3, "failed": 1, "skipped": 0})
+
+    def test_unittest_output_with_prints_subtests_and_a_class_error(self) -> None:
+        found = results.read(UNITTEST_NOISY, self.root)
+        self.assertEqual(
+            self.outcomes(found),
+            {"S.setUpClass": "failed", "T.test_noisy": "passed", "T.test_s": "failed"},
+        )
+        self.assertEqual(found["totals"], {"passed": 1, "failed": 3, "skipped": 0})
+
+    def test_the_same_class_in_two_modules_stays_two_cases(self) -> None:
+        found = results.read(UNITTEST_TWINS, self.root)
+        self.assertEqual(
+            self.outcomes(found),
+            {
+                "shop.test_a.Total.test_total": "failed",
+                "shop.test_b.Total.test_total": "passed",
+            },
+        )
+        failed = by_id(found)["shop.test_a.Total.test_total"]
+        self.assertEqual(failed["message"], "AssertionError: 1 != 2")
+
+    def test_one_browser_that_passes_does_not_hide_another_that_fails(self) -> None:
+        report = self.root / "junit.xml"
+        report.write_text(PLAYWRIGHT, encoding="utf-8")
+        found = results.read("", self.root, report)
+        self.assertEqual(
+            self.outcomes(found),
+            {
+                "chromium.checkout.spec.ts.applies SAVE10": "failed",
+                "firefox.checkout.spec.ts.applies SAVE10": "passed",
+                "firefox.the cart. All of it.each": "passed",
+                "firefox.the cart. All of it.each (2)": "skipped",
+            },
+        )
+        self.assertEqual(found["totals"], {"passed": 2, "failed": 1, "skipped": 1})
+        failed = by_id(found)["chromium.checkout.spec.ts.applies SAVE10"]
+        self.assertEqual((failed["suite"], failed["ms"]), ("checkout.spec.ts", 1234500))
+        self.assertEqual(failed["where"], [["checkout.spec.ts", 12]])
+        self.assertIsNone(by_id(found)["firefox.checkout.spec.ts.applies SAVE10"]["ms"])
 
 
 if __name__ == "__main__":

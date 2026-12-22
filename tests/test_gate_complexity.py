@@ -257,6 +257,16 @@ class AnalyzeFunctionsTests(unittest.TestCase):
         self.assertTrue(rows[("web/cart.ts", "total")].is_method)
         self.assertFalse(rows[("web/cart.ts", "helper")].is_method)
 
+    def test_newer_spellings_are_read_as_their_language(self):
+        body = "int f(int a) {\n  if (a) { return 1; }\n  return 0;\n}\n"
+        functions, unsupported, errors = self.analyze(
+            {"cart.mts": TYPESCRIPT_SAMPLE, "a.hh": body, "b.hxx": body}
+        )
+        self.assertEqual((unsupported, errors), ([], []))
+        rows = {(f.path, f.bare_name): f.cyclomatic for f in functions}
+        self.assertIn(("cart.mts", "helper"), rows)
+        self.assertEqual((rows[("a.hh", "f")], rows[("b.hxx", "f")]), (2, 2))
+
     def test_java_qualified_name_and_rust_impl(self):
         functions, _, _ = self.analyze(
             {"src/Cart.java": JAVA_SAMPLE, "src/cart.rs": RUST_SAMPLE}
@@ -363,6 +373,17 @@ class AnalyzeFunctionsTests(unittest.TestCase):
             flags,
             {"build": False, "build.unused_helper": False, "util::unused_free": False},
         )
+
+    def test_a_project_file_named_like_a_library_is_not_loaded(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            (root / "json.py").write_text("raise SystemExit('loaded')\n")
+            (root / "calc.py").write_text("def add(a, b):\n    return a + b\n")
+            functions, _, errors = gate_complexity.analyze_functions(
+                TOOL_PYTHON, root, ["calc.py"]
+            )
+        self.assertEqual(errors, [])
+        self.assertEqual([function.name for function in functions], ["add"])
 
     def test_no_paths_skips_the_helper(self):
         with mock.patch.object(gate_complexity_lizard.subprocess, "run") as run:
@@ -707,6 +728,28 @@ class EvaluateComplexityTests(unittest.TestCase):
                 self.assertEqual(outcome.status, BLOCKED)
                 self.assertIn(str(error), outcome.summary)
                 self.assertEqual(outcome.measurements["not_analyzed"], ["lib/new.ex"])
+
+    def test_a_change_no_reader_can_measure_blocks(self):
+        changes = local_changes({"lib/new.ex": {1}, "types/new.pyi": {1}})
+        outcome = self.evaluate(
+            [], changes, unsupported=["lib/new.ex", "types/new.pyi"]
+        )
+        self.assertEqual(outcome.status, BLOCKED)
+        self.assertEqual(
+            outcome.summary,
+            "No changed function could be measured: Lizard has no reader for lib/new.ex.",
+        )
+
+    def test_unread_files_do_not_block_what_was_measured(self):
+        measured = self.evaluate([function()], unsupported=["lib/a.ex"])
+        self.assertEqual(measured.status, PASS)
+        self.assertIn("lib/a.ex", " ".join(measured.details))
+        stub = self.evaluate([], unsupported=["types/a.pyi"])
+        self.assertEqual(stub.status, PASS)
+        elsewhere = self.evaluate(
+            [], local_changes({"a.py": {1}}), unsupported=["lib/a.ex"]
+        )
+        self.assertEqual(elsewhere.status, PASS)
 
     def test_languages_measured_from_indentation_are_named(self):
         ruby = function("run", path="lib/cart.rb", nesting=0)

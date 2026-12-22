@@ -499,6 +499,21 @@ class IncrementalScopeTests(unittest.TestCase):
             "1 new or changed locked package version from 1 lockfile", outcome.summary
         )
 
+    def test_a_changed_include_of_a_requirements_file_is_checked(self):
+        write(self.root, "requirements.txt", "-r deps/common.txt\n")
+        write(self.root, "deps/common.txt", "django==1.0\n")
+        write(self.root, "requirements/base.txt", "flask==1.0\n")
+        commit_all(self.root)
+        write(self.root, "deps/common.txt", "django==2.0\n")
+        write(self.root, "requirements/base.txt", "flask==2.0\n")
+        query = RecordingQuery({"django": "PYSEC-1"})
+        outcome = gate.evaluate_vulnerabilities(
+            self.root, diff_scope.local_changes(self.root), query
+        )
+        self.assertEqual(query.queried_names(), ["django", "flask"])
+        self.assertEqual(outcome.status, gate_types.FAIL)
+        self.assertEqual(outcome.items[0].path, "deps/common.txt")
+
     def test_previously_unreadable_lockfile_counts_every_package_as_new(self):
         write(self.root, "package-lock.json", "{broken")
         commit_all(self.root)

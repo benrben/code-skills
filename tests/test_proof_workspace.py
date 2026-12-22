@@ -104,6 +104,59 @@ class SpecChecks(unittest.TestCase):
         script = {"mode": "script", "tests": tests, "commands": tests}
         self.assertEqual(store.problems(script), [])
 
+    def test_a_spec_that_cannot_work_is_refused(self) -> None:
+        tests = [{"name": "unit", "command": ["x"]}]
+        base = {"mode": "script", "tests": tests, "commands": tests}
+        call = {"method": "GET", "path": "/c"}
+        many = {"command": ["x", "{qty}", "a{3}"], "inputs": {"code": "A"}}
+        cases: list[tuple[dict[str, object], str]] = [
+            ({"tests": tests * 2}, "tests must have different names: unit"),
+            ({"tests": [{"command": ["x"], "timeout": "soon"}]}, "tests[0].timeout"),
+            ({"tests": [{"command": ["x"], "timeout": 0}]}, "tests[0].timeout"),
+            ({"tests": [{"command": ["x"], "timeout": True}]}, "tests[0].timeout"),
+            ({"tests": [{"command": ["x"], "report": 3}]}, "tests[0].report must"),
+            ({"trace": ["a"]}, "trace must be a path"),
+            ({"headers": ["x"]}, "headers must map"),
+            ({"headers": {"X-Key": None}}, "headers must map"),
+            ({"requests": [{**call, "method": "BREW"}]}, "requests[0].method must"),
+            ({"requests": [{**call, "path": "/x?u=http://a"}]}, "requests[0].path"),
+            ({"scenarios": [{"name": "a"}]}, "scenarios[0] needs one of open"),
+            ({"scenarios": [{"name": "a", "request": call}]}, "needs api_base"),
+            ({"scenarios": [{"name": "a", **many}]}, "scenarios[0] uses {qty}"),
+            (
+                {"scenarios": [{"name": "a", "command": ["x"], "status": "1"}]},
+                "scenarios[0].status must be a whole number",
+            ),
+            (
+                {
+                    "diagram": {
+                        "nodes": [{"id": "a"}],
+                        "edges": [{"from": ["a"], "to": "a"}],
+                    }
+                },
+                "diagram.edges[0] needs",
+            ),
+        ]
+        for extra, message in cases:
+            with self.subTest(message=message):
+                found = store.problems({**base, **extra})
+                self.assertEqual(len(found), 1, found)
+                self.assertIn(message, found[0])
+        good = {
+            **base,
+            "api_base": "http://a",
+            "tests": [{"command": ["x"], "timeout": 5, "report": "out/junit.xml"}],
+            "headers": {"X-Key": "k", "X-Number": 5},
+            "requests": [{"method": "patch", "path": "/x"}],
+            "scenarios": [
+                {"name": "a", "request": call, "status": 404},
+                {"name": "b", "check": {"test": "x"}},
+                {"name": "c", "command": ["{qty}", "{}"], "inputs": {"qty": 1}},
+                {"name": "d", "command": ["awk", "{print}"]},
+            ],
+        }
+        self.assertEqual(store.problems(good), [])
+
     def test_each_diagram_mistake_is_named(self) -> None:
         box = {"id": "a"}
         cases = {

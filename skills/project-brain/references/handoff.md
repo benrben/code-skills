@@ -42,7 +42,8 @@ A sibling file belongs in the project's parent. Keep project memory unchanged.
    Recompute after removal and return, including candidates absent from
    saved preferences. Compare each shortcut from the same starting state.
 
-3. Cite with inline code such as `src/store.py#load` or `docs/api.md#L42`.
+3. Cite with inline code such as `src/store.py#load`, `docs/api.md#L42` or
+   `docs/api.md#L42-L50`.
    Use paths from the repository root, including repeated citations. Include independent sources when
    available. Give a test with expected results and a reason to revisit.
 4. Trace your proposed regression from its exact setup. Can it reach
@@ -57,7 +58,7 @@ A sibling file belongs in the project's parent. Keep project memory unchanged.
 python3 <skill-directory>/scripts/check_handoff.py <note> --root <repo> --max-words <limit>
 ```
 
-Fix each error and rerun. The checker tests the cited line number or
+Fix each error and rerun. The checker tests the cited lines or
 literal text and counts distinct files. Hard links count once. Read the cited passages to verify
 meaning. Remove unsupported claims. If a required fact remains unresolved,
 name it and the smallest check that would settle it.

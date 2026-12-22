@@ -1,13 +1,13 @@
 """Read locked dependency versions and query OSV without restoring a project.
 
-Every lockfile parser works on text, so the same parser reads the working-tree
-file and the version of the file before a change. This module imports only the
-standard library because older runners inline it into a single-file script.
+Every parser works on text, so it reads the file before and after a change.
+Only the standard library is imported: older runners inline this file.
 """
 
 from __future__ import annotations
 
 import http.client
+import io
 import json
 import re
 import shutil
@@ -19,12 +19,13 @@ from urllib.request import Request, urlopen
 OSV_BATCH_URL = "https://api.osv.dev/v1/querybatch"
 # Lockfiles that pin versions in a format this module has no parser for.
 KNOWN_UNSUPPORTED = frozenset(
-    "Package.resolved bun.lock bun.lockb cabal.project.freeze conan.lock gems.locked "
-    "mix.lock pdm.lock pubspec.lock renv.lock stack.yaml.lock".split()
+    "Package.resolved Podfile.lock bun.lock bun.lockb cabal.project.freeze conan.lock "
+    "conda-lock.yml deno.lock gems.locked mix.lock packages.config pdm.lock "
+    "pubspec.lock renv.lock stack.yaml.lock".split()
 )
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, order=True)
 class LockedPackage:
     ecosystem: str
     name: str
@@ -38,7 +39,7 @@ class LockedPackage:
         return (self.ecosystem, self.name, self.version)
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, order=True)
 class VulnerabilityFinding:
     vulnerability_id: str
     package: LockedPackage
@@ -46,9 +47,7 @@ class VulnerabilityFinding:
 
 @dataclass(frozen=True)
 class LockfileReading:
-    """The packages read from one lockfile, and whether the file visibly lists
-    dependencies. A file that lists dependencies but yields no packages was not
-    understood, which must never pass as "no vulnerabilities"."""
+    """One lockfile's packages. ``unreadable`` when it lists some we cannot read."""
 
     source: str
     packages: tuple[LockedPackage, ...]
@@ -59,20 +58,8 @@ class LockfileReading:
         return self.lists_dependencies and not self.packages
 
 
-class BytesResponse:
-    """Small response wrapper used by deterministic adapters and tests."""
-
-    def __init__(self, payload: bytes) -> None:
-        self.payload = payload
-
-    def __enter__(self) -> BytesResponse:
-        return self
-
-    def __exit__(self, *_args: object) -> None:
-        return None
-
-    def read(self, maximum: int = -1) -> bytes:
-        return self.payload if maximum < 0 else self.payload[:maximum]
+class BytesResponse(io.BytesIO):
+    """An in-memory response, for deterministic adapters and tests."""
 
 
 def _locked(
@@ -91,12 +78,24 @@ def _present(items: Iterable[LockedPackage | None]) -> list[LockedPackage]:
     return [item for item in items if item is not None]
 
 
+# An alias: ``npm:lodash@4.17.4``, installed under another name.
+_NPM_ALIAS = re.compile(r"npm:((?:@[^@/\s]+/)?[^@/\s]+)@(\S+)")
+
+
+def _npm(name: Any, version: Any, source: str) -> LockedPackage | None:
+    alias = _NPM_ALIAS.fullmatch(version) if isinstance(version, str) else None
+    name, version = alias.group(1, 2) if alias else (name, version)
+    return _locked("npm", name, version, source)
+
+
 def _package_lock_item(location: Any, data: Any, source: str) -> LockedPackage | None:
     if not isinstance(location, str) or not location or not isinstance(data, dict):
         return None
     marker = "node_modules/"
     name = location.rsplit(marker, 1)[-1] if marker in location else ""
-    return _locked("npm", name, data.get("version"), source)
+    if name and isinstance(data.get("name"), str):
+        name = data["name"]
+    return _npm(name, data.get("version"), source)
 
 
 def _package_lock_tree(tree: Any, source: str) -> Iterator[LockedPackage | None]:
@@ -106,7 +105,7 @@ def _package_lock_tree(tree: Any, source: str) -> Iterator[LockedPackage | None]
     for name, data in tree.items():
         if not isinstance(data, dict):
             continue
-        yield _locked("npm", name, data.get("version"), source)
+        yield _npm(name, data.get("version"), source)
         yield from _package_lock_tree(data.get("dependencies"), source)
 
 
@@ -152,11 +151,15 @@ _LOCAL_YARN_PROTOCOLS = ("@workspace:", "@link:", "@portal:", "@file:")
 
 def _yarn_name(header: str) -> str | None:
     """The package name from an entry header such as
-    ``"@scope/pkg@^1.0.0", "@scope/pkg@^1.1.0":`` or ``"pkg@npm:^1.0.0":``."""
+    ``"@scope/pkg@^1.0.0", "@scope/pkg@^1.1.0":`` or ``"pkg@npm:^1.0.0":``. An
+    alias such as ``"old@npm:lodash@^4":`` names the real package."""
     first = header.rstrip(":").split(",")[0].strip().strip('"')
     if first == "__metadata" or any(p in first for p in _LOCAL_YARN_PROTOCOLS):
         return None
     separator = first.find("@", 1)
+    alias = _NPM_ALIAS.fullmatch(first[separator + 1 :])
+    if alias:
+        return alias.group(1)
     return first[:separator] if separator > 0 else None
 
 
@@ -230,35 +233,52 @@ def _requirements(text: str, source: str) -> list[LockedPackage]:
 
 _TOML_TABLE = re.compile(r"^\s*\[")
 _TOML_PACKAGE = re.compile(r"^\s*\[\[packages?\]\]\s*(?:#.*)?$")
-_TOML_NAME_OR_VERSION = re.compile(r'^\s*(name|version)\s*=\s*["\']([^"\']+)["\']')
+_TOML_KEY = re.compile(r'^\s*(name|version|source)\s*=\s*(?:["\']([^"\']+)|(\{.*))')
+_UV_LOCAL_SOURCE = re.compile(r"\{\s*(?:editable|virtual|directory|path)\s*=")
 
 
-def _toml_packages(text: str, source: str, ecosystem: str) -> list[LockedPackage]:
-    """``name``/``version`` keys directly inside each ``[[package]]`` or
-    ``[[packages]]`` table. Any other table header ends the package, so a
-    wheel's file name (``[[packages.wheels]]``) or a ``[[patch.unused]]``
-    entry never replaces the package it follows."""
+def _toml_tables(text: str) -> list[dict[str, str]]:
+    """``name``/``version``/``source`` keys directly inside each ``[[package]]``
+    or ``[[packages]]`` table. Any other header, such as ``[[packages.wheels]]``
+    or ``[[patch.unused]]``, ends the package it follows."""
     tables: list[dict[str, str] | None] = []
     for line in text.splitlines():
         if _TOML_TABLE.match(line):
             tables.append({} if _TOML_PACKAGE.match(line) else None)
             continue
-        match = _TOML_NAME_OR_VERSION.match(line)
+        match = _TOML_KEY.match(line)
         if match and tables and tables[-1] is not None:
-            tables[-1].setdefault(match.group(1), match.group(2))
+            tables[-1].setdefault(match.group(1), match.group(2) or match.group(3))
+    return [table for table in tables if table is not None]
+
+
+def _cargo_tables(text: str) -> list[dict[str, str]]:
+    """Cargo names a source for every package except the project's own."""
+    tables = _toml_tables(text)
+    return [table for table in tables if "source" in table] or tables
+
+
+def _python_tables(text: str) -> list[dict[str, str]]:
+    """``uv.lock`` marks the project's own packages with a local source."""
+    tables = _toml_tables(text)
+    return [t for t in tables if not _UV_LOCAL_SOURCE.match(t.get("source", ""))]
+
+
+def _toml_packages(
+    tables: list[dict[str, str]], source: str, ecosystem: str
+) -> list[LockedPackage]:
     return _present(
         _locked(ecosystem, table.get("name"), table.get("version"), source)
         for table in tables
-        if table is not None
     )
 
 
 def _cargo_lock(text: str, source: str) -> list[LockedPackage]:
-    return _toml_packages(text, source, "crates.io")
+    return _toml_packages(_cargo_tables(text), source, "crates.io")
 
 
 def _python_toml_lock(text: str, source: str) -> list[LockedPackage]:
-    return _toml_packages(text, source, "PyPI")
+    return _toml_packages(_python_tables(text), source, "PyPI")
 
 
 def _pipfile(text: str, source: str) -> list[LockedPackage]:
@@ -366,7 +386,8 @@ def _go_replaced(
 
 
 def _gemfile(text: str, source: str) -> list[LockedPackage]:
-    """Gemfile.lock ``specs:`` entries, indented exactly four spaces."""
+    """Gemfile.lock ``specs:`` entries, indented exactly four spaces. A version
+    may end with the platform it was built for, such as ``1.16.0-arm64-darwin``."""
     result: list[LockedPackage | None] = []
     in_specs = False
     pattern = re.compile(r"^    ([^\s(]+) \(([^)]+)\)")
@@ -378,13 +399,25 @@ def _gemfile(text: str, source: str) -> list[LockedPackage]:
             in_specs = False
         match = pattern.match(line) if in_specs else None
         if match:
-            result.append(_locked("RubyGems", match.group(1), match.group(2), source))
+            version = match.group(2).partition("-")[0]
+            result.append(_locked("RubyGems", match.group(1), version, source))
     return _present(result)
 
 
 LockfileParser = Callable[[str, str], list[LockedPackage]]
 
-REQUIREMENTS_NAME = re.compile(r"requirements(?:[-_.][^/]*)?\.txt", re.IGNORECASE)
+REQUIREMENTS_NAME = re.compile(
+    r"(?:[^/]*[-_.])?requirements(?:[-_.][^/]*)?\.txt", re.IGNORECASE
+)
+_REQUIREMENTS_PATH = re.compile(
+    rf"(?:.*/)?(?:{REQUIREMENTS_NAME.pattern}|requirements/[^/]+\.txt)", re.IGNORECASE
+)
+
+
+def is_requirements_file(path: str) -> bool:
+    """``requirements.txt`` and its variants, or a file in ``requirements/``."""
+    return _REQUIREMENTS_PATH.fullmatch(path) is not None
+
 
 LOCKFILE_PARSERS: dict[str, LockfileParser] = {
     "Cargo.lock": _cargo_lock,
@@ -414,8 +447,8 @@ def _lists_yarn_packages(text: str) -> bool:
 # Cheap shape checks that say "this file lists dependencies" without parsing
 # versions. They catch a lockfile whose packages the parser could not read.
 _LISTING_CHECKS: dict[LockfileParser, Callable[[str], object]] = {
-    _cargo_lock: re.compile(r"^\s*\[\[package\]\]", re.MULTILINE).search,
-    _python_toml_lock: re.compile(r"^\s*\[\[packages?\]\]", re.MULTILINE).search,
+    _cargo_lock: _toml_tables,
+    _python_toml_lock: _python_tables,
     _gemfile: re.compile(r"^ {4}\S", re.MULTILINE).search,
     _pipfile: re.compile(r'"(?:default|develop)"\s*:\s*\{\s*"').search,
     _composer: re.compile(r'"packages(?:-dev)?"\s*:\s*\[\s*\{').search,
@@ -429,21 +462,22 @@ _LISTING_CHECKS: dict[LockfileParser, Callable[[str], object]] = {
 }
 
 
-def _parser_for(name: str) -> LockfileParser | None:
+def _parser_for(path: str) -> LockfileParser | None:
+    name = path.rpartition("/")[2]
     parser = LOCKFILE_PARSERS.get(name)
     if parser is None and name.endswith("gradle.lockfile"):
         return _gradle_lock
-    if parser is None and REQUIREMENTS_NAME.fullmatch(name):
+    if parser is None and is_requirements_file(path):
         return _requirements
     return parser
 
 
-def classify_lockfile(name: str) -> str | None:
-    """``"supported"``, ``"unsupported"``, or None when ``name`` is not a
-    lockfile this module knows."""
-    if _parser_for(name) is not None:
+def classify_lockfile(path: str) -> str | None:
+    """``"supported"``, ``"unsupported"``, or None for a name or repository path
+    that is no lockfile this module knows."""
+    if _parser_for(path) is not None:
         return "supported"
-    return "unsupported" if name in KNOWN_UNSUPPORTED else None
+    return "unsupported" if path.rpartition("/")[2] in KNOWN_UNSUPPORTED else None
 
 
 def read_lockfile(name: str, text: str, source: str) -> LockfileReading:
@@ -452,25 +486,22 @@ def read_lockfile(name: str, text: str, source: str) -> LockfileReading:
     parser = _parser_for(name)
     if parser is None:
         raise ValueError(f"{source}: no parser for {name}")
-    packages = tuple(sorted(set(parser(text, source)), key=_package_order))
+    packages = tuple(sorted(set(parser(text, source))))
     lists = bool(_LISTING_CHECKS[parser](text))
     return LockfileReading(source, packages, lists)
 
 
-def _package_order(item: LockedPackage) -> tuple[str, str, str, str]:
-    return (item.ecosystem, item.name, item.version, item.source)
+# One package and the result page to ask for ("" is the first page).
+_Pages = list[tuple[LockedPackage, str]]
+_MAX_PAGES = 50
 
 
-def _osv_results(
-    batch: tuple[LockedPackage, ...], opener: Callable[..., Any], timeout: int
-) -> list[Any]:
-    queries = [
-        {
-            "version": item.version,
-            "package": {"ecosystem": item.ecosystem, "name": item.name},
-        }
-        for item in batch
-    ]
+def _osv_results(batch: _Pages, opener: Callable[..., Any], timeout: int) -> list[Any]:
+    queries: list[dict[str, Any]] = []
+    for package, page in batch:
+        named = {"ecosystem": package.ecosystem, "name": package.name}
+        query = {"version": package.version, "package": named}
+        queries.append({**query, "page_token": page} if page else query)
     request = Request(
         OSV_BATCH_URL,
         data=json.dumps({"queries": queries}).encode("utf-8"),
@@ -489,7 +520,7 @@ def _osv_results(
 
 def _curl_osv(request: Request, timeout: int) -> bytes:
     """POST with the system curl, for hosts whose Python lacks CA certificates.
-    Every failure, including a hung process, is raised as OSError."""
+    Every failure, including a hung process, is an OSError."""
     curl = shutil.which("curl")
     if curl is None:
         raise OSError("HTTPS failed and curl is unavailable")
@@ -533,14 +564,27 @@ def _vulnerability_ids(result: Any) -> tuple[str, ...]:
     return tuple(item for item in identifiers if isinstance(item, str) and item)
 
 
-def _findings_for_batch(
-    batch: tuple[LockedPackage, ...], results: list[Any]
-) -> list[VulnerabilityFinding]:
+def _next_pages(batch: _Pages, results: list[Any]) -> _Pages:
+    """The queries whose answer OSV split and has not finished sending."""
     return [
-        VulnerabilityFinding(identifier, package)
-        for package, result in zip(batch, results)
-        for identifier in _vulnerability_ids(result)
+        (package, str(result["next_page_token"]))
+        for (package, _page), result in zip(batch, results)
+        if isinstance(result, dict) and result.get("next_page_token")
     ]
+
+
+def _batch_findings(
+    batch: _Pages, opener: Callable[..., Any], timeout: int
+) -> Iterator[VulnerabilityFinding]:
+    for _ in range(_MAX_PAGES):
+        results = _osv_results(batch, opener, timeout)
+        for (package, _page), result in zip(batch, results):
+            for identifier in _vulnerability_ids(result):
+                yield VulnerabilityFinding(identifier, package)
+        batch = _next_pages(batch, results)
+        if not batch:
+            return
+    raise ValueError(f"OSV sent more than {_MAX_PAGES} pages for one package")
 
 
 def query_osv(
@@ -549,15 +593,8 @@ def query_osv(
     opener: Callable[..., Any] = urlopen,
     timeout: int = 20,
 ) -> tuple[VulnerabilityFinding, ...]:
-    findings: list[VulnerabilityFinding] = []
+    findings: set[VulnerabilityFinding] = set()
     for start in range(0, len(packages), 1000):
-        batch = packages[start : start + 1000]
-        findings.extend(
-            _findings_for_batch(batch, _osv_results(batch, opener, timeout))
-        )
-    return tuple(
-        sorted(
-            set(findings),
-            key=lambda item: (item.vulnerability_id, *_package_order(item.package)),
-        )
-    )
+        batch = [(package, "") for package in packages[start : start + 1000]]
+        findings.update(_batch_findings(batch, opener, timeout))
+    return tuple(sorted(findings))

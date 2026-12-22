@@ -6,10 +6,11 @@ import dataclasses
 import hashlib
 import json
 import pathlib
+import re
 import subprocess
 from collections import defaultdict
 
-from arch_cuts import build_all_cuts, file_cycle_cut, soften_cycle
+from arch_cuts import build_all_cuts, file_cycle_cut, name_files, soften_cycle
 from arch_groups import DEFAULT_LIMIT, MAX_COMMITS, plan_folder
 from arch_issues import LATE_NOTE, AnalysisFindings, build_all_issues, cycle_advice
 from arch_layout import (
@@ -38,6 +39,8 @@ WRAPPER_RATIO_THRESHOLD = 0.65
 SDP_INSTABILITY_GAP = 0.30
 PAIN_ZONE_DISTANCE = 0.75
 NON_VOLATILE_NAMES = frozenset({"config", "types", "schemas", "constants", "errors"})
+# A program's start and a package's public face forward on purpose.
+ENTRY_MODULES = frozenset({"root", "__init__.py"})
 
 __all__ = [
     "MAX_GRAPH_NODES",
@@ -66,7 +69,6 @@ def resolve_project_name(root: pathlib.Path) -> str:
             cwd=str(root),
             capture_output=True,
             text=True,
-            check=False,
         )
     except OSError:
         return root.name
@@ -79,7 +81,10 @@ def resolve_project_name(root: pathlib.Path) -> str:
 
 
 def _collect_findings(
-    root: pathlib.Path, scan: ScanResult, use_git: bool, layer_rules: tuple[str, ...] = ()
+    root: pathlib.Path,
+    scan: ScanResult,
+    use_git: bool,
+    layer_rules: tuple[str, ...] = (),
 ) -> AnalysisFindings:
     weights = _edge_weights(scan)
     edges = sorted(weights)
@@ -119,12 +124,14 @@ def _collect_findings(
 
 def _load_edges(scan: ScanResult) -> list[tuple[str, str]]:
     """Module edges that exist when the modules load, without imports inside functions."""
-    return sorted({
-        (item.module, target)
-        for item in scan.files
-        for target in item.imports
-        if target not in item.late_imports
-    })
+    return sorted(
+        {
+            (item.module, target)
+            for item in scan.files
+            for target in item.imports
+            if target not in item.late_imports
+        }
+    )
 
 
 def _late_groups(
@@ -137,7 +144,7 @@ def _late_groups(
 
 def _internal_cycles(
     scan: ScanResult,
-) -> tuple[list[tuple[str, ...]], frozenset[tuple[str, ...]]]:
+) -> tuple[list[tuple[str, ...]], frozenset[tuple[str, ...]], list[tuple[str, str]]]:
     """Only follow edges inside a module, so folder cycles count once."""
     owners = {item.rel_path: item.module for item in scan.files}
     edges = [
@@ -146,9 +153,12 @@ def _internal_cycles(
         for target in item.file_imports
         if owners[target] == item.module
     ]
-    cycles = find_cycles(tuple(owners), [(src, dst) for src, dst, _ in edges])
-    loaded = find_cycles(tuple(owners), [(src, dst) for src, dst, late in edges if not late])
-    return cycles, _late_groups(cycles, loaded)
+    pairs = [(src, dst) for src, dst, _ in edges]
+    cycles = find_cycles(tuple(owners), pairs)
+    loaded = find_cycles(
+        tuple(owners), [(src, dst) for src, dst, late in edges if not late]
+    )
+    return cycles, _late_groups(cycles, loaded), pairs
 
 
 def _coverage(scan: ScanResult) -> tuple[str, dict[str, object], str]:
@@ -186,11 +196,11 @@ def _recommendations(
     scan = f.scan
     cuts = build_all_cuts(f)
     issues = build_all_issues(f)
-    internal, late = _internal_cycles(scan)
+    internal, late, inner = _internal_cycles(scan)
     owners = {item.rel_path: item.module for item in scan.files}
     for group in internal:
         is_late = group in late
-        cut = file_cycle_cut(len(cuts) + 1, group, owners[group[0]])
+        cut = file_cycle_cut(len(cuts) + 1, group, owners[group[0]], inner)
         cuts.append(soften_cycle(cut, len(group), is_late, f.layer_rules))
         advice = cycle_advice(is_late, f.layer_rules)
         issues.append(
@@ -198,7 +208,7 @@ def _recommendations(
                 "category": "Cycles",
                 "severity": "medium" if is_late else "high",
                 "principle": "ADP",
-                "where": ", ".join(group),
+                "where": name_files(group),
                 "metric": "Circular imports within a module"
                 + (f" · {LATE_NOTE}" if is_late else ""),
                 "suggestion": "Trace these imports and move the shared dependency out "
@@ -212,14 +222,29 @@ def _digest(value: object) -> str:
     return hashlib.sha256(json.dumps(value, sort_keys=True).encode()).hexdigest()
 
 
-def _bind_cuts(root: pathlib.Path, f: AnalysisFindings, cuts: list[dict[str, object]]) -> str:
+def _bind_cuts(
+    root: pathlib.Path, f: AnalysisFindings, cuts: list[dict[str, object]]
+) -> str:
     """Bind a recommendation to its scope, actual files, dependencies and content."""
     scan = f.scan
     config = root / "tsconfig.json"
-    config_hash = hashlib.sha256(config.read_bytes()).hexdigest() if config.is_file() else ""
-    sources = sorted((item.rel_path, item.sha256, item.imports, item.file_imports) for item in scan.files)
-    snapshot = _digest([str(root.resolve()), scan.source_root, sources, config_hash,
-                        scan.unsupported, scan.unresolved, f.git_pairs])
+    config_hash = (
+        hashlib.sha256(config.read_bytes()).hexdigest() if config.is_file() else ""
+    )
+    sources = sorted(
+        (item.rel_path, item.sha256, item.imports, item.file_imports)
+        for item in scan.files
+    )
+    snapshot = _digest(
+        [
+            scan.source_root,
+            sources,
+            config_hash,
+            scan.unsupported,
+            scan.unresolved,
+            f.git_pairs,
+        ]
+    )
     for cut in cuts:
         semantic = {k: v for k, v in cut.items() if k not in ("selected", "id")}
         cut["id"] = "C-" + _digest([snapshot, semantic])[:32]
@@ -234,7 +259,9 @@ def _history_status(enabled: bool, count: int, source_commits: int) -> str:
     return "available" if source_commits >= MIN_HISTORY_COMMITS else "too little"
 
 
-def _history_coverage(coverage: dict[str, object], enabled: bool, f: AnalysisFindings) -> None:
+def _history_coverage(
+    coverage: dict[str, object], enabled: bool, f: AnalysisFindings
+) -> None:
     coverage["gitCommits"] = f.history_size if enabled else None
     coverage["gitSourceCommits"] = f.source_commits if enabled else None
     coverage["gitStatus"] = _history_status(enabled, f.history_size, f.source_commits)
@@ -365,7 +392,10 @@ def _detect_wrappers(scan: ScanResult, edges: list[tuple[str, str]]) -> set[str]
     return {
         mod
         for mod, (code, fwd) in totals.items()
-        if out_counts[mod] == 1 and code > 0 and (fwd / code) >= WRAPPER_RATIO_THRESHOLD
+        if out_counts[mod] == 1
+        and code > 0
+        and (fwd / code) >= WRAPPER_RATIO_THRESHOLD
+        and mod not in ENTRY_MODULES
     }
 
 
@@ -467,7 +497,9 @@ def _analyze_git_history(
     if not commits:
         return {}, []
     prefix = _prefix(source_root)
-    mod_hits, pair_hits, total = _count_commit_pairs(commits, prefix, modules, owners or {})
+    mod_hits, pair_hits, total = _count_commit_pairs(
+        commits, prefix, modules, owners or {}
+    )
     return mod_hits, _filter_couplings(mod_hits, pair_hits, total)
 
 
@@ -479,7 +511,9 @@ def _source_commit_count(
     commits: list[list[str]], source_root: str, owners: dict[str, str]
 ) -> int:
     """Commits that touch at least one scanned module: the evidence coupling needs."""
-    return _count_commit_pairs(commits, _prefix(source_root), set(owners.values()), owners)[2]
+    return _count_commit_pairs(
+        commits, _prefix(source_root), set(owners.values()), owners
+    )[2]
 
 
 def _count_commit_pairs(
@@ -527,38 +561,35 @@ def _filter_couplings(
 def _read_git_commits(root: pathlib.Path) -> list[list[str]]:
     try:
         proc = subprocess.run(
-            ["git", "log", "-n", str(MAX_COMMITS), "--name-only", "--pretty=format:---"],
+            ["git", "-c", "core.quotePath=false", "log", "-n", str(MAX_COMMITS)]
+            + ["--name-only", "--relative", "--pretty=format:---"],
             cwd=str(root),
             capture_output=True,
-            text=True,
-            check=False,
+            encoding="utf-8",
+            errors="replace",
         )
     except OSError:
         return []
     if proc.returncode != 0:
         return []
-    commits: list[list[str]] = []
-    current: list[str] = []
-    for raw in proc.stdout.splitlines():
-        line = raw.strip()
-        if line == "---":
-            if current:
-                commits.append(current)
-                current = []
-        elif line:
-            current.append(line)
-    if current:
-        commits.append(current)
-    return commits
+    commits = re.split(r"(?m)^---$", proc.stdout)
+    paths = ([line.strip() for line in text.splitlines()] for text in commits)
+    return [touched for lines in paths if (touched := [line for line in lines if line])]
 
 
 def _modules_in_commit(
-    paths: list[str], prefix: str, modules: set[str], owners: dict[str, str] | None = None
+    paths: list[str],
+    prefix: str,
+    modules: set[str],
+    owners: dict[str, str] | None = None,
 ) -> set[str]:
     found: set[str] = set()
     for path in paths:
-        rel = path[len(prefix) :] if prefix and path.startswith(prefix) else path
+        if not path.startswith(prefix):
+            continue
+        rel = path[len(prefix) :]
         part = (owners or {}).get(rel) or top_folder(rel)
-        if part in modules:
+        # A README beside the entry files is not code, so it is no sign of coupling.
+        if part in modules and not (owners and part == "root" and rel not in owners):
             found.add(part)
     return found

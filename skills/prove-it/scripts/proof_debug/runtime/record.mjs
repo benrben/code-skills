@@ -12,7 +12,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { createRequire, syncBuiltinESMExports } from "node:module";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { inspect } from "node:util";
 import { isMainThread, Worker, workerData } from "node:worker_threads";
 
@@ -202,7 +202,8 @@ function recorder(post, write) {
 
 async function breakOnEveryLine(post, file) {
   const ids = [];
-  const url = "^(file://)?" + file.replace(/[.*+?^${}()|[\]\\]/g, "\\$&") + "$";
+  // CommonJS code has its plain path. A module has a URL, where a space is %20.
+  const url = "^(" + [file, pathToFileURL(file).href].map((name) => name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("|") + ")$";
   const lines = sourceLines(file);
   for (let line = 0; line < lines.length; line += 1) {
     if (!lines[line].trim() || /^\s*(\/\/|\/\*|\*)/.test(lines[line])) continue;

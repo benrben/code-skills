@@ -6,7 +6,7 @@ line. A production file the report does not mention was never loaded by the
 tests; every added code line in it counts as uncovered, because nothing ran
 it. That holds only for languages the test run measures: a JavaScript file
 in a Python project is "not measured", never "uncovered", because no Python
-test could cover it.
+test could cover it. A file that only declares types holds nothing to run.
 
 Readers live in ``gate_coverage_readers`` and the instrumented test commands
 in ``gate_coverage_recipes``; this module only judges the data.
@@ -20,6 +20,7 @@ from pathlib import Path
 from typing import Any
 
 from diff_scope import ChangeSet
+from gate_coverage_data import holds_code, reported_python_lines
 from gate_coverage_readers import CoverageData, FileCoverage
 from gate_types import (
     BLOCKED,
@@ -35,6 +36,12 @@ KEY = "coverage"
 TITLE = "Coverage"
 MAX_ITEMS = 50
 
+# One test run measures all of a family, so a report that lists one of its
+# languages speaks for the others too.
+_FAMILIES = (
+    frozenset(".js .jsx .mjs .cjs .ts .tsx .mts .cts".split()),
+    frozenset({".java", ".kt"}),
+)
 _COMMENT_PREFIXES = ("#", "//", "/*", "*", "--")
 
 
@@ -126,6 +133,8 @@ def file_scope(
         scope.never_loaded = True
         scope.uncovered = added_code_lines(relative, lines, changes)
         return scope
+    if changes.incremental and relative.lower().endswith(".py"):
+        added = reported_python_lines(added, lines, coverage)
     for line in added & coverage.lines.keys():
         (scope.covered if coverage.lines[line] > 0 else scope.uncovered).add(line)
     scope.branches = {
@@ -238,18 +247,50 @@ def _functions_by_path(
     return grouped
 
 
+def report_languages(
+    data: CoverageData, measures: Collection[str] | None
+) -> Collection[str] | None:
+    """The file extensions the test run measures. A configured report does not
+    say, so there it is whatever the report lists (None: it lists nothing)."""
+    if measures is not None or not data:
+        return measures
+    listed = {Path(path).suffix.lower() for path in data}
+    return listed.union(*(family for family in _FAMILIES if family & listed))
+
+
 def is_measured(path: str, measures: Collection[str] | None) -> bool:
     """Whether the test run measures files like ``path`` (None: every file)."""
     return measures is None or Path(path).suffix.lower() in measures
 
 
-@dataclasses.dataclass
+@dataclasses.dataclass(frozen=True)
 class Collected:
     """In-scope files with measured added lines, and the paths of in-scope
-    files with added code in a language this test run does not measure."""
+    files with added code in a language this test run does not measure, or
+    with only declarations that no test could run."""
 
-    scopes: list[FileScope] = dataclasses.field(default_factory=list)
-    not_measured: list[str] = dataclasses.field(default_factory=list)
+    scopes: list[FileScope]
+    not_measured: list[str]
+    no_code: list[str]
+
+
+def _nothing_ran(coverage: FileCoverage | None) -> bool:
+    return coverage is None or not any(coverage.lines.values())
+
+
+def _left_out(
+    relative: str,
+    text: str,
+    coverage: FileCoverage | None,
+    measures: Collection[str] | None,
+    collected: Collected,
+) -> list[str] | None:
+    """The list a file belongs on when no test could cover it here."""
+    if _nothing_ran(coverage) and not holds_code(relative, text):
+        return collected.no_code
+    if coverage is None and not is_measured(relative, measures):
+        return collected.not_measured
+    return None
 
 
 def collect_scopes(
@@ -263,16 +304,18 @@ def collect_scopes(
 
     A file the report lists is always measured; one it does not list is
     never loaded only when the test run measures its language."""
-    collected = Collected()
+    collected = Collected([], [], [])
     for path in files:
         relative = normalize_path(path, root)
         if not changes.includes(relative):
             continue
-        lines = split_lines(read_text(path))
+        text = read_text(path)
+        lines = split_lines(text)
         coverage = data.get(relative)
-        if coverage is None and not is_measured(relative, measures):
+        left_out = _left_out(relative, text, coverage, measures, collected)
+        if left_out is not None:
             if added_code_lines(relative, lines, changes):
-                collected.not_measured.append(relative)
+                left_out.append(relative)
             continue
         scope = file_scope(relative, lines, changes, coverage)
         if scope.covered or scope.uncovered or scope.branches:
@@ -300,6 +343,7 @@ def _measurements(
         "files": len(scopes),
         "never_loaded": sorted(scope.path for scope in scopes if scope.never_loaded),
         "not_measured": sorted(collected.not_measured),
+        "no_code": sorted(collected.no_code),
         "line_coverage_limit": limits.line,
         "branch_coverage_limit": limits.branch,
     }
@@ -347,6 +391,10 @@ def _not_measured_detail(path: str) -> str:
     return f"{path}: not measured (this test run cannot measure {suffix} files)."
 
 
+def _no_code_details(collected: Collected) -> list[str]:
+    return [f"{path}: no executable code to test." for path in collected.no_code]
+
+
 def _details(
     totals: Totals, collected: Collected, items: Sequence[GateItem]
 ) -> list[str]:
@@ -357,6 +405,7 @@ def _details(
         if scope.never_loaded:
             details.append(f"{scope.path}: never loaded by tests.")
     details.extend(_not_measured_detail(path) for path in collected.not_measured)
+    details.extend(_no_code_details(collected))
     if totals.branch_percent is None:
         details.append("Branch coverage not reported by this runtime for these lines.")
     return details
@@ -407,6 +456,7 @@ def evaluate_coverage(
     if data is None or not report_fresh:
         return _missing_report(problem, prerequisite)
     limits = CoverageLimits.from_thresholds(thresholds)
+    measures = report_languages(data, measures)
     collected = collect_scopes(root, files, changes, data, measures)
     totals = _totals(collected.scopes)
     measurements = _measurements(changes, totals, collected, limits)
@@ -414,7 +464,12 @@ def evaluate_coverage(
         if collected.not_measured:
             return _only_unmeasured(collected)
         return GateOutcome(
-            KEY, TITLE, PASS, "No changed executable lines.", measurements=measurements
+            KEY,
+            TITLE,
+            PASS,
+            "No changed executable lines.",
+            _no_code_details(collected),
+            measurements=measurements,
         )
     failed = _failures(totals, limits)
     items = _failure_items(collected.scopes, functions, limits, failed)
@@ -459,6 +514,7 @@ def coverage_lookup(
     data: CoverageData, measures: Collection[str] | None = None
 ) -> Callable[[str, int, int], float | None]:
     """``function_line_coverage`` bound to one report, as gate_complexity wants."""
+    measures = report_languages(data, measures)
 
     def lookup(path: str, start: int, end: int) -> float | None:
         return function_line_coverage(data, path, start, end, measures)

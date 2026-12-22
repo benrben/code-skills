@@ -245,7 +245,8 @@ _VITEST = re.compile(r"^\s*Tests\s{2,}(.+?)\s*\((\d+)\)\s*$", re.MULTILINE)
 
 
 def parse_vitest(text: str) -> TestExecution | None:
-    """Vitest: ``Tests  2 failed | 10 passed (12)``, summed over workspaces."""
+    """Vitest: ``Tests  2 failed | 10 passed (12)``, summed over workspaces.
+    Tests with an outcome this parser does not know count as skipped."""
     executed = 0
     counts: Counter[str] = Counter()
     for match in _VITEST.finditer(text):
@@ -255,12 +256,13 @@ def parse_vitest(text: str) -> TestExecution | None:
             counts.update(found)
     if not counts:
         return None
+    failed = counts["failed"] + counts["errors"]
     return measured_execution(
         "vitest",
         executed=executed,
         passed=counts["passed"],
-        failed=counts["failed"] + counts["errors"],
-        skipped=counts["skipped"] + counts["todo"],
+        failed=failed,
+        skipped=max(0, executed - counts["passed"] - failed),
         retried=counts["retried"],
     )
 
@@ -351,6 +353,53 @@ def parse_mocha(text: str) -> TestExecution | None:
         passed=counts["passing"],
         failed=counts["failing"],
         skipped=counts["pending"],
+    )
+
+
+_DENO = re.compile(r"^(?:ok|FAILED) \| \d+ passed.*$", re.MULTILINE)
+_DENO_COUNT = re.compile(r"(\d+) (passed|failed|ignored|filtered out)")
+_DENO_IGNORED_STEPS = re.compile(r"\d+ ignored \((\d+) steps?\)")
+
+
+def parse_deno(text: str) -> TestExecution | None:
+    """Deno: ``ok | 3 passed (2 steps) | 0 failed | 1 ignored | 2 filtered
+    out (4ms)``, summed over runs. Ignored steps count as skipped too."""
+    summary = "\n".join(_DENO.findall(text))
+    if not summary:
+        return None
+    counts = word_counts(_DENO_COUNT, summary)
+    steps = sum(int(amount) for amount in _DENO_IGNORED_STEPS.findall(summary))
+    skipped = counts["ignored"] + steps
+    return measured_execution(
+        "deno",
+        executed=counts["passed"] + counts["failed"] + skipped,
+        passed=counts["passed"],
+        failed=counts["failed"],
+        skipped=skipped,
+        deselected=counts["filtered out"],
+    )
+
+
+_BUN = re.compile(
+    r"^((?:[ \t]*\d+ .*\n){1,8})Ran (\d+) tests? across \d+ files?\.", re.MULTILINE
+)
+_BUN_COUNT = re.compile(r"(\d+) (.+)")
+_BUN_KINDS = frozenset({"pass", "fail", "expect() calls"})
+
+
+def parse_bun(text: str) -> TestExecution | None:
+    """Bun: `` 2 pass``, `` 8 fail``, ``Ran 10 tests across 2 files.``. Only
+    those two counts are documented, so a summary with another one, or one
+    that does not add up, stays unmeasured."""
+    counts: Counter[str] = Counter()
+    for block, total in _BUN.findall(text):
+        counts["total"] += int(total)
+        counts.update(word_counts(_BUN_COUNT, block))
+    known = counts.keys() <= _BUN_KINDS | {"total"}
+    if not counts or not known or counts["pass"] + counts["fail"] != counts["total"]:
+        return None
+    return parts_execution(
+        "bun", passed=counts["pass"], failed=counts["fail"], skipped=0
     )
 
 

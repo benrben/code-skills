@@ -124,6 +124,91 @@ class ChangedLines(Repo):
             files, {"my file.py": [("-", 1, 1, "old"), ("+", 2, 1, "new")]}
         )
 
+    def test_paths_are_named_from_the_root_in_a_subfolder(self) -> None:
+        write(self.root, "pkg/app.py", "x = 1\n")
+        write(self.root, "app.py", "x = 1\n")
+        git(self.root, "add", "-A")
+        git(self.root, "commit", "-qm", "two apps")
+        write(self.root, "pkg/app.py", "x = 2\n")
+        write(self.root, "app.py", "x = 2\n")
+        write(self.root, "pkg/new.py", "y = 1\n")
+        self.assertEqual(
+            changes.changed_lines(self.root / "pkg"), {"app.py": [1], "new.py": [1]}
+        )
+
+    def test_the_users_own_diff_settings_do_not_change_the_paths(self) -> None:
+        write(self.root, "README.md", "changed\n")
+        for setting in ("diff.mnemonicPrefix", "diff.noprefix"):
+            with self.subTest(setting):
+                git(self.root, "config", setting, "true")
+                self.assertEqual(changes.changed_lines(self.root), {"README.md": [1]})
+                git(self.root, "config", "--unset", setting)
+
+    def test_a_repository_without_a_commit_counts_every_file(self) -> None:
+        fresh = self.root.parent / "fresh"
+        fresh.mkdir()
+        git(fresh, "init", "-q")
+        write(fresh, "staged.py", "x = 1\n")
+        git(fresh, "add", "-A")
+        write(fresh, "new.py", "y = 1\ny = 2\n")
+        self.assertEqual(
+            changes.changed_lines(fresh), {"staged.py": [1], "new.py": [1, 2]}
+        )
+
+    def test_a_folder_outside_git_gets_a_one_line_reason(self) -> None:
+        plain = self.root.parent / "plain"
+        plain.mkdir()
+        with self.assertRaisesRegex(RuntimeError, "not a git repository") as caught:
+            changes.changed_lines(plain)
+        self.assertEqual(len(str(caught.exception).splitlines()), 1)
+
+    def test_text_that_is_not_utf8_is_read_and_binary_files_are_not(self) -> None:
+        (self.root / "old.py").write_bytes(b"# caf\xe9\nx = 1\n")
+        git(self.root, "add", "-A")
+        git(self.root, "commit", "-qm", "latin")
+        (self.root / "old.py").write_bytes(b"# caf\xe9\nx = 2\n")
+        (self.root / "new.py").write_bytes(b"# caf\xe9\n")
+        (self.root / "blob.bin").write_bytes(b"\x89PNG\x00\x01")
+        self.assertEqual(
+            changes.changed_lines(self.root), {"old.py": [2], "new.py": [1]}
+        )
+        self.assertIsNone(changes.read_source(self.root / "gone.py"))
+
+    def test_only_a_newline_ends_a_line_as_git_counts_them(self) -> None:
+        self.assertEqual(
+            changes.split_lines("a\x0cb\r\nc\u2028d\n"), ["a\x0cb", "c\u2028d"]
+        )
+        self.assertEqual(changes.split_lines("a"), ["a"])
+        self.assertEqual(changes.split_lines(""), [])
+
+    def test_the_code_digest_follows_the_code_not_the_commits(self) -> None:
+        def digest() -> str:
+            return str(changes.code_digest(self.root, ["out/junit.xml"]))
+
+        write(self.root, "app.py", "x = 1\n")
+        git(self.root, "add", "-A")
+        git(self.root, "commit", "-qm", "app")
+        clean = digest()
+        write(self.root, "app.py", "x = 2\n")
+        write(self.root, "new.py", "y = 1\n")
+        dirty = digest()
+        self.assertNotEqual(dirty, clean)
+        for name in (
+            ".proof/demo/runs.jsonl",
+            "out/junit.xml",
+            "run.log",
+            "app/__pycache__/a.pyc",
+            ".coverage.host.1",
+        ):
+            with self.subTest(name):
+                write(self.root, name, "made by a run\n")
+                self.assertEqual(digest(), dirty)
+        git(self.root, "add", "app.py", "new.py")
+        git(self.root, "commit", "-qm", "more")
+        self.assertEqual(digest(), dirty)
+        (self.root / "new.py").unlink()
+        self.assertNotEqual(digest(), dirty)
+
 
 class BreakRules(unittest.TestCase):
     def mutants(
@@ -204,6 +289,70 @@ class BreakRules(unittest.TestCase):
         mutant = mutations.Mutant("a.py", 2, "x", "b = 1", "b = 2")
         self.assertEqual(
             mutations.apply("a = 0\r\nb = 1\r\n", mutant), "a = 0\r\nb = 2\r\n"
+        )
+
+    def test_a_break_that_would_not_compile_is_left_out(self) -> None:
+        python = "def f(a):\n    return sum(\n        a\n    )\n"
+        self.assertEqual(self.mutants("a.py", python), [])
+        whole = "def f(a):\n    return sum(a)\n"
+        self.assertEqual(
+            self.mutants("a.py", whole), [(2, "return None", "    return None")]
+        )
+        for path, line in (
+            ("a.js", "  return {"),
+            ("a.tsx", "  return ("),
+            ("a.jsx", "  return <Cart>"),
+            ("a.js", "  return `total"),
+            ("a.js", "const f = () => { return a }"),
+            ("a.js", "  return cart.code ? priced(cart)"),
+            ("a.rb", "  return items.map do |x|"),
+        ):
+            with self.subTest(line):
+                self.assertEqual(self.mutants(path, line + "\n"), [])
+        for path, line, broken in (
+            ("a.jsx", "  return <Cart/>;", "  return null;"),
+            ("a.js", "  if (x) return f(a);", "  if (x) return null;"),
+            ("a.js", "  return a ? b : c;", "  return null;"),
+            ("a.js", "  return a?.b ?? c;", "  return null;"),
+            ("a.rb", "  return [a, b]", "  return nil"),
+        ):
+            with self.subTest(line):
+                self.assertEqual(self.mutants(path, line + "\n")[-1][2], broken)
+
+    def test_a_break_left_out_frees_its_place_on_the_line(self) -> None:
+        text = "def f(a):\n    return a > 1 and g(\n        a\n    )\n"
+        self.assertEqual(
+            [rule for _, rule, _ in self.mutants("a.py", text, per_line=9)],
+            ["> to >=", "and to or", "number + 1"],
+        )
+
+    def test_python_newer_than_this_one_is_judged_by_its_brackets(self) -> None:
+        text = "def f(a) ?:\n    return sum(\n        a)\n    return a\n"
+        self.assertEqual(
+            self.mutants("a.py", text), [(4, "return None", "    return None")]
+        )
+
+    def test_a_rust_macro_keeps_its_mark(self) -> None:
+        self.assertEqual(self.mutants("a.rs", 'println!("x");\n'), [])
+        self.assertEqual(self.mutants("a.rs", "if !ok {\n"), [(1, "drop !", "if ok {")])
+
+    def test_text_in_an_f_string_that_spans_lines_stays_whole(self) -> None:
+        text = 'def q(n):\n    s = f"""\n    a > 2 and {n}\n    """\n    return s\n'
+        self.assertEqual(
+            self.mutants("a.py", text), [(5, "return None", "    return None")]
+        )
+
+    def test_a_form_feed_does_not_move_the_line_numbers(self) -> None:
+        text = "a = b\n\x0c\ndef f(b):\n    return b\n"
+        found = mutations.file_mutants("a.py", text, [4], 2)
+        self.assertEqual([m.original for m in found], ["    return b"])
+
+    def test_windows_line_endings_stay_out_of_a_break(self) -> None:
+        text = "def f(b):\r\n    return b\r\n"
+        found = mutations.file_mutants("a.py", text, [2], 2)
+        self.assertEqual([m.mutated for m in found], ["    return None"])
+        self.assertEqual(
+            mutations.apply(text, found[0]), "def f(b):\r\n    return None\r\n"
         )
 
 
@@ -307,6 +456,51 @@ class BreakIt(Repo):
         self.assertFalse(break_it.chosen("other.py", ["other"]))
         self.assertFalse(break_it.chosen("README.md", []))
         self.assertTrue(break_it.chosen("other/extra.py", ["other"]))
+
+    def test_in_place_mode_gives_back_the_same_bytes(self) -> None:
+        self.project(STRONG)
+        source = FEE.replace("\n", "\r\n").encode() + b"# caf\xe9\r\n"
+        (self.root / "fee.py").write_bytes(b"# coding: latin-1\r\n" + source)
+        code, out = self.run_cli("--in-place", "--", *TEST_COMMAND)
+        self.assertEqual(code, 0, out)
+        self.assertIn("BREAK_IT=PASS tried=6 missed=0", out)
+        self.assertEqual(
+            (self.root / "fee.py").read_bytes(), b"# coding: latin-1\r\n" + source
+        )
+
+    def test_breaks_past_the_limit_are_counted(self) -> None:
+        self.project(STRONG)
+        code, out = self.run_cli("--max", "2", "--", *TEST_COMMAND)
+        self.assertEqual(code, 0, out)
+        self.assertIn("BREAK_IT=PASS tried=2 missed=0 skipped=4", out)
+        self.assertIn("4 more breaks were not tried", out)
+        as_json = json.loads(
+            self.run_cli("--json", "--max", "2", "--", *TEST_COMMAND)[1]
+        )
+        self.assertEqual(as_json["skipped"], 4)
+        self.assertNotIn("skipped", self.run_cli("--", *TEST_COMMAND)[1])
+
+    def test_no_break_that_compiles_is_not_a_pass(self) -> None:
+        write(self.root, "fee.py", "def fee(a):\n    return sum(\n        a\n    )\n")
+        code, out = self.run_cli("--", *TEST_COMMAND)
+        self.assertEqual(code, 0)
+        self.assertIn("BREAK_IT=NONE\nNo changed source lines to break", out)
+
+    def test_a_missed_line_that_is_not_utf8_can_be_printed(self) -> None:
+        self.project(WEAK)
+        (self.root / "fee.py").write_bytes(
+            FEE.encode() + b"def two():\n    return 2  # caf\xe9\n"
+        )
+        code, out = self.run_cli("--", *TEST_COMMAND)
+        self.assertEqual(code, 1)
+        out.encode("utf-8")
+        self.assertIn("caf?", out)
+
+    def test_every_break_missed_points_at_an_installed_copy(self) -> None:
+        self.project(WEAK)
+        self.assertIn("try --in-place", self.run_cli("--", *TEST_COMMAND)[1])
+        self.project(STRONG)
+        self.assertNotIn("try --in-place", self.run_cli("--", *TEST_COMMAND)[1])
 
 
 LEAKER = (

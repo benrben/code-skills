@@ -91,11 +91,11 @@ from pygments.util import ClassNotFound
 
 request = json.loads(sys.stdin.read())
 result = {"files": {}, "skipped": {}}
-for filename in request["files"]:
+for filename, read_as in request["files"]:
     try:
         with open(filename, encoding="utf-8", errors="replace") as handle:
             text = handle.read()
-        lexer = get_lexer_for_filename(filename, text, stripnl=False)
+        lexer = get_lexer_for_filename(read_as, text, stripnl=False)
     except ClassNotFound:
         result["skipped"][filename] = "no Pygments lexer"
         continue
@@ -156,7 +156,10 @@ def tokenize_sources(
     """Run the Pygments helper over ``files`` and normalize its tokens."""
     if not files:
         return TokenizedSources({}, [])
-    request = json.dumps({"files": [str(Path(path).resolve()) for path in files]})
+    names = [Path(path).resolve().as_posix() for path in files]
+    request = json.dumps(
+        {"files": [(name, source_files.tool_name(name)) for name in names]}
+    )
     output = _run_helper(tool_python, request, timeout_seconds)
     return parse_helper_output(output, root)
 

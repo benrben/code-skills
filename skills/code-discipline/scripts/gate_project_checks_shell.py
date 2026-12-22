@@ -47,6 +47,9 @@ _HEADER_WORDS = frozenset({"for", "case", "select", "function"})
 _BRANCH_WORDS = frozenset({"then", "else", "elif", "fi", "esac", "do"})
 _LOOP_END = "done"
 
+_MESSAGES = frozenset({"echo", "printf", "true", ":"})
+_SUCCESSES = (["exit"], ["exit", "0"])
+
 # Commands whose failure does not weaken a check: housekeeping, messages, and
 # data sources that feed a pipe.
 QUIET_COMMANDS = frozenset(
@@ -292,6 +295,27 @@ def _units(lists: Iterable[AndOr]) -> Iterable[Unit]:
     for and_or in lists:
         for pipeline in and_or.pipelines:
             yield from pipeline
+
+
+def _commands(lists: Iterable[AndOr]) -> Iterable[Command]:
+    for unit in _units(lists):
+        if isinstance(unit, Group):
+            yield from _commands(unit.body)
+        else:
+            yield unit
+
+
+def only_prints(text: str) -> bool:
+    """Whether this shell text does nothing but print and succeed, as the
+    placeholder scripts ``echo no lint`` and ``exit 0`` do."""
+    return all(
+        not words or words[0] in _MESSAGES or words in _SUCCESSES
+        for words in map(_program_words, _commands(parse(text)))
+    )
+
+
+def _program_words(command: Command) -> list[str]:
+    return command_words(command.words)
 
 
 def _loud_command(units: Iterable[Unit]) -> Command | None:

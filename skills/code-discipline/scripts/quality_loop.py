@@ -71,6 +71,12 @@ class RunFiles:
 # --- Command line -------------------------------------------------------------
 
 
+def commit_reference(value: str) -> str:
+    if not value:
+        raise argparse.ArgumentTypeError("the commit REF is empty")
+    return value
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--root", default=".", help="repository root")
@@ -96,6 +102,7 @@ def build_parser() -> argparse.ArgumentParser:
         "--commit",
         nargs="?",
         const="HEAD",
+        type=commit_reference,
         metavar="REF",
         help="judge the lines one commit changed (default REF: HEAD)",
     )
@@ -284,7 +291,7 @@ def analyze(
     if args.gate_script:
         policy.append(Path(args.gate_script).resolve())
     outputs = {files.html, files.state}
-    before = quality_evidence.fingerprint(root, policy, outputs)
+    before = quality_evidence.input_digests(root, policy, outputs)
     changes = change_set(args, root)
     thresholds = load_thresholds(files.thresholds)
     config = load_config(files.config if files.config.is_file() else None)
@@ -308,12 +315,14 @@ def analyze(
         tools=tools,
         runner=runner_for(root),
     )
+    own = {*outputs, evidence.store, repository_lock_path(root)}
+    note_empty_scope(analysis, changes, {display_path(path, root) for path in own})
     quality_replay.check_prior_tests(analysis, root, changes, config, thresholds)
     evidence.finish(
         analysis,
         key,
         before,
-        quality_evidence.fingerprint(root, policy, outputs),
+        quality_evidence.input_digests(root, policy, outputs),
         changes,
         args.allow_test_removal,
     )
@@ -321,6 +330,17 @@ def analyze(
     if args.commit:
         analysis.scope = quality_run.scope_description(changes.kind, args.commit)
     return analysis
+
+
+def note_empty_scope(analysis: Analysis, changes: ChangeSet, own: set[str]) -> None:
+    """A run without a change to judge must not certify one. The files that
+    ``own`` names are written by the loop itself, so they are no change."""
+    changed = (changes.files.keys() | changes.deleted) - own
+    analysis.nothing_changed = changes.incremental and not changed
+    if analysis.nothing_changed and analysis.mode == PARTIAL:
+        analysis.notes.append(
+            "Nothing changed in this scope: a gate that judges changes had no input."
+        )
 
 
 def error_analysis(args: argparse.Namespace, root: Path, message: str) -> Analysis:
@@ -347,11 +367,19 @@ def exit_code(analysis: Analysis) -> int:
     return 0 if analysis.status in ("pass", "selected_pass") else 1
 
 
+def check_outputs(files: RunFiles) -> None:
+    """Fail before the gates run when the report cannot be written after them."""
+    if files.html.is_dir():
+        raise ValueError(f"the report path is a folder: {files.html}")
+    files.artifact_dir.mkdir(parents=True, exist_ok=True)
+    if not os.access(files.artifact_dir, os.W_OK):
+        raise ValueError(f"cannot write the report in {files.artifact_dir}")
+
+
 def write_artifacts(
     analysis: Analysis, files: RunFiles, error: str | None
 ) -> dict[str, Any]:
     """Write the HTML report and the state file; return the state."""
-    files.artifact_dir.mkdir(parents=True, exist_ok=True)
     state = analysis_state(analysis, str(files.html))
     state["state_path"] = str(files.state)
     if error:
@@ -369,6 +397,7 @@ def previous_state_for(path: Path) -> dict[str, Any] | None:
 
 def run_locked(args: argparse.Namespace, root: Path) -> int:
     files = resolve_run_files(args, root)
+    check_outputs(files)
     previous = previous_state_for(files.state)
     error: str | None = None
     try:
@@ -403,10 +432,14 @@ def raise_keyboard_interrupt(_signum: int, _frame: Any) -> None:
 def install_interrupt_handlers() -> None:
     signal.signal(signal.SIGINT, raise_keyboard_interrupt)
     signal.signal(signal.SIGTERM, raise_keyboard_interrupt)
+    # A closed terminal stops the run like Ctrl-C, unless nohup ignores it.
+    hangup = getattr(signal, "SIGHUP", None)
+    if hangup is not None and signal.getsignal(hangup) != signal.SIG_IGN:
+        signal.signal(hangup, raise_keyboard_interrupt)
 
 
 def default_artifact_dir(root: Path) -> Path:
-    cache = Path(os.environ.get("XDG_CACHE_HOME", Path.home() / ".cache"))
+    cache = Path(os.environ.get("XDG_CACHE_HOME") or Path.home() / ".cache")
     digest = hashlib.sha256(str(root).encode()).hexdigest()[:12]
     return cache / "repo-quality-loop" / f"{root.name}-{digest}"
 
@@ -509,7 +542,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     try:
         with repository_run_lock(root):
             return run_locked(args, root)
-    except ConcurrentRunError as error:
+    except (ConcurrentRunError, OSError, ValueError) as error:
         print(f"error: {error}", file=sys.stderr)
         return 2
     except KeyboardInterrupt:

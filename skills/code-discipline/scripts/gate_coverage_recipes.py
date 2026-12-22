@@ -150,6 +150,8 @@ _RUBY_PROGRAMS = {"bundle", "rspec", "rake", "ruby"}
 # Directories under the root whose Python files are never production code.
 _PYTHON_OMITTED = ("tests", "test", ".venv", "venv", "node_modules")
 _NODE_EXTENSIONS = frozenset({".js", ".jsx", ".mjs", ".cjs", ".ts", ".tsx", ".vue"})
+# Jest and Vitest also measure these; c8 leaves them out of its report.
+_RUNNER_EXTENSIONS = _NODE_EXTENSIONS | {".mts", ".cts"}
 
 
 # --- Python ------------------------------------------------------------------
@@ -275,7 +277,7 @@ def _node_recipe(plan: _Plan) -> Recipe | str:
     if flags is None:
         return _c8_recipe(plan, directory, report, setup)
     command = _with_arguments(plan, flags)
-    return Recipe(command, {}, report, "lcov", setup, measures=_NODE_EXTENSIONS)
+    return Recipe(command, {}, report, "lcov", setup, measures=_RUNNER_EXTENSIONS)
 
 
 def _c8_recipe(

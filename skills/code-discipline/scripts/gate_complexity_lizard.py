@@ -42,7 +42,7 @@ HELPER_TIMEOUT_SECONDS = 600
 
 # Runs inside the tool interpreter, after the source of
 # ``gate_complexity_python`` (see ``LIZARD_HELPER``). Reads
-# {"files": [{"path", "text"}]} on stdin and prints {"functions",
+# {"files": [{"path", "read_as", "text"}]} on stdin and prints {"functions",
 # "unsupported", "errors"} as JSON on stdout; each error is {"path",
 # "message"}. The probe wraps the counter that lizard 1.26's cognitive
 # extension creates per file and records how many nesting frames it has open
@@ -122,20 +122,20 @@ def main():
     request = json.load(sys.stdin)
     result = {"functions": [], "unsupported": [], "errors": []}
     for entry in request["files"]:
-        path, text = entry["path"], entry["text"]
-        reader = get_reader_for(path)
+        path, text, name = entry["path"], entry["text"], entry["read_as"]
+        reader = get_reader_for(name)
         if reader is None:
             result["unsupported"].append(path)
             continue
         try:
-            rows = measure(path, text)
+            rows = measure(name, text)
             if reader is PythonReader:
                 rows = remeasure_python(path, text, rows, result["errors"])
         except Exception as error:
             message = f"{type(error).__name__}: {error}"
             result["errors"].append({"path": path, "message": message})
             continue
-        result["functions"].extend(rows)
+        result["functions"].extend({**row, "path": path} for row in rows)
     json.dump(result, sys.stdout)
 
 
@@ -223,10 +223,14 @@ def analyze_functions(
     if not texts:
         return [], [], errors
     payload = [
-        {"path": path, "text": neutralize_forgiveness(text)}
+        {
+            "path": path,
+            "read_as": source_files.tool_name(path),
+            "text": neutralize_forgiveness(text),
+        }
         for path, text in texts.items()
     ]
-    result, run_errors = _run_helper(tool_python, root, payload, timeout_seconds)
+    result, run_errors = _run_helper(tool_python, payload, timeout_seconds)
     errors.extend(run_errors)
     if result is None:
         return [], [], errors
@@ -258,15 +262,16 @@ def _read_sources(
 
 def _run_helper(
     tool_python: ToolPython,
-    root: Path,
     payload: list[dict[str, str]],
     timeout_seconds: int,
 ) -> tuple[dict[str, Any] | None, list[AnalysisError]]:
+    """The payload holds the source text, so the helper runs outside the project:
+    a project file named ``json.py`` must not replace the library."""
     command = [tool_python.executable, "-c", LIZARD_HELPER]
     try:
         completed = subprocess.run(
             command,
-            cwd=root,
+            cwd=Path(__file__).resolve().parent,
             input=json.dumps({"files": payload}),
             capture_output=True,
             text=True,

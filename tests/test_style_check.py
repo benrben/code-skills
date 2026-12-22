@@ -49,6 +49,16 @@ class ProseBlockTests(unittest.TestCase):
             ],
         )
 
+    def test_text_inside_a_spaced_list_is_prose_and_its_code_is_not(self) -> None:
+        text = (
+            "- one\n\n    - nested\n\n          code = 1\n\n"
+            "1. step\n\n    more prose\n\nPlain.\n\n    code = 2\n"
+        )
+        self.assertEqual(
+            self.blocks(text),
+            [(1, "one"), (3, "nested"), (7, "step"), (9, "more prose"), (11, "Plain.")],
+        )
+
     def test_table_cells_are_blocks_and_the_rule_row_is_skipped(self) -> None:
         text = "| Gate | Meaning |\n| --- | :-- |\n| Tests |  |\n"
         self.assertEqual(self.blocks(text), [(1, "Gate"), (1, "Meaning"), (3, "Tests")])
@@ -160,6 +170,24 @@ class CommandTests(unittest.TestCase):
         self.assertEqual(code, 1)
         self.assertIn("note.md: 0 long of 1 sentences", output)
         self.assertIn("1 listed words", output)
+
+    def test_an_unreadable_file_is_an_error_and_not_a_finding(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            latin = Path(directory) / "latin.md"
+            latin.write_bytes(b"caf\xe9\n")
+            for path in (Path(directory) / "gone.md", latin):
+                with self.subTest(path=path.name):
+                    with contextlib.redirect_stderr(io.StringIO()) as errors:
+                        with self.assertRaises(SystemExit) as stopped:
+                            self.run_main(str(path))
+                    self.assertEqual(stopped.exception.code, 2)
+                    self.assertIn(f"cannot read {path}", errors.getvalue())
+
+    def test_a_byte_order_mark_does_not_expose_front_matter(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "note.md"
+            path.write_bytes(b"\xef\xbb\xbf---\ntext: utilize\n---\nHi.\n")
+            self.assertEqual(self.run_main(str(path)), (0, "STYLE_ITEMS=0\n"))
 
     def test_the_script_runs_as_a_program(self) -> None:
         result = subprocess.run(

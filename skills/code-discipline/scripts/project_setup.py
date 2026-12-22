@@ -11,6 +11,13 @@ from typing import Any, Iterator
 import quality_config
 from source_files import discover_source_files, walk_files
 
+IGNORED_RESULTS = """\
+# Results of a run. Commit the policy files beside this one.
+/quality-gate-state.json
+/quality-gate-report.html
+/quality-loop/
+"""
+
 
 def add_setup_arguments(parser: argparse.ArgumentParser) -> None:
     parser.add_argument(
@@ -82,6 +89,16 @@ def configured_source(config_path: Path) -> dict[str, Any]:
     return source if isinstance(source, dict) else {}
 
 
+def write_ignore_file(folder: Path) -> Path | None:
+    """Write ``.gitignore`` in the policy ``folder`` for the results of a run, never for the
+    policy files; None when it exists or there is no such folder."""
+    path = folder / ".gitignore"
+    if path.exists() or not folder.is_dir():
+        return None
+    path.write_text(IGNORED_RESULTS, encoding="utf-8")
+    return path
+
+
 def init_lines(root: Path) -> Iterator[str]:
     config_path = root / quality_config.CONFIG_NAME
     yield written_line(quality_config.write_initial_config(root), config_path)
@@ -91,6 +108,12 @@ def init_lines(root: Path) -> Iterator[str]:
         root / quality_config.THRESHOLDS_NAME,
         defaults,
     )
+    ignore = write_ignore_file(config_path.parent)
+    if ignore:
+        yield f"Wrote {ignore}"
+    if config_path.is_file():
+        for note in quality_config.policy_notes(root):
+            yield f"Note: {note}"
     for message in (
         quality_config.ensure_git_repository(root),
         init_scale_message(root, configured_source(config_path)),

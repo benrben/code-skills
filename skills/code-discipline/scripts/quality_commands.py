@@ -13,7 +13,7 @@ import shlex
 import signal
 import subprocess
 import time
-from collections.abc import Mapping, Sequence
+from collections.abc import Collection, Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
@@ -43,6 +43,29 @@ OFFLINE_ENVIRONMENT = {
     "GOTOOLCHAIN": "local",
 }
 
+# Git hands a hook its repository's place. A command that works in another
+# folder must not inherit them, or it changes the hook's repository instead.
+GIT_PLACE_VARIABLES = frozenset(
+    {
+        "GIT_ALTERNATE_OBJECT_DIRECTORIES",
+        "GIT_COMMON_DIR",
+        "GIT_DIR",
+        "GIT_GRAFT_FILE",
+        "GIT_INDEX_FILE",
+        "GIT_NAMESPACE",
+        "GIT_OBJECT_DIRECTORY",
+        "GIT_PREFIX",
+        "GIT_QUARANTINE_PATH",
+        "GIT_SHALLOW_FILE",
+        "GIT_WORK_TREE",
+    }
+)
+
+
+def environment_without(names: Collection[str]) -> dict[str, str]:
+    """The inherited environment except ``names``."""
+    return {key: value for key, value in os.environ.items() if key not in names}
+
 
 def project_execution_env(extra: Mapping[str, str] | None = None) -> dict[str, str]:
     """Variables that stop common package managers from restoring dependencies,
@@ -69,8 +92,11 @@ def run_command(
     root: Path,
     timeout_seconds: int,
     env: Mapping[str, str] | None = None,
+    *,
+    without: Collection[str] = (),
 ) -> CommandRun:
-    """Run ``command`` in ``root`` with ``env`` over the inherited environment.
+    """Run ``command`` in ``root`` with ``env`` over the inherited environment,
+    which loses the variables ``without`` names. The command reads no input.
 
     Exit 124 means it timed out (the whole process tree is stopped); 127
     means it could not start."""
@@ -79,7 +105,8 @@ def run_command(
         process = subprocess.Popen(
             list(command),
             cwd=root,
-            env={**os.environ, **(env or {})},
+            env={**environment_without(without), **(env or {})},
+            stdin=subprocess.DEVNULL,
             stdout=subprocess.PIPE,
             stderr=subprocess.STDOUT,
             text=True,

@@ -292,6 +292,13 @@ class SkillPackageTests(unittest.TestCase):
                 text = (skill / "agents" / "openai.yaml").read_text(encoding="utf-8")
                 self.assertRegex(text, r"(?m)^policy:\s*$")
 
+    def test_script_commands_name_the_skill_directory(self):
+        bare = re.compile(r"\bpython3?\s+(?:-\S+\s+)*(?:\./)?scripts/")
+        for skill in SKILLS:
+            for path in [skill / "SKILL.md", *(skill / "references").glob("*.md")]:
+                with self.subTest(file=str(path.relative_to(ROOT))):
+                    self.assertIsNone(bare.search(path.read_text(encoding="utf-8")))
+
     def test_no_text_assumes_a_joint_release_of_the_skills(self):
         for skill in SKILLS:
             for path in skill_files(skill):

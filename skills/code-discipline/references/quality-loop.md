@@ -88,8 +88,8 @@ bundled defaults in `../quality-thresholds.json` (schema version 3), including
 only from the thresholds file, so a copy in `.quality/quality-gate.json` has no
 effect and misleads the next reader. A schema version 2 file is migrated in memory. The
 coverage, complexity, CRAP, cognitive, nesting, file-size, and test-count goals
-move to their new sections. Everything else is dropped. Only `--init` and
-the update flow write the migrated file back.
+move to their new sections. Everything else is dropped. Nothing writes the
+migrated values back, so edit the file yourself to make them permanent.
 
 To update the complete installed skill:
 
@@ -116,8 +116,12 @@ Discuss gates and limits in chat, then initialize configuration without running
 checks using `python3 <skill-directory>/scripts/quality_loop.py --root . --init`.
 `--init` asks no questions. It writes `.quality/quality-gate.json` and
 `.quality/quality-thresholds.json` from what it detects and refuses to
-overwrite existing files. Save accepted choices before running the first
-baseline. All settings belong to this project's `.quality/` files; reuse them
+overwrite existing files.
+
+It checks files that already exist and exits 2 when
+a value would stop a run. It adds `.quality/.gitignore` when there is none, so
+that run results stay out of commits. Save accepted choices before running the
+first baseline. All settings belong to this project's `.quality/` files; reuse them
 on later tasks.
 
 ## The twelve gates
@@ -130,18 +134,18 @@ scope it judges everything. Gates run, and appear in the report, in this order.
 
 | Gate | What it checks in the change | Why it matters | Tools | Limits |
 |---|---|---|---|---|
-| No shortcuts (`shortcuts`) | New suppression, ignore, skip, or focus markers on added lines of any text file. Examples: `# noqa`, `# type: ignore`, `@ts-ignore`, `eslint-disable`, `pragma: no cover`, `@pytest.mark.skip`, `it.only`, `t.Skip`, `#[ignore]`, `XCTSkip`. New silent error handlers in production code, such as `except: pass`, empty `catch {}`, `.catch(() => {})`, empty `if err != nil {}`, and `rescue … end`. Production files hidden by `source.exclude`. Edits to `.quality/quality-gate.json` or `.quality/quality-thresholds.json`. | An agent under pressure can make a red check green without a fix. It can silence the check, skip the test, swallow the error, hide the file, or loosen the policy. This gate makes those moves visible failures. | None. | A fixed marker list and common handler shapes, not a parser. Changed check settings (`tsconfig*.json`, ESLint, Ruff, mypy, `pyproject.toml`, `package.json`, and similar) are listed for review but never fail. |
-| Secrets (`secrets`) | Known private-key and provider-token formats in every text file, including `.env`, YAML, JSON, tests, and docs. Providers: AWS, GitHub, GitLab, Slack, Stripe, Anthropic, OpenAI, Google, npm, PyPI, Hugging Face, SendGrid, Twilio. In incremental scope every line of a changed file is scanned. | A committed credential needs rotation the moment it lands. | None. | Only high-confidence formats; generic passwords are not guessed. Matched values are never stored in terminal, JSON, or HTML output. |
+| No shortcuts (`shortcuts`) | New suppression, ignore, skip, or focus markers on added lines of any text file. Examples: `# noqa`, `# type: ignore`, `@ts-ignore`, `eslint-disable`, `pragma: no cover`, `@pytest.mark.skip`, `it.only`, `t.Skip`, `#[ignore]`, `XCTSkip`. New silent error handlers in production code, such as `except: pass`, empty `catch {}`, `.catch(() => {})`, empty `if err != nil {}`, and `rescue … end`. Production files hidden by `source.exclude`. Edits to `.quality/quality-gate.json` or `.quality/quality-thresholds.json`. | An agent under pressure can make a red check green without a fix. It can silence the check, skip the test, swallow the error, hide the file, or loosen the policy. This gate makes those moves visible failures. | None. | A fixed marker list and common handler shapes, not a parser. A file that cannot be read, or Python that the running interpreter cannot parse, is named and makes the gate BLOCKED. Changed check settings (`tsconfig*.json`, ESLint, Ruff, mypy, `pyproject.toml`, `package.json`, and similar) are listed for review but never fail. |
+| Secrets (`secrets`) | Known private-key and provider-token formats in every text file, including `.env`, YAML, JSON, tests, and docs. Providers: AWS, GitHub, GitLab, Slack, Stripe, Anthropic, OpenAI, Google, npm, PyPI, Hugging Face, SendGrid, Twilio. In incremental scope every line of a changed file is scanned. | A committed credential needs rotation the moment it lands. | None. | Only high-confidence formats; generic passwords are not guessed. Template values such as `ghp_xxxx…` and `sk-ant-your-key-here` do not count. Matched values are never stored in terminal, JSON, or HTML output. |
 | File size (`file_loc`) | Physical lines per production file. Incremental scope fails a file that crosses the limit, a new file over it, or a file already over it that grew. | Agents tend to append to one file until it mixes responsibilities and becomes hard to review. | None. | Counts lines, not responsibilities. Files already over the limit pass until they grow. |
 | Folder size (`folder_size`) | Production files directly in one folder; sub-folders count for themselves. Incremental scope fails a folder the change takes past `folder_size.max_files` (10), or a folder already past it that gained files. | Agents tend to drop every new file in one folder until nobody can see which files belong together. | None. | Counts files, not topics. Not counted: tests, tooling files, `__init__.py`, `__main__.py`, `index.*`, `mod.rs`, and migrations. Moving files out always passes, and a renamed folder is judged as the folder it was. In Go a folder is a package, so a split changes the API; consider a higher limit there. |
 | Comments (`comments`) | Comment blocks on added lines of any source file, production or test: more consecutive full-line comments than `comments.max_block_lines` (1). Pointer comments whose path does not exist: `@brain:` under `.brain/`, and `Why:` or `Example:` under the repository root. | A reason written as a comment block drifts away from the code and repeats in many places. The project brain (`.brain/`) holds the reason once, and one line points to it. | None. | Matches text. Not judged: a shebang, a tool directive, a doc comment (`///`, `/** */`, and similar), and the header block before the first code line. In Go and Ruby a block directly above a declaration is its documentation. Outside Python the gate cannot tell a comment marker inside a multi-line string from a comment. Whole-repository scope judges every comment block, so a project with old blocks converts them or turns the gate off. |
-| Project checks (`project_checks`) | Every lint, type, format, and build command the repository declares exits cleanly. The gate reads `package.json` scripts such as `lint`, `typecheck`, `format:check`, and `build`, and runs them through the repo's package manager. It runs local `tsc`, and Ruff and mypy when they are configured and installed in the project environment. It also runs `go vet` and `gofmt -l`, `cargo check` and `cargo fmt --check`, `dotnet build`, `swift build`, and Makefile `lint`/`typecheck`/`check` targets. | Keeps the repository's own rules binding on the agent's change. | The repository's own. | Never installs a checker. N/A when nothing is declared. A missing executable is BLOCKED. A command that cannot fail or that rewrites files (`--fix`, `--write`, `\|\| true`) is reported as a finding. |
-| Tests (`tests`) | The complete test command exits zero, and its output proves how many tests ran, passed, failed, and were skipped or filtered. Fails on any failure, skip, deselection, or `todo`, on fewer than the minimum executed, and when the executed count drops below the last full run. | Stops an empty, miswired, or quietly trimmed suite from passing by doing nothing. | The repository's own runner. | Reads pytest, unittest, Jest, Vitest, Mocha, node:test, Go, Cargo, RSpec, Minitest, PHPUnit, Maven, dotnet, Swift, Dart, Elixir, CTest, Meson, and TAP summaries, or JUnit XML. A zero exit without a recognizable summary is BLOCKED. A test count drop passes only with `--allow-test-removal` after the user approves. |
-| Coverage (`coverage`) | Line and branch coverage of the changed executable lines, from the same single test run. Uncovered lines are grouped by function; a changed production file the tests never load counts as fully uncovered. | An agent can add code, including error and fallback paths, that no test ever runs. | The test runner plus pinned coverage tools in the skill cache (see below). | Branch data depends on the runtime; when it is missing the report says so. Without a recipe or adapter the gate is BLOCKED, never PASS. |
-| Complexity (`complexity`) | Cyclomatic complexity, cognitive complexity, nesting depth, and CRAP (`complexity² × (1 − coverage)³ + complexity`) for each function the change touches. | Long chains of conditions are hard to test and easy to break; CRAP ranks complex code that is also untested. | Pinned Lizard 1.26.0. | Covers the languages Lizard reads; other files are listed as not analyzed. `lizard forgive` comments are ignored. Nesting is the deepest level of the cognitive-complexity counter. Control structures, `catch`/`except`, ternaries, and lambdas add a level; a `try` body and a `with` block do not. For Ruby, Lua, Erlang, Fortran, PL/SQL, and Structured Text, nesting and cognitive increments come from the indentation of lines starting with a control keyword. CRAP needs coverage for the function. |
+| Project checks (`project_checks`) | Every lint, type, format, and build command the repository declares exits cleanly. The gate reads `package.json` scripts such as `lint`, `typecheck`, `check:types`, `format:check`, and `build`, and runs them through the repo's package manager. When there is no plain `lint` or `typecheck`, it runs the parts, such as `lint:js` and `typecheck:app`. It runs local `tsc`, and Ruff and mypy when they are configured and installed in the project environment. It also runs `go vet` and `gofmt -l`, `cargo check` and `cargo fmt --check`, `dotnet build`, `swift build`, and Makefile `lint`/`typecheck`/`check` targets. | Keeps the repository's own rules binding on the agent's change. | The repository's own. | Never installs a checker. N/A when nothing is declared; a script that only prints, such as `echo no lint`, declares nothing. A missing executable is BLOCKED. A command that cannot fail or that rewrites files (`--fix`, `--write`, `--exit-zero`, `\|\| true`) is reported as a finding. |
+| Tests (`tests`) | The complete test command exits zero, and its output proves how many tests ran, passed, failed, and were skipped or filtered. Fails on any failure, skip, deselection, or `todo`, on fewer than the minimum executed, and when the executed count drops below the last full run. | Stops an empty, miswired, or quietly trimmed suite from passing by doing nothing. | The repository's own runner. | Reads pytest, unittest, Jest, Vitest, Mocha, node:test, Deno, Bun, Go, and Cargo summaries. Also reads RSpec, Minitest, PHPUnit, Maven, dotnet, Swift, Dart, Elixir, CTest, Meson, and TAP summaries, or JUnit XML. A zero exit without a recognizable summary is BLOCKED. RSpec names its `include` and `exclude` filters but not how many examples they left out, so a filtered run counts one deselected test. A test count drop passes only with `--allow-test-removal` after the user approves. |
+| Coverage (`coverage`) | Line and branch coverage of the changed executable lines, from the same single test run. Uncovered lines are grouped by function; a changed production file the tests never load counts as fully uncovered. | An agent can add code, including error and fallback paths, that no test ever runs. | The test runner plus pinned coverage tools in the skill cache (see below). | Branch data depends on the runtime; when it is missing the report says so. A changed file that holds no executable code, such as type declarations or re-exports, is listed and needs no coverage. A configured report measures only the languages it lists. Without a recipe or adapter the gate is BLOCKED, never PASS. |
+| Complexity (`complexity`) | Cyclomatic complexity, cognitive complexity, nesting depth, and CRAP (`complexity² × (1 − coverage)³ + complexity`) for each function the change touches. | Long chains of conditions are hard to test and easy to break; CRAP ranks complex code that is also untested. | Pinned Lizard 1.26.0. | Covers the languages Lizard reads; other files (Elixir, Groovy) are listed as not analyzed. When they are all that changed, the gate is BLOCKED. `lizard forgive` comments are ignored, and CRAP needs coverage for the function. Nesting is the deepest level of the cognitive-complexity counter. Control structures, `catch`/`except`, ternaries, and lambdas add a level; a `try` body and a `with` block do not. For Ruby, Lua, Erlang, Fortran, PL/SQL, and Structured Text, nesting and cognitive increments come from the indentation of lines starting with a control keyword. |
 | Duplication (`duplication`) | Copies of at least 50 tokens and 5 lines where one side touches an added line, searched against all production code. Renamed variables, changed literals, and inserted blank lines or comments still match. | Agents often copy an existing function instead of reusing it, and copies drift apart. | Pinned Pygments 2.21.0 lexers. | Finds copy-and-rename clones, not rewritten logic with the same behavior. Import and include blocks are ignored. Files without a lexer are skipped. |
-| Dead code (`dead_code`) | Functions the change adds that nothing references, and functions whose last caller the change removed. | Agents leave helpers behind after a refactor or write code that is never wired in. | Pinned Lizard 1.26.0 (the function list complexity already built). | A name-based search over production files. A call from a test does not count, and a C or C++ declaration (a prototype in a header) does not count. A function that only tests call is reported as "only tests call it". Functions with decorators or attributes, methods, and exported or public names are listed for review; they do not fail. A new private function, or a new top-level Python or Ruby function, fails when it has zero references. |
-| Vulnerable dependencies (`vulnerabilities`) | Locked package versions have zero OSV advisories. Incremental scope runs only when a manifest or lockfile changed and checks only new or changed packages. | A newly added or upgraded dependency can carry a known attack path. | None installed; queries OSV over the network. | A manifest with dependencies but no lockfile fails ("add a lockfile"). Unsupported lockfile formats, ecosystems without a readable lockfile (such as Maven), and offline or network failures are BLOCKED. N/A only when the repository has no dependency manifest. Deferred in `--fast`. |
+| Dead code (`dead_code`) | Functions the change adds that nothing references, and functions whose last caller the change removed. | Agents leave helpers behind after a refactor or write code that is never wired in. | Pinned Lizard 1.26.0 (the function list complexity already built). | A name-based search over production files. A call from a test does not count, and a C or C++ declaration (a prototype in a header) does not count. A function that only tests call is reported as "only tests call it". Functions with decorators or attributes, methods, and exported or public names are listed for review; they do not fail. The same holds for names a framework calls, such as `pytest_*` hooks, PHP magic methods, and an Alembic `upgrade`. A new private function, or a new top-level Python or Ruby function, fails when it has zero references. |
+| Vulnerable dependencies (`vulnerabilities`) | Locked package versions have zero OSV advisories. Incremental scope runs only when a manifest or lockfile changed and checks only new or changed packages. | A newly added or upgraded dependency can carry a known attack path. | None installed; queries OSV over the network. | A manifest with dependencies but no lockfile fails ("add a lockfile"). Requirements files under other names (`requirements/*.txt`, `dev-requirements.txt`) and the files they include with `-r` count too. The project's own packages are not looked up. Unsupported lockfile formats, ecosystems without a readable lockfile (such as Maven), and offline or network failures are BLOCKED. N/A only when the repository has no dependency manifest. Deferred in `--fast`. |
 
 ### Coverage recipes
 
@@ -181,11 +185,19 @@ a runtime, a dependency cache, a tool, or a network connection.
 - `--commit [REF]` selects a committed diff; omitted `REF` means `HEAD`.
 - Omitting both selects the whole repository.
 
+A scope without a changed or deleted file gives `QUALITY_LOOP=NOTHING_CHANGED`
+and exit 1. The tests may be green, but no change was judged, so this result
+neither certifies nor means READY_FOR_FULL. A change that only deletes files is
+judged like any other.
+
 Commit checks read files from disk. The requested revision must resolve to
 the commit at HEAD. The runner stops with exit 2 if tracked files differ or
 if it finds untracked source files. Ignored build output is outside this
 check. Use a separate clean worktree for a historical commit. Use
 `--local-changes` only when you intend to judge the current edits.
+
+In a shallow clone that lacks the parent commit, `--commit` stops and tells you
+to fetch it.
 
 Incremental scope limits every gate to the change:
 
@@ -195,6 +207,14 @@ Incremental scope limits every gate to the change:
 - changed files for secrets and file size;
 - folders that gained or lost files, or hold an edited file, for folder size;
 - changed manifests and lockfiles for vulnerabilities.
+
+`--root` may point at a package inside a larger repository. Then only changes
+inside that package count, and Git's ignore rules still apply.
+
+A tracked source file in a folder named `build`, `dist`, `out`, or similar is
+judged like other source. At the root, or beside a manifest, two things still
+count as build output: JavaScript and TypeScript files, and everything in `obj`
+or `target`.
 
 The test suite and project checks
 still run the repository's complete commands. An incremental pass says nothing
@@ -259,8 +279,8 @@ people):
 7. The next step. After a red run it is the exact command to rerun. After a
    green fast run, review only authorized changes and continue to the full
    report. A passing full run prompts a check against the original request.
-8. `QUALITY_LOOP=PASS|FAIL|READY_FOR_FULL|ERROR`, `ITEMS_TO_FIX=n`, `STATE=`,
-   `HTML=`.
+8. `QUALITY_LOOP=PASS|SELECTED_PASS|READY_FOR_FULL|NOTHING_CHANGED|FAIL|ERROR`,
+   `ITEMS_TO_FIX=n`, `STATE=`, `HTML=`.
 
 Any gate can be saved as OFF in the project's `gates` object; re-enable it
 there before selecting it with a check flag. Nothing is skipped silently:
@@ -277,10 +297,8 @@ skipped, deferred, and off gates are listed.
   and the script prints only the items you need. Verify a fix with
   that file's own test only. The suite, coverage, and project checks all run
   in the next fast run: one turn instead of four. In fast mode exit 1 may
-  instead mean READY_FOR_FULL: commit the step (the report prints the exact
-  one-line command) and continue. A fast run whose local-changes scope is
-  empty (everything committed) measures nothing and says so; it never prints
-  READY_FOR_FULL.
+  instead mean READY_FOR_FULL: commit the step when authorized and continue.
+  With `NOTHING_CHANGED` there is nothing to repair: the scope was empty.
 - Exit `2`: configuration, an adapter, or the runner failed; repair that
   blocker first — it is an item to fix, not a reason to stop.
 
@@ -356,20 +374,26 @@ contracts and their tests, then starts one sub-agent per directory.
 Before and after each run, the runner checks HEAD, discovered files,
 policy and custom engine inputs. It compares content, file mode, inode and
 change and modification times. Report outputs and excluded files stay out
-of scope. Drift blocks certification. Editing and restoring the same bytes
+of scope. Drift blocks certification.
+
+Editing and restoring the same bytes
 can leave a timestamp change. These snapshots can still miss changes if
 all measured values match. Isolate checks with side effects.
 
 Each worktree has one lock and verified history in its Git directory under
 `quality-loop/`. Outside Git the runner uses `.quality/quality-loop/`.
-Moving reports or changing the cache leaves that history in place. Full
+Moving reports or changing the cache leaves that history in place.
+
+Full
 runs of one test command share a minimum count across scopes. The report
 mirrors verified counts and case names for recovery. A new command starts
 a separate series. Review any command change.
 
 The runner compares named test declarations with the last certified suite
 and the Git base of changed test files. It recognizes Python test functions
-and methods and common JS, TS, Go and Rust forms. A rename or move can
+and methods and common JS, TS, Go and Rust forms.
+
+A rename or move can
 trigger review. Inspect the diff before requesting approval. Counts and
 names cannot prove that assertions, generated cases or parameters survived.
 Errors, selected checks and failed runs cannot authorize a lower baseline.
@@ -380,17 +404,39 @@ When implementation and tests change together, full certification replays
 the base tests against the current implementation in a temporary directory.
 The usual suite supplies coverage and counts. Replay runs separately and
 cannot increase those counts. Inspect the Tests gate and its `replay`
-measurement. A failed or unmeasured replay blocks certification.
+measurement.
+
+The summary line gives its duration. A failed or unmeasured
+replay blocks certification. A replay that cannot start blocks only the Tests
+gate, so the other results stay in the report.
 
 Local changes compare with HEAD. A commit compares with its first parent.
 Whole-repository runs check the working diff first. If it lacks paired
 changes, compare the checkout to the parent of HEAD as well. Unrelated
 local files cannot hide the last commit from replay.
+
 Replay needs Git history and recognized source and test paths. A missing
 baseline or a change outside those paths gives no replay evidence. Review
-the diff manually in those cases. Use a trusted test command with relative
+the diff manually in those cases.
+
+Use a trusted test command with relative
 project paths. The copy isolates files. It cannot isolate external services,
 absolute paths in test code or writes outside the temporary directory.
+
+The copy holds these files:
+
+- Every tracked file and every untracked file that Git does not ignore. For a
+  package inside a larger repository, that is the whole repository.
+- Symbolic links, when they are relative and stay inside the project. A link
+  back into the checkout stops the replay.
+- Links to the entries of ignored `node_modules`, `vendor`, `.venv` and `venv`
+  folders. Tool caches such as `node_modules/.cache` are left out, so the
+  replay writes its own. A test that changes an installed package changes it
+  in the checkout too, as the usual run does.
+
+Other ignored files, such as a local `.env` or a built bundle, are missing from
+the copy. If a prior test needs one, let the test create it. CMake and Meson
+projects are built again for the replay, which can take longer than the tests.
 
 ## Independent review
 

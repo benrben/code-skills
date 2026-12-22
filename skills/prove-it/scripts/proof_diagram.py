@@ -67,7 +67,9 @@ def edge_problems(edges: Any, ids: set[str]) -> list[str]:
     found = []
     for index, edge in enumerate(edges):
         ends = (edge.get("from"), edge.get("to")) if isinstance(edge, dict) else ()
-        if len(ends) != 2 or not all(end in ids for end in ends):
+        if len(ends) != 2 or not all(
+            isinstance(end, str) and end in ids for end in ends
+        ):
             found.append(f"diagram.edges[{index}] needs from and to that name nodes")
     return found
 

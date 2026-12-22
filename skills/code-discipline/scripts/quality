@@ -32,7 +32,7 @@ find_existing_python() {
         return 1
     fi
 
-    for candidate in python3 python python3.14 python3.13 python3.12 python3.11 python3.10; do
+    for candidate in python3 python python3.14 python3.13 python3.12 python3.11 python3.10 python3.9; do
         candidate_path=$(command_path "$candidate") || continue
         if compatible_python "$candidate_path"; then
             printf '%s\n' "$candidate_path"
@@ -169,6 +169,13 @@ case $0 in
     */*) launcher_path=$0 ;;
     *) launcher_path=$(command_path "$0") || fail "cannot locate launcher" ;;
 esac
+while [ -L "$launcher_path" ]; do
+    link=$(readlink "$launcher_path") || fail "cannot read the link $launcher_path"
+    case $link in
+        /*) launcher_path=$link ;;
+        *) launcher_path=$(dirname "$launcher_path")/$link ;;
+    esac
+done
 launcher_dir=$(CDPATH= cd "$(dirname "$launcher_path")" 2>/dev/null && pwd -P) || \
     fail "cannot locate quality-loop scripts"
 quality_loop="$launcher_dir/quality_loop.py"

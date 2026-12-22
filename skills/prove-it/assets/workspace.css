@@ -63,6 +63,7 @@ hr { border: 0; border-top: 1px solid var(--border); margin: 12px 0; }
 .status { display: inline-flex; align-items: center; justify-content: center; width: 18px; height: 18px; border-radius: 50%; flex: none; }
 .status.passed { color: var(--pass); background: var(--pass-soft); }
 .status.failed, .status.timeout { color: var(--fail); background: var(--fail-soft); }
+.status.stale { color: var(--warn); background: var(--warn-soft); }
 .status.idle { color: var(--idle); }
 .status.idle .icon { transform: scale(.7); }
 .pill { display: inline-flex; align-items: center; height: 22px; padding: 0 8px; border-radius: 11px; font-size: 12px; font-weight: 600; background: var(--subtle); }
@@ -71,6 +72,7 @@ hr { border: 0; border-top: 1px solid var(--border); margin: 12px 0; }
 .count-chip { display: inline-flex; align-items: center; gap: 3px; font-size: 11px; color: var(--soft); }
 .tab-count { font-size: 11px; font-weight: 600; padding: 0 6px; border-radius: 9px; background: var(--subtle); color: var(--soft); }
 .tab-count.failed { background: var(--fail-soft); color: var(--fail); }
+.tab-count.stale { background: var(--warn-soft); color: var(--warn); }
 .tab-count.passed { background: var(--pass-soft); color: var(--pass); }
 .fail-text { color: var(--fail); display: inline-flex; align-items: center; gap: 3px; }
 .empty { color: var(--soft); padding: 16px; margin: 0; }
@@ -97,6 +99,7 @@ header h1 { font-size: 16px; font-weight: 600; margin: 0; line-height: 1.35; }
 .stat { display: inline-flex; align-items: center; gap: 5px; color: var(--soft); font-size: 12.5px; }
 button.stat:hover { color: var(--text); }
 .stat.passed { color: var(--pass); }
+.stat.stale, .stale-text { color: var(--warn); }
 .stat.failed { color: var(--fail); font-weight: 600; }
 .diffstat { font-family: var(--mono); font-size: 12px; display: inline-flex; gap: 6px; }
 .plus { color: var(--pass); } .minus { color: var(--fail); }
@@ -117,6 +120,7 @@ main.collapsed .left-body, main.collapsed .left > .panel-head { display: none; }
 main.collapsed .rail { display: flex; }
 .rail-node { width: 32px; height: 32px; display: inline-flex; align-items: center; justify-content: center; border-radius: var(--radius); color: var(--soft); border: 1px solid transparent; }
 .rail-node.failed { color: var(--fail); background: var(--fail-soft); }
+.rail-node.stale { color: var(--warn); }
 .rail-node.passed { color: var(--pass); }
 .rail-node.selected { border-color: var(--accent); }
 #flow-rail { display: flex; flex-direction: column; gap: 6px; }
@@ -138,6 +142,7 @@ main.max-left > :not(#left), main.max-center > :not(#center), main.max-right > :
 @keyframes pulse { 50% { box-shadow: 0 0 0 4px var(--accent-soft); } }
 .kind { width: 28px; height: 28px; border-radius: var(--radius); background: var(--subtle); color: var(--soft); display: inline-flex; align-items: center; justify-content: center; flex: none; }
 .flow-card.failed .kind { background: var(--fail-soft); color: var(--fail); }
+.flow-card.stale .kind { background: var(--warn-soft); color: var(--warn); }
 .flow-card.passed .kind { color: var(--pass); }
 .flow-text { flex: 1; min-width: 0; display: flex; flex-direction: column; }
 .flow-name { font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -186,6 +191,7 @@ main.max-left > :not(#left), main.max-center > :not(#center), main.max-right > :
 .verdict-strip.single { grid-template-columns: 1fr; }
 .verdict-strip > div { display: flex; align-items: center; gap: 8px; padding: 8px 12px; background: var(--panel); min-width: 0; }
 .verdict-strip .label { font-size: 11px; font-weight: 600; text-transform: uppercase; letter-spacing: .05em; color: var(--soft); width: 64px; flex: none; }
+.verdict-strip.stale > div:last-child { background: var(--warn-soft); }
 .verdict-strip.failed > div:last-child { background: var(--fail-soft); }
 .verdict-strip .mono { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .shots { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 12px; overflow: auto; }
@@ -370,6 +376,7 @@ footer { display: flex; align-items: center; justify-content: space-between; gap
 .g-node rect { fill: var(--panel); stroke: var(--border); stroke-width: 1.5; }
 .g-node:hover rect { stroke: var(--faint); }
 .g-node.passed { color: var(--pass); } .g-node.failed { color: var(--fail); }
+.g-node.stale { color: var(--warn); }
 .g-node.failed rect { fill: var(--fail-soft); stroke: var(--fail); }
 .g-node.selected rect { stroke: var(--accent); stroke-width: 2.5; }
 .g-name { font: 600 13px var(--ui); fill: var(--text); }

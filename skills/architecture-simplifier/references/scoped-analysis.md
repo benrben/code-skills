@@ -20,7 +20,11 @@ For direct Python file imports, run this read-only command first.
 python3 <skill-directory>/scripts/arch_direct.py --root <repo> --src <import-root>
 ```
 
-It prints JSON to stdout and scans all Python files under one import root.
+It prints JSON to stdout and scans the Python files under one import root.
+Hidden folders, virtual environments and dependency or build folders such as
+`node_modules` and `dist` are skipped. Exit code 2 comes with one line that
+names the problem, such as a file that cannot be parsed.
+
 Convert every scanner path to the requested ID before graph calculations.
 For relative paths use `Path(id).relative_to(import_root).as_posix()`
 when both paths are repository-relative. Round-trip every saved ID back

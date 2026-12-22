@@ -17,6 +17,7 @@ import diff_scope  # noqa: E402
 import gate_shortcuts  # noqa: E402
 import gate_shortcuts_handlers as handlers  # noqa: E402
 import gate_shortcuts_text  # noqa: E402
+import gate_types  # noqa: E402
 import source_files  # noqa: E402
 
 # Built from parts so coverage tools never read these fixtures as real pragmas.
@@ -174,6 +175,61 @@ class MarkerTableTests(unittest.TestCase):
         ("test/app_test.rb", "    skip if windows?", "skip/pending"),
         ("test/app_test.rb", "    skip", "skip/pending"),
         ("AppTests.swift", 'throw XCTSkip("later")', "XCTSkip"),
+        ("a.py", "x = run(cmd)  # nosec B602", "# nosec"),
+        ("a.py", "x: int = f()  # ty: ignore[assignment]", "# ty: ignore"),
+        ("a.py", "x = f()  # pyre-ignore[6]", "# pyre-ignore"),
+        ("a.py", "x = f()  # pyre-fixme[6]", "# pyre-ignore"),
+        ("a.py", "# ruff: disable[F401]", "# ruff: disable"),
+        ("a.ts", "// tslint:disable-next-line", "tslint:disable"),
+        ("a.js", "// oxlint-disable-next-line", "oxlint-disable"),
+        ("a.js", "// $FlowFixMe[incompatible-type]", "$FlowFixMe"),
+        ("a.spec.ts", "test.fixme('x', async () => {})", ".skip("),
+        ("a.test.js", "  t.skip()", "t.skip("),
+        ("a.test.js", "test('x', { skip: true }, () => {})", "{ skip: true }"),
+        ("a.go", "x := md5.New() //#nosec G401", "#nosec"),
+        ("a.go", "x := md5.New() // #nosec", "#nosec"),
+        ("a_test.go", '\ts.T().Skip("later")', "t.Skip("),
+        ("a_test.go", '\tXIt("does", func() {})', "XIt("),
+        ("a_test.go", '\tPDescribe("x", func() {})', "XIt("),
+        ("a_test.go", '\tFIt("does", func() {})', "FIt("),
+        ("a.rs", "#[coverage(off)]", "#[coverage(off)]"),
+        ("a.rs", "#[cfg_attr(miri, ignore)]", "#[ignore]"),
+        ("ATests.cs", '[Test, Ignore("flaky")]', "[Ignore]"),
+        ("ATests.cs", "[Test] [Ignore]", "[Ignore]"),
+        ("ATests.fs", '[<Test; Ignore("flaky")>]', "[Ignore]"),
+        ("ATests.cs", '    Assert.Ignore("later");', "Assert.Ignore("),
+        ("A.java", '@SuppressFBWarnings("X")', "@SuppressFBWarnings"),
+        ("ATest.java", "@Test(enabled = false)", "@Test(enabled = false)"),
+        ("A.java", "// CHECKSTYLE:OFF", "CHECKSTYLE:OFF"),
+        ("a.kt", '@file:Suppress("UNUSED")', "@Suppress("),
+        ("a.scala", "@nowarn", "@nowarn"),
+        ("a.scala", "// $COVERAGE-OFF$", "$COVERAGE-OFF$"),
+        ("ATests.swift", '@Test(.disabled("flaky")) func x() {}', ".disabled("),
+        ("ATests.swift", '  .disabled("flaky")', ".disabled("),
+        ("a.php", "    $this->markTestSkipped('later');", "markTestSkipped("),
+        ("a.php", "    $this->markTestIncomplete();", "markTestSkipped("),
+        ("a.php", "    // @codeCoverageIgnoreStart", "@codeCoverageIgnore"),
+        ("a.php", "/** @codeCoverageIgnore */", "@codeCoverageIgnore"),
+        ("a.php", "#[CodeCoverageIgnore]", "@codeCoverageIgnore"),
+        ("a.php", "foo(); // phpcs:ignore Foo.Bar", "phpcs:ignore"),
+        ("a_spec.rb", '  it "x", skip: true do', "skip: true"),
+        ("a_spec.rb", '  it "x", :skip do', "skip: true"),
+        ("a_spec.rb", '  describe "x", pending: "later" do', "skip: true"),
+        ("a.rb", "# :nocov:", ":nocov:"),
+        ("a.dart", "// ignore: avoid_print", "// ignore:"),
+        ("a.dart", "// ignore_for_file: type=lint", "// ignore:"),
+        ("a_test.dart", "@Skip('later')", "@Skip"),
+        ("a_test.dart", "  test('x', () {}, skip: true);", "skip: true"),
+        ("a_test.exs", "  @tag :skip", "@tag :skip"),
+        ("a_test.exs", '  @moduletag skip: "later"', "@tag :skip"),
+        ("a.ex", "# credo:disable-for-next-line", "credo:disable"),
+        ("a.ex", "# coveralls-ignore-start", "coveralls-ignore"),
+        ("a.sh", "# shellcheck disable=SC2086", "shellcheck disable"),
+        ("a.cpp", '  GTEST_SKIP() << "x";', "GTEST_SKIP"),
+        ("a.cc", "TEST(Foo, DISABLED_Bar) {}", "DISABLED_"),
+        ("a.cc", "TEST_F(DISABLED_Foo, Bar) {}", "DISABLED_"),
+        ("a.cpp", "// cppcheck-suppress nullPointer", "cppcheck-suppress"),
+        ("a.cpp", "#pragma warning(disable: 4996)", "#pragma warning(disable:"),
     )
 
     CLEAN = (
@@ -214,6 +270,34 @@ class MarkerTableTests(unittest.TestCase):
         ("Q.cs", "var rows = table.Select(t => t.Skip(1));"),
         ("README.md", 'This library is a good fit "out of the box".'),
         ("app.py", "@cache.skip_when_empty"),
+        ("View.swift", 'Button("Go", action: go).disabled(isBusy)'),
+        ("View.swift", "    .disabled(items.isEmpty)"),
+        ("Entity.kt", "@Ignore"),
+        ("App.java", "@Ignore"),
+        ("config.toml", "[Ignore]"),
+        ("app.ts", "const x = options[Ignore];"),
+        ("App.cs", "var x = options[Ignore];"),
+        ("App.cs", "[JsonIgnore]"),
+        ("App.cs", "[JsonProperty(NullValueHandling = NullValueHandling.Ignore)]"),
+        ("pager.js", "t.skip(10).take(5);"),
+        ("pager.test.js", "    query.skip(10);"),
+        ("pager.test.js", "test('pages', () => find({ skip: 10 }));"),
+        ("app.go", '\tFIt("text")'),
+        ("app_test.go", "\tFitCurve(points)"),
+        ("a.rs", "#[cfg_attr(test, derive(Debug))]"),
+        ("a.rs", '#[cfg_attr(docsrs, doc(cfg(feature = "ignore")))]'),
+        ("a.php", "// @codeCoverageIgnoreEnd"),
+        ("order.rb", 'order "x", skip: true'),
+        ("a_spec.rb", '  it "skips", :js do'),
+        ("a.dart", "// ignore the first row"),
+        ("query.dart", "final page = find(skip: true);"),
+        ("a.exs", "  @tag :slow"),
+        ("a.sh", "# shellcheck source=lib.sh"),
+        ("a.cc", "constexpr int DISABLED_COUNT = 3;"),
+        ("a.cpp", "#pragma warning(push)"),
+        ("ATest.java", "@Test(enabled = true, timeout = 5)"),
+        ("a.py", "nosec = 1"),
+        ("a.ts", "// @ty: ignore this"),
     )
 
     def test_each_marker_is_recognized(self):
@@ -612,6 +696,40 @@ class ReasonCommentTests(unittest.TestCase):
                 source = f"try:\n    x = 1\nexcept Exception:  {comment}\n    pass\n"
                 self.assertEqual(self.found(source), [])
 
+    def test_a_url_or_a_string_with_a_comment_mark_is_not_a_reason(self):
+        for source, extension in [
+            ("fetch('https://api.example.com/v1/x').catch(() => {});\n", ".js"),
+            ("this.#cache.get(key).then(x).catch(() => {});\n", ".js"),
+            ('try { open("http://a.b/c/d"); } catch (IOException e) { }\n', ".java"),
+            ("open('http://a.example.com/x') rescue nil\n", ".rb"),
+            ('try:\n    x = 1\nexcept E:\n    """a # b c d"""\n', ".py"),
+        ]:
+            with self.subTest(source=source):
+                self.assertEqual(len(self.found(source, extension)), 1)
+
+    def test_a_call_that_was_commented_out_is_not_a_reason(self):
+        for comment in [
+            "// console.log(e);",
+            "// await this.report(e, 'x y z')",
+            "// throw new Error(e.message);",
+            "/* logger.warn(e.message, e) */",
+        ]:
+            with self.subTest(comment=comment):
+                source = f"try {{ run(); }} catch (e) {{\n  {comment}\n}}\n"
+                self.assertEqual(self.found(source, ".ts"), [1])
+        source = "try:\n    f()\nexcept E as e:\n    # log.error(e, exc_info=True)\n    pass\n"
+        self.assertEqual(self.found(source), [3])
+
+    def test_prose_that_names_a_call_is_still_a_reason(self):
+        for comment in [
+            "// close() fails when the file is gone",
+            "// ignored (the cache is optional)",
+            "/* the user\n   may have left (this is fine) */",
+        ]:
+            with self.subTest(comment=comment):
+                source = f"try {{ run(); }} catch (e) {{\n  {comment}\n}}\n"
+                self.assertEqual(self.found(source, ".ts"), [])
+
 
 class BraceHandlerTests(unittest.TestCase):
     def kinds(self, source: str, extension: str) -> list[tuple[str, int, int]]:
@@ -658,6 +776,22 @@ class BraceHandlerTests(unittest.TestCase):
                 ("catch", 10, 10),
             ],
         )
+
+    def test_an_empty_returned_string_is_nothing(self):
+        for empty in ('""', "''"):
+            with self.subTest(empty=empty):
+                text = f"try {{ a(); }} catch {{\n  return {empty};\n}}\n"
+                self.assertEqual(len(handlers.brace_silent_handlers(text, ".ts")), 1)
+                promise = f"a().catch((e) => {{ return {empty}; }});\n"
+                self.assertEqual(len(handlers.brace_silent_handlers(promise, ".ts")), 1)
+
+    def test_a_returned_message_is_not_nothing(self):
+        source = """\
+            try { run(); } catch { return "Enter a full address."; }
+            load().catch(() => { return `failed`; });
+            try { run(); } catch { /* */ return; }
+            """
+        self.assertEqual(self.kinds(source, ".ts"), [("catch", 3, 3)])
 
     def test_catch_that_handles_the_error_is_not_silent(self):
         source = """\
@@ -746,6 +880,43 @@ class BraceHandlerTests(unittest.TestCase):
             ],
         )
 
+    def test_a_bare_return_of_a_named_go_error_passes_it_on(self):
+        source = """\
+            func load(v interface{}) (n int, err error) {
+            \tn, err = read()
+            \tif err != nil {
+            \t\treturn
+            \t}
+            \tif closeErr != nil {
+            \t\treturn
+            \t}
+            \tgo func() {
+            \t\tif err != nil {
+            \t\t\treturn
+            \t\t}
+            \t}()
+            \tif err != nil {
+            \t}
+            \treturn n, nil
+            }
+            func serve(w Writer) {
+            \tif err != nil {
+            \t\treturn
+            \t}
+            }
+            """
+        self.assertEqual(
+            [start for _kind, start, _end in self.kinds(source, ".go")], [6, 10, 14, 19]
+        )
+
+    def test_a_go_raw_string_does_not_hide_a_handler(self):
+        go = "var p = `C:\\`\nfunc f() {\n\tif err != nil {\n\t}\n}\nvar q = `x`\n"
+        self.assertEqual(self.kinds(go, ".go"), [("error check", 3, 4)])
+
+    def test_a_php_comment_mark_does_not_hide_a_handler(self):
+        php = "<?php\n# don't\ntry { f(); } catch (E $e) {} // it's\n"
+        self.assertEqual(self.kinds(php, ".php"), [("catch", 3, 3)])
+
     def test_discarded_error_only_counts_in_go(self):
         self.assertEqual(self.kinds("_ = err\n", ".js"), [])
 
@@ -821,6 +992,33 @@ class HelperTests(unittest.TestCase):
 
 
 class SilentHandlerScanTests(unittest.TestCase):
+    def evaluate(self, root: Path) -> gate_types.GateOutcome:
+        changes = diff_scope.repository_changes()
+        return gate_shortcuts.evaluate_shortcuts(root, changes, {})
+
+    def test_python_this_interpreter_cannot_parse_blocks_and_is_named(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            write(root, "src/new_syntax.py", "def broken(:\n")
+            write(root, "tests/test_bad.py", "def broken(:\n")
+            write(root, "src/app.py", "VALUE = 1\n")
+            outcome = self.evaluate(root)
+            self.assertEqual(outcome.status, gate_types.BLOCKED)
+            self.assertIn("src/new_syntax.py", outcome.summary)
+            self.assertIn("cannot parse", outcome.details[0])
+            self.assertNotIn("test_bad.py", " ".join(outcome.details))
+            write(root, "src/app.py", "x = 1  # type: ignore\n")
+            self.assertEqual(self.evaluate(root).status, gate_types.FAIL)
+
+    def test_an_unreadable_file_blocks_only_this_gate(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            write(root, "src/locked.py", "VALUE = 1\n")
+            (root / "src" / "locked.py").chmod(0)
+            outcome = self.evaluate(root)
+            self.assertEqual(outcome.status, gate_types.BLOCKED)
+            self.assertEqual(outcome.measurements["unreadable"], ["src/locked.py"])
+
     def test_only_production_handlers_touching_added_lines_count(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
@@ -1018,6 +1216,7 @@ class EvaluateShortcutsTests(unittest.TestCase):
         self.assertTrue(
             any(item.value == "changed without user approval" for item in outcome.items)
         )
+        self.assertFalse(any(item.metric.endswith("changed") for item in outcome.items))
         self.assertIn(
             "Check configuration changed: pyproject.toml — confirm the change "
             "does not weaken checks.",

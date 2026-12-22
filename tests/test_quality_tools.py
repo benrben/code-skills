@@ -3,6 +3,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -130,6 +131,104 @@ class PythonToolTests(ToolTestCase):
         self.assertIn("Could not install", tools.setup_notes[0])
         self.assertIn("boom", tools.setup_notes[0])
         self.assertIn("tool cache", tools.setup_notes[1])
+
+    def test_no_install_uses_the_tools_already_in_the_cache(self) -> None:
+        directory = quality_tools.python_tool_directory(self.cache)
+        directory.mkdir(parents=True)
+        tools = self.bootstrap(FakeRun(), auto_install=False)
+        path = tools.tool_python.env["PYTHONPATH"].split(os.pathsep)
+        self.assertEqual((path[0], len(path)), (str(directory), 2))
+        self.assertEqual(tools.setup_notes, [])
+
+    def test_a_cache_nobody_may_write_is_noted(self) -> None:
+        self.cache.write_text("a file, not a folder")
+        (self.root / "package.json").write_text("{}")
+        (self.root / "pom.xml").write_text("<project/>")
+        run = FakeRun([NOTHING])
+        tools = self.bootstrap(
+            run,
+            which=lambda name: f"/bin/{name}",
+            download=lambda url: b"jar",
+        )
+        self.assertEqual(run.installs(), [])
+        notes = "\n".join(tools.setup_notes)
+        self.assertIn("Cannot create the tool cache", notes)
+        self.assertIsNone(tools.coverage_tools.c8)
+
+    def test_a_jar_that_cannot_be_saved_is_noted(self) -> None:
+        self.cache.write_text("a file, not a folder")
+        (self.root / "pom.xml").write_text("<project/>")
+        digest = hashlib.sha256(b"jar").hexdigest()
+        jars = {
+            "agent": ("https://x.test/a", digest),
+            "cli": ("https://x.test/c", digest),
+        }
+        with mock.patch.dict(quality_tools.JACOCO_JARS, jars):
+            tools = self.bootstrap(FakeRun(), download=lambda url: b"jar")
+        self.assertIsNone(tools.coverage_tools.jacoco_agent)
+        self.assertIn("Cannot create the tool cache", tools.setup_notes[0])
+
+    def test_pip_comes_from_the_bundled_wheel_when_it_is_not_installed(self) -> None:
+        self.assertIsNone(quality_tools.pip_environment(lambda name: mock.Mock()))
+        package = self.root / "ensurepip"
+        (package / "_bundled").mkdir(parents=True)
+        wheel = package / "_bundled" / "pip-25.0-py3-none-any.whl"
+        spec = mock.Mock(origin=str(package / "__init__.py"))
+
+        def find(name: str) -> mock.Mock | None:
+            return spec if name == "ensurepip" else None
+
+        self.assertIsNone(quality_tools.pip_environment(find))
+        wheel.write_bytes(b"")
+        self.assertEqual(
+            quality_tools.pip_environment(find), {"PYTHONPATH": str(wheel)}
+        )
+        self.assertIsNone(quality_tools.pip_environment(lambda name: None))
+
+    def probe(self, folder: Path) -> dict[str, str | None]:
+        result = subprocess.run(
+            [sys.executable, "-c", quality_tools.VERSION_PROBE, "sample"],
+            env={**os.environ, "PYTHONPATH": str(folder)},
+            cwd=quality_tools.NEUTRAL_FOLDER,
+            capture_output=True,
+            text=True,
+            check=True,
+        )
+        found: dict[str, str | None] = json.loads(result.stdout)
+        return found
+
+    def test_the_probe_rejects_a_half_installed_package(self) -> None:
+        info = self.root / "sample-1.0.dist-info"
+        info.mkdir()
+        (info / "METADATA").write_text(
+            "Metadata-Version: 2.1\nName: sample\nVersion: 1.0\n"
+        )
+        (info / "RECORD").write_text("sample.py,,\n../../bin/sample,,\nREADME.md,,\n")
+        self.assertEqual(self.probe(self.root), {"sample": None})
+        (self.root / "sample.py").write_text("")
+        self.assertEqual(self.probe(self.root), {"sample": "1.0"})
+
+    def test_a_project_module_cannot_replace_the_standard_library(self) -> None:
+        (self.root / "json.py").write_text("raise RuntimeError('project code ran')\n")
+        tools = quality_tools.bootstrap_tools(
+            self.root, auto_install=False, cache_dir=self.cache
+        )
+        self.assertNotIn("project code ran", str(tools.setup_notes))
+        folders: list[Path] = []
+
+        def run(
+            command: Sequence[str],
+            root: Path,
+            timeout: int,
+            env: Mapping[str, str] | None = None,
+        ) -> CommandRun:
+            folders.append(root)
+            return CommandRun(tuple(command), 0, NOTHING, 0.1)
+
+        quality_tools.bootstrap_tools(
+            self.root, auto_install=True, cache_dir=self.cache, run=run
+        )
+        self.assertNotIn(self.root, folders)
 
     def test_default_tool_cache(self) -> None:
         with mock.patch.dict(os.environ, {"XDG_CACHE_HOME": "/x/cache"}):

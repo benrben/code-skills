@@ -9,6 +9,8 @@ from dataclasses import dataclass
 from pathlib import PurePosixPath
 from typing import Callable, Iterator, Union
 
+import changes
+
 FAMILIES = {
     ".py": "py",
     ".rb": "rb",
@@ -31,6 +33,14 @@ COMMENT = {"py": re.compile(r"#.*$"), "rb": re.compile(r"#.*$")}
 C_COMMENT = re.compile(r"//.*$")
 ALL = ("py", "rb", "js", "c")
 Change = Union[str, Callable[["re.Match[str]"], str]]
+BRACKETS = (("(", ")"), ("[", "]"), ("{", "}"))
+# What a return line ends with, or starts with, when its value goes on below.
+GOES_ON = re.compile(
+    r"[-+*/%&|?:=,.\\]\s*$|\b(do|then)(\s*\|[^|]*\|)?\s*$|^<(?!.*(</|/>))"
+)
+
+# The first half of "a ? b : c"; its second half may be on the next line.
+TERNARY = re.compile(r"\s\?\s")
 
 
 @dataclass(frozen=True)
@@ -67,7 +77,7 @@ RULES = (
     rule("true to false", r"\btrue\b", "false", "js", "c", "rb"),
     rule("false to true", r"\bfalse\b", "true", "js", "c", "rb"),
     rule("drop not", r"\bnot ", "", "py"),
-    rule("drop !", r"!(?=[A-Za-z_(])", "", "js", "c"),
+    rule("drop !", r"(?<![\w)\]!])!(?=[A-Za-z_(])", "", "js", "c"),
     rule("+ to -", r" \+ ", " - "),
     rule("- to +", r" - ", " + "),
     rule("number + 1", r"(?<![\w.])\d+(?![\w.])", plus_one),
@@ -108,10 +118,17 @@ def masked(line: str, kind: str) -> str:
 def python_text_lines(text: str) -> set[int]:
     """Lines that sit inside a multi-line Python string, such as a docstring."""
     inside: set[int] = set()
+    opened: list[int] = []
+    readable = changes.encode(text).decode("utf-8", errors="replace")
     try:
-        for token in tokenize.generate_tokens(io.StringIO(text).readline):
-            if token.type == tokenize.STRING and token.end[0] > token.start[0]:
-                inside.update(range(token.start[0], token.end[0] + 1))
+        for token in tokenize.generate_tokens(io.StringIO(readable).readline):
+            kind = tokenize.tok_name[token.type]
+            if kind.endswith("STRING_START"):
+                opened.append(token.start[0])
+            elif kind.endswith(("STRING", "STRING_END")):
+                first = opened.pop() if kind.endswith("END") else token.start[0]
+                if token.end[0] > first:
+                    inside.update(range(first, token.end[0] + 1))
     except (tokenize.TokenError, IndentationError, SyntaxError):
         return inside
     return inside
@@ -121,7 +138,7 @@ def block_comment_lines(text: str) -> set[int]:
     """Lines inside /* ... */ comments of C-like files."""
     inside: set[int] = set()
     open_comment = False
-    for number, line in enumerate(text.splitlines(), 1):
+    for number, line in enumerate(changes.split_lines(text), 1):
         if open_comment or "/*" in line:
             inside.add(number)
         if "/*" in line and "*/" not in line.split("/*", 1)[1]:
@@ -137,6 +154,16 @@ def quiet_lines(text: str, kind: str) -> set[int]:
     return block_comment_lines(text) if kind in ("js", "c") else set()
 
 
+def whole(value: str) -> bool:
+    """True when a returned value ends on its own line. Replacing only the first
+    line of a longer one gives code that does not compile, and a test run that
+    fails for that reason says nothing about the tests."""
+    pairs = all(value.count(a) == value.count(b) for a, b in BRACKETS)
+    chosen = len(TERNARY.findall(value)) <= value.count(":")
+    text = not value.count("`") % 2
+    return pairs and chosen and text and not GOES_ON.search(value.strip())
+
+
 def line_mutants(path: str, number: int, line: str, kind: str) -> Iterator[Mutant]:
     if not line.strip() or SKIPPED_START.match(line):
         return
@@ -146,6 +173,8 @@ def line_mutants(path: str, number: int, line: str, kind: str) -> Iterator[Mutan
             continue
         found = each.pattern.search(visible)
         if found is None:
+            continue
+        if each.name.startswith("return") and not whole(found.group(0)):
             continue
         start, end = found.span()
         change = each.change
@@ -160,7 +189,7 @@ def file_mutants(path: str, text: str, lines: list[int], per_line: int) -> list[
     kind = family(path)
     if not kind:
         return []
-    rows = text.splitlines()
+    rows = changes.split_lines(text)
     quiet = quiet_lines(text, kind)
     found: list[Mutant] = []
     for number in sorted(set(lines)):
@@ -173,7 +202,7 @@ def file_mutants(path: str, text: str, lines: list[int], per_line: int) -> list[
 
 def apply(text: str, mutant: Mutant) -> str:
     """The file text with the mutant's line put in place."""
-    rows = text.splitlines(keepends=True)
+    rows = text.split("\n")
     ending = rows[mutant.line - 1][len(mutant.original) :]
     rows[mutant.line - 1] = mutant.mutated + ending
-    return "".join(rows)
+    return "\n".join(rows)

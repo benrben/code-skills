@@ -107,6 +107,32 @@ class BrainStructureTests(BrainTestCase):
             ],
         )
 
+    def test_an_index_may_use_dot_links(self) -> None:
+        self.healthy_brain()
+        self.write(".brain/product/INDEX.md", "- [Refunds](./refunds.md) — summary\n")
+        self.assertEqual(self.messages(), [])
+
+    def test_a_record_that_is_not_utf_8_does_not_stop_the_check(self) -> None:
+        self.healthy_brain()
+        for name in ("decisions/0001-queue.md", "product/INDEX.md"):
+            path = self.root / ".brain" / name
+            path.write_bytes(path.read_bytes() + b"caf\xe9\n")
+        self.assertEqual(self.messages(), [])
+
+    def test_a_link_on_an_active_decision_names_the_full_path(self) -> None:
+        self.healthy_brain()
+        self.doc("decisions", "0002-b.md", ADR.replace("0001", "0002"))
+        text = ADR.replace("Date:", "Superseded by: 0002-b.md\nDate:")
+        self.write(".brain/decisions/0001-queue.md", text)
+        self.assertIn(
+            (
+                ".brain/decisions/0001-queue.md",
+                "only Superseded decisions can point to successors",
+                False,
+            ),
+            self.messages(),
+        )
+
     def test_every_file_needs_a_known_status(self) -> None:
         self.healthy_brain()
         self.doc("product", "plans.md", "# Plans\n")
@@ -265,6 +291,20 @@ class PointerTests(BrainTestCase):
                 ),
             ],
         )
+
+    def test_a_jsx_comment_is_a_pointer_too(self) -> None:
+        self.healthy_brain()
+        self.write("src/Cart.tsx", "<div>\n  {/* @brain: product/none.md */}\n</div>\n")
+        self.assertEqual(
+            self.messages(),
+            [("src/Cart.tsx", "@brain: product/none.md does not exist", False)],
+        )
+
+    def test_lines_are_counted_as_git_counts_them(self) -> None:
+        self.write("src/app.py", "x = 1\n\f\ny = 2\n# @brain: product/none.md\n")
+        with mock.patch.object(brain_check.subprocess, "run", side_effect=OSError):
+            findings = brain_check.check(self.root)
+        self.assertEqual([found.line for found in findings], [4])
 
     def test_a_pointer_to_a_file_without_status_names_the_gap(self) -> None:
         self.write(".brain/product/raw.md", "# Raw\n")
@@ -516,6 +556,48 @@ class LookupTests(BrainTestCase):
             ],
         )
 
+    def test_a_scope_covers_the_files_its_author_meant(self) -> None:
+        cases = {
+            "app/[id]/page.tsx": "app/[id]/page.tsx",
+            "app/[id]/": "app/[id]/page.tsx",
+            "./src/pay/refund.py": "src/pay/refund.py",
+            "src/pay": "src/pay/refund.py",
+            "./": "src/pay/refund.py",
+            ".": "src/pay/refund.py",
+        }
+        for scope, path in cases.items():
+            with self.subTest(scope=scope):
+                self.healthy_brain()
+                self.write(path, "x = 1\n")
+                record = EXPERIENCE.replace("src/app.py", scope)
+                self.write(".brain/experience/ci-clock.md", record)
+                self.assertEqual(
+                    self.lookup(path)[:2],
+                    [
+                        "experience/ci-clock.md — summary",
+                        f"  Applies to: {scope}"
+                        + ("" if scope == path else f" ({path})"),
+                    ],
+                )
+
+    def test_a_scope_does_not_cover_a_neighbour(self) -> None:
+        self.healthy_brain()
+        self.write("src/payments.py", "x = 1\n")
+        self.write("src/pay/refund.py", "x = 1\n")
+        record = EXPERIENCE.replace("src/app.py", "src/pay")
+        self.write(".brain/experience/ci-clock.md", record)
+        self.assertEqual(
+            self.lookup("src/payments.py"), ["note: no record covers src/payments.py"]
+        )
+
+    def test_a_record_that_is_not_utf_8_is_still_found(self) -> None:
+        self.healthy_brain()
+        record = self.root / ".brain" / "experience" / "ci-clock.md"
+        record.write_bytes(record.read_bytes() + b"caf\xe9\n")
+        self.assertEqual(
+            self.lookup("src/app.py")[0], "experience/ci-clock.md — summary"
+        )
+
     def test_a_path_outside_the_project_is_refused(self) -> None:
         self.healthy_brain()
         with contextlib.redirect_stderr(io.StringIO()) as errors:
@@ -548,6 +630,22 @@ class MainTests(BrainTestCase):
         self.healthy_brain()
         code, output = self.run_main()
         self.assertEqual((code, output), (0, "BRAIN_ITEMS=0\nBRAIN_WARNINGS=0\n"))
+
+    def test_a_project_without_a_brain_says_so(self) -> None:
+        self.write("src/app.py", "x = 1\n")
+        code, output = self.run_main()
+        note = f"note: {self.root} has no .brain/ folder; check --root"
+        self.assertEqual(code, 0)
+        self.assertEqual(
+            output.splitlines(), [note, "BRAIN_ITEMS=0", "BRAIN_WARNINGS=0"]
+        )
+
+    def test_a_root_that_does_not_exist_is_refused(self) -> None:
+        with contextlib.redirect_stderr(io.StringIO()) as errors:
+            with self.assertRaises(SystemExit) as stopped:
+                brain_check.main(["--root", str(self.root / "gone")])
+        self.assertEqual(stopped.exception.code, 2)
+        self.assertIn("gone is not a folder", errors.getvalue())
 
     def test_errors_exit_1_and_warnings_are_counted(self) -> None:
         self.healthy_brain()

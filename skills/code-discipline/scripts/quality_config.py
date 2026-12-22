@@ -8,7 +8,9 @@ through migrations here, so the rest of the loop sees one current shape.
 
 from __future__ import annotations
 
+import difflib
 import json
+import shutil
 import subprocess
 from collections.abc import Mapping
 from pathlib import Path
@@ -92,6 +94,9 @@ REMOVED_GATES = frozenset(
         "extensibility",
     }
 )
+
+# Sections a configuration may hold besides those of ``default_config``.
+OPTIONAL_SECTIONS = ("folder_size", "metrics", "schema_version", "setup")
 
 DEFAULT_TEST_TIMEOUT = 900
 DEFAULT_CHECK_TIMEOUT = 600
@@ -239,9 +244,47 @@ def load_config(path: Path | None) -> dict[str, Any]:
         if section in loaded and not isinstance(loaded[section], Mapping):
             raise ValueError(f"{section} must be an object in {path}")
     config = deep_merge(default_config(), loaded)
+    _check_timeouts(config, path)
     if not loaded.get("coverage"):
         config["coverage"] = legacy_coverage_adapter(loaded.get("metrics"))
     return config
+
+
+def _check_timeouts(config: Mapping[str, Any], path: Path) -> None:
+    for section in ("test", "project_checks"):
+        value = config[section].get("timeout_seconds")
+        number = isinstance(value, (int, float)) and not isinstance(value, bool)
+        if value is not None and (not number or value < 0):
+            raise ValueError(
+                f"{section}.timeout_seconds must be a number of seconds, "
+                f"not {value!r}, in {path}"
+            )
+
+
+def unknown_sections(config: Mapping[str, Any]) -> list[str]:
+    """One note per section the loop does not read, so a typo is not silent."""
+    known = [*default_config(), *OPTIONAL_SECTIONS]
+    notes = []
+    for name in config:
+        if name not in known:
+            close = difflib.get_close_matches(name, known, n=1)
+            hint = f"; did you mean {close[0]!r}?" if close else ""
+            notes.append(f"ignored unknown section {name!r}{hint}")
+    return notes
+
+
+def policy_notes(root: Path) -> list[str]:
+    """Check the saved policy files of ``root`` as a run would. Raises
+    ValueError for a value that stops a run; returns what a run ignores."""
+    notes: list[str] = []
+    path = root / CONFIG_NAME
+    if path.is_file():
+        config = load_config(path)
+        flat_folders(config)
+        notes = [*unknown_sections(config), *gate_choices(config)[1]]
+    if (root / THRESHOLDS_NAME).is_file():
+        load_thresholds(root / THRESHOLDS_NAME)
+    return notes
 
 
 def legacy_coverage_adapter(metrics: Any) -> dict[str, Any]:
@@ -312,13 +355,27 @@ def config_template(root: Path) -> dict[str, Any]:
         "gates": {key: True for key in GATE_ORDER},
         "source": {"include": [], "exclude": list(DEFAULT_TEST_PATTERNS)},
         "test": {
-            "command": infer_test_command(root),
+            "command": portable_command(root, infer_test_command(root)),
             "timeout_seconds": DEFAULT_TEST_TIMEOUT,
         },
         "project_checks": {"commands": [], "timeout_seconds": DEFAULT_CHECK_TIMEOUT},
         "coverage": {},
         "tools": {"auto_install": True},
     }
+
+
+def portable_command(root: Path, command: list[str] | None) -> list[str] | None:
+    """The command without this computer's absolute path to its program: a
+    path from ``root``, or the bare name when PATH finds the same program."""
+    if not command:
+        return None
+    program = Path(command[0])
+    if program.is_absolute() and program.is_relative_to(root):
+        relative = program.relative_to(root).as_posix()
+        return [relative if "/" in relative else f"./{relative}", *command[1:]]
+    if program.is_absolute() and shutil.which(program.name) == command[0]:
+        return [program.name, *command[1:]]
+    return command
 
 
 def write_initial_config(root: Path) -> Path | None:

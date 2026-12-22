@@ -97,6 +97,18 @@ class CommentBlockTests(GateTestCase):
             self.found("old.py", "# Kept for old installers.\n# Empty.\n"), []
         )
 
+    def test_the_php_opening_tag_does_not_end_the_header(self) -> None:
+        licence = "<?php\n// Licence line one.\n// Licence line two.\n\n$x = 1;\n"
+        self.assertEqual(self.found("a.php", licence), [])
+        later = "<?php\n$x = 1;\n// One.\n// Two.\n$y = 2;\n"
+        self.assertEqual(self.found("b.php", later)[-1][0], 3)
+
+    def test_newer_spellings_of_known_languages_are_checked(self) -> None:
+        text = "x();\n// One.\n// Two.\ny();\n"
+        for name in ("a.mts", "a.cts", "a.hh", "a.hxx"):
+            with self.subTest(name=name):
+                self.assertEqual(self.found(name, text)[-1][0], 2)
+
     def test_a_directive_is_not_a_comment_line(self) -> None:
         text = "x = 1\n# Reason.\n# type: ignore[misc]\n# fmt: off\ny = 2\n"
         self.assertEqual(self.found("a.py", text), [])

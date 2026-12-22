@@ -1,8 +1,10 @@
 # Release check for code-skills
 
 This page is for maintainers of this repository. It describes the joint
-release check, which needs all four skills together. A user who installs one
-skill does not need it, so it lives here and not in a skill reference.
+release check, which needs four skills together: code-discipline,
+project-brain, architecture-simplifier and agent-response. It does not run
+prove-it. A user who installs one skill does not need this check, so it
+lives here and not in a skill reference.
 
 The check is `skills/code-discipline/scripts/verify_handoff.py`. The script
 stays in the code-discipline folder because the installers download a fixed
@@ -33,8 +35,8 @@ failure it prints `{"status": "blocked", "reason": "..."}` and exits 1.
 
 ## Prepare the contract
 
-Use the four skills from one trusted checkout. When the skills are installed
-separately, pass `--skills-dir` with the parent folder of all four skill
+Use these four skills from one trusted checkout. When the skills are installed
+separately, pass `--skills-dir` with the parent folder of their
 folders. Always use the project interpreter, the same one for every command.
 The examples use this checkout's `.venv/bin/python`, which has the pinned
 tools. The script starts every other check with the interpreter that runs it.

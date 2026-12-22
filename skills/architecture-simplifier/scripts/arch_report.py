@@ -16,6 +16,20 @@ DEFAULT_TEMPLATE = (
 )
 
 
+def add_verdicts(report: dict[str, object], field: str, entries: list[str]) -> None:
+    """Put the reviewer's words on a cut. Its ID and the score stay as scanned."""
+    cuts = report["cuts"]
+    assert isinstance(cuts, list)
+    by_id = {cut["id"]: cut for cut in cuts}
+    for entry in entries:
+        cut_id, _, text = entry.partition("=")
+        if not text.strip():
+            raise ValueError(f"write ID=text, not {entry!r}")
+        if cut_id not in by_id:
+            raise ValueError(f"{cut_id} is not a cut in this scan")
+        by_id[cut_id][field] = text.strip()
+
+
 def render_html_report(
     report_data: dict[str, object],
     template_path: pathlib.Path = DEFAULT_TEMPLATE,
@@ -33,7 +47,9 @@ def render_html_report(
             "</main></html>"
         )
     template = template_path.read_text(encoding="utf-8")
+    # "</script>" ends the block, and "<!--<script>" keeps it open.
     payload = json.dumps(report_data, indent=2).replace("</", "<\\/")
+    payload = payload.replace("<!--", "\\u003c!--").replace("<script", "\\u003cscript")
 
     def _replace(match: re.Match[str]) -> str:
         return f"{match.group(1)}\n{payload}\n{match.group(3)}"

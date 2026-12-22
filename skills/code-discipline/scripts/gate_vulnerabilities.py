@@ -37,6 +37,7 @@ from gate_vulnerabilities_manifests import (
     LockIndex,
     check_manifest,
     dependency_files,
+    dependency_role,
     is_dependency_file,
     lock_search_directories,
     manifest_rule,
@@ -101,7 +102,7 @@ def evaluate_vulnerabilities(
             "No dependency manifest or lockfile in this repository.",
             measurements=empty,
         )
-    changed = changed_dependency_files(changes)
+    changed = changed_dependency_files(changes, files)
     if changes.incremental and not changed:
         return GateOutcome(
             KEY, TITLE, PASS, "No dependency changes.", measurements=empty
@@ -111,12 +112,15 @@ def evaluate_vulnerabilities(
     return build_outcome(review, changes.incremental)
 
 
-def changed_dependency_files(changes: ChangeSet) -> frozenset[str]:
-    """Changed or deleted manifests, lockfiles, and checksum files."""
+def changed_dependency_files(
+    changes: ChangeSet, listed: Iterable[str] = ()
+) -> frozenset[str]:
+    """Changed or deleted manifests, lockfiles, and checksum files, and changed
+    files among the ``listed`` dependency files of the repository."""
     touched = {*changes.paths, *changes.deleted}
     return frozenset(
-        path for path in touched if is_dependency_file(PurePosixPath(path).name)
-    )
+        path for path in touched if is_dependency_file(path)
+    ) | touched.intersection(listed)
 
 
 def review_dependencies(
@@ -137,7 +141,7 @@ def review_dependencies(
     changed_folders = {PurePosixPath(path).parent.as_posix() for path in changed}
     index = LockIndex.build(root, files)
     for relative in files:
-        name = PurePosixPath(relative).name
+        name = dependency_role(relative)
         if not changes.incremental or relative in changes.files:
             _review_lockfile(root, relative, name, changes, review)
         rule = manifest_rule(name)

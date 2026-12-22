@@ -19,6 +19,7 @@ if str(SCRIPTS) not in sys.path:
 
 import diff_scope  # noqa: E402
 import gate_coverage  # noqa: E402
+import gate_coverage_data  # noqa: E402
 import gate_coverage_paths as paths  # noqa: E402
 import gate_coverage_programs as programs  # noqa: E402
 import gate_coverage_python as python_finder  # noqa: E402
@@ -457,6 +458,18 @@ class PathResolutionTests(unittest.TestCase):
         self.assertEqual(data["src/lib.rs"].lines, {1: 1})
         self.assertEqual(data["pkg/a.py"].lines, {3: 1})
         self.assertNotIn("b.py", data)
+
+    def test_a_file_the_gates_leave_out_is_not_another_file_of_that_name(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            write(root / "dist" / "util.js", "x();\n")
+            raw = {
+                "dist/util.js": file_coverage({1: 1}),
+                (root / "dist" / "util.js").as_posix(): file_coverage({2: 1}),
+            }
+            self.assertEqual(
+                readers.resolve_report_paths(raw, root, ["src/util.js"]), {}
+            )
 
     def test_resolved_root_is_stripped_too(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -1306,6 +1319,68 @@ class EvaluateCoverageTests(unittest.TestCase):
         self.assertEqual(len(outcome.details), 8)
         self.assertIn("cannot measure these files", outcome.details[-1])
 
+    def test_a_file_without_executable_code_needs_no_test(self):
+        types = "export interface Cart {\n  id: number;\n}\n"
+        cart = write(self.root / "src" / "cart.ts", types)
+        listed = {"src/cart.ts": file_coverage({1: 0, 2: 0, 3: 0}, {1: (0, 1)})}
+        for data, measures in (({}, {".ts"}), ({}, {".py"}), (listed, {".ts"})):
+            with self.subTest(data=data, measures=measures):
+                outcome = self.evaluate(
+                    data, files=[cart], functions=[], measures=measures
+                )
+                self.assertEqual(outcome.status, "pass")
+                self.assertEqual(outcome.summary, "No changed executable lines.")
+                self.assertEqual(outcome.measurements["never_loaded"], [])
+                self.assertEqual(outcome.measurements["no_code"], ["src/cart.ts"])
+
+    def test_a_change_inside_a_python_statement_counts_for_its_first_line(self):
+        source = (
+            "@route(\n    '/total',\n)\ndef total(\n    rate,\n):\n"
+            '    """Explain.\n\n    More.\n    """\n'
+            "    # note\n    return compute(\n        rate,\n        *items,\n    )\n"
+        )
+        path = write(self.root / "calc.py", source)
+        data = {"calc.py": file_coverage({1: 1, 4: 1, 12: 0})}
+        for added, status, value in (
+            ((13,), "fail", "12"),
+            ((14,), "fail", "12"),
+            ((2,), "pass", ""),
+            ((5,), "pass", ""),
+        ):
+            with self.subTest(added=added):
+                outcome = self.evaluate(
+                    data, self.changed(*added), files=[path], functions=[]
+                )
+                self.assertEqual(outcome.status, status)
+                self.assertEqual(outcome.measurements["total_lines"], 1)
+                self.assertEqual(
+                    [i.value for i in outcome.items], [value] * bool(value)
+                )
+        for added in ((9,), (11,)):
+            with self.subTest(added=added):
+                outcome = self.evaluate(data, self.changed(*added), files=[path])
+                self.assertEqual(outcome.summary, "No changed executable lines.")
+
+    def test_python_this_interpreter_cannot_parse_counts_for_the_line_above(self):
+        path = write(self.root / "calc.py", "x = 1\nrun(\n    one two,\n)\n")
+        data = {"calc.py": file_coverage({1: 1, 2: 0})}
+        outcome = self.evaluate(data, self.changed(3), files=[path], functions=[])
+        self.assertEqual([item.value for item in outcome.items], ["2"])
+
+    def test_a_configured_report_measures_the_languages_it_lists(self):
+        menu = write(self.root / "web" / "menu.js", "function m() {\n  go();\n}\n")
+        view = write(self.root / "web" / "view.tsx", "go();\n")
+        files = [self.calc, menu, view]
+        python = {"calc.py": file_coverage({1: 1})}
+        outcome = self.evaluate(python, files=files, functions=[])
+        self.assertEqual(outcome.status, "pass")
+        self.assertEqual(
+            outcome.measurements["not_measured"], ["web/menu.js", "web/view.tsx"]
+        )
+        both = {**python, "web/menu.js": file_coverage({2: 1})}
+        outcome = self.evaluate(both, files=files, functions=[])
+        self.assertEqual(outcome.measurements["never_loaded"], ["web/view.tsx"])
+
     def test_branch_shortfall_lists_partial_conditions(self):
         data = {"calc.py": file_coverage({1: 1, 2: 1, 3: 1, 4: 1}, {2: (1, 2)})}
         outcome = self.evaluate(data)
@@ -1360,6 +1435,70 @@ class EvaluateCoverageTests(unittest.TestCase):
     def test_added_lines_past_the_end_are_ignored(self):
         outcome = self.evaluate({}, self.changed(1, 400))
         self.assertEqual(outcome.items[0].value, "1")
+
+
+DECLARATIONS_ONLY = {
+    "a.go": "package a\n\n// Cart is a cart.\ntype Cart struct {\n\tRun func() int\n}\n"
+    "\ntype Store interface {\n\tGet(id int) (Cart, error)\n}\n",
+    "types.ts": '"use client";\nimport type { A } from "./a";\nimport {\n  B,\n} from "./b";\n'
+    "\nexport interface Cart extends A {\n  items: { id: number }[];\n}\n"
+    "export type Id =\n  | 'x'\n  | `y{1}`;\nexport type Run = (\n  a: string,\n) => void\n"
+    "type Pick<T> = { [K in keyof T]: T[K] };\ndeclare global {\n  interface W { a: 1 }\n}\n"
+    "export type { Cart as C } from './c';\nexport declare const version: string;\n",
+    "index.js": "export * from './a.js';\nexport { b, c as d } from './b.js';\n",
+    "Cart.java": 'package a.b;\n\nimport java.util.List;\n\n@Repo(name = "x", in = {1})\n'
+    'public interface Cart extends Base<Item> {\n  @Query("select ( 1")\n'
+    '  List<Item> find(@Param("a") int id);\n}\n',
+    "package-info.java": "/** Doc. */\n@NonNull\npackage a.b;\n",
+    "Marker.java": 'package a;\npublic @interface Marker {\n  String value() default "";\n}\n',
+    "Cart.kt": "package a\n\nimport b.c\n\ntypealias Id = Int\n\ninterface Cart {\n"
+    "  val id: Int\n  fun total(): Int\n}\n",
+    "ICart.cs": "using System;\nnamespace A {\n  [Obsolete]\n  public interface ICart {\n"
+    "    int Id { get; set; }\n    int Total(int x);\n  }\n  public enum Kind { A = 1, B }\n}\n",
+    "lib.rs": "#![warn(missing_docs)]\npub mod cart;\npub use cart::Cart;\n"
+    "pub struct A { pub x: i32 }\npub trait T { fn id(&self) -> i32; }\n",
+    "Cart.php": "<?php\ndeclare(strict_types=1);\nnamespace A;\nuse B\\C;\n"
+    "interface Cart extends C {\n  public function id(): int;\n}\n",
+    "Cart.swift": "import Foundation\n\n@objc public protocol Cart: AnyObject {\n"
+    "  var id: Int { get }\n  func total() -> Int\n}\n",
+    "doc.py": '"""Only a docstring."""\n',
+    "stubs.pyi": "def total(rate: int) -> int: ...\n",
+}
+EXECUTABLE = {
+    "a.go": "package a\n\nfunc total(\n\ta int,\n) int {\n\treturn a\n}\n",
+    "types.ts": "export type A = string\nrun()\n",
+    "enum.ts": "export enum A { B }\n",
+    "value.ts": "export interface A { b: 1 }\nexport const a = 1;\n",
+    "call.js": "type = run()\n",
+    "load.ts": "import('./a');\n",
+    "Cart.java": "interface Cart {\n  default int id() {\n    return 1;\n  }\n}\n",
+    "Konst.java": "interface Konst {\n  int A = compute();\n}\n",
+    "Kind.java": "enum Kind { A, B }\n",
+    "Cart.kt": "interface Cart {\n  fun total() = 1\n}\n",
+    "Data.kt": "data class Cart(val id: Int)\n",
+    "Cart.cs": "public class Cart { public int Id { get; set; } }\n",
+    "ICart.cs": "interface ICart { int Id => 1; }\n",
+    "lib.rs": "pub fn a() -> i32 { 1 }\n",
+    "lifetime.rs": "impl<'a> T<'a> for A<'a> { fn id(&'a self) -> i32 { 1 } }\n",
+    "macro.rs": "lazy_static! { static ref A: i32 = 1; }\n",
+    "config.php": "<?php\nreturn ['a' => 1];\n",
+    "Cart.swift": "extension Cart {\n  func total() -> Int { 1 }\n}\n",
+    "const.py": '"""Doc."""\nLIMIT = 3\n',
+    "broken.py": "def (:\n",
+    "a.rb": "module Cart\nend\n",
+}
+
+
+class ExecutableCodeTests(unittest.TestCase):
+    def test_files_that_only_declare_types_hold_no_code(self):
+        for name, text in DECLARATIONS_ONLY.items():
+            with self.subTest(name=name):
+                self.assertFalse(gate_coverage_data.holds_code(name, text))
+
+    def test_anything_else_holds_code(self):
+        for name, text in EXECUTABLE.items():
+            with self.subTest(name=name):
+                self.assertTrue(gate_coverage_data.holds_code(name, text))
 
 
 class HelperTests(unittest.TestCase):

@@ -6,6 +6,7 @@ import ast
 import hashlib
 import json
 import re
+import shutil
 import subprocess
 from pathlib import Path
 from typing import Any
@@ -15,31 +16,71 @@ from diff_scope import ChangeSet
 from gate_types import BLOCKED, FAIL, PASS, GateItem
 from quality_model import Analysis, GateRun, write_json_atomic
 
+HEAD = "HEAD"
+# In the cache mirror this key names the project, with 0 as its count.
+PROJECT_PREFIX = "project:"
+CHANGED_NAMES = 3
+
 
 def revision(root: Path) -> str:
-    if not (root / ".git").exists():
+    """HEAD of the repository that holds ``root``; "" outside Git."""
+    return _git_line(root, "rev-parse", "--verify", HEAD)
+
+
+def _git_line(root: Path, *arguments: str) -> str:
+    """The first line git prints; "" when it fails or is not installed."""
+    if not shutil.which("git"):
         return ""
-    result = subprocess.run(
-        ["git", "rev-parse", "--verify", "HEAD"], cwd=root, capture_output=True
-    )
-    return result.stdout.decode().strip()
+    result = subprocess.run(["git", *arguments], cwd=root, capture_output=True)
+    lines = result.stdout.decode(errors="replace").splitlines()
+    return lines[0].strip() if result.returncode == 0 and lines else ""
+
+
+def input_digests(root: Path, policy: list[Path], outputs: set[Path]) -> dict[str, str]:
+    """One digest per file the certification depends on, and the revision."""
+    paths = set(source_files.walk_files(root)).difference(outputs)
+    paths.update(p for p in policy if p.is_file())
+    digests = {str(path): file_digest(path) for path in sorted(paths)}
+    return {HEAD: revision(root), **digests}
+
+
+def file_digest(path: Path) -> str:
+    """Content, mode, inode and times. A file nobody may read still counts:
+    the gates that need its text report it themselves."""
+    try:
+        info = path.stat()
+    except OSError:
+        return "missing"
+    stamp = (info.st_mode, info.st_ctime_ns, info.st_mtime_ns, info.st_ino)
+    digest = hashlib.sha256(repr(stamp).encode())
+    try:
+        with path.open("rb") as stream:
+            for block in iter(lambda: stream.read(131072), b""):
+                digest.update(block)
+    except OSError:
+        digest.update(b"unreadable")
+    return digest.hexdigest()
+
+
+def combined(digests: dict[str, str]) -> str:
+    text = json.dumps(sorted(digests.items()))
+    return hashlib.sha256(text.encode()).hexdigest()
 
 
 def fingerprint(root: Path, policy: list[Path], outputs: set[Path]) -> str:
-    paths = set(source_files.walk_files(root)).difference(outputs)
-    paths.update(p for p in policy if p.is_file())
-    digest = hashlib.sha256(revision(root).encode())
-    for path in sorted(paths):
-        digest.update(str(path).encode(errors="surrogateescape") + b"\0")
-        info = path.stat()
-        stamp = (info.st_mode, info.st_ctime_ns, info.st_mtime_ns, info.st_ino)
-        digest.update(repr(stamp).encode())
-        content = hashlib.sha256()
-        with path.open("rb") as stream:
-            for block in iter(lambda: stream.read(131072), b""):
-                content.update(block)
-        digest.update(content.digest())
-    return digest.hexdigest()
+    return combined(input_digests(root, policy, outputs))
+
+
+def changed_inputs(root: Path, before: dict[str, str], after: dict[str, str]) -> str:
+    """The first changed inputs, named from ``root``."""
+    names = [
+        name.replace(f"{root}/", "", 1)
+        for name in sorted(before.keys() | after.keys())
+        if before.get(name) != after.get(name)
+    ]
+    more = len(names) - CHANGED_NAMES
+    text = ", ".join(names[:CHANGED_NAMES])
+    return f"{text} and {more} more" if more > 0 else text
 
 
 def suite_key(scope: str, config: dict[str, Any]) -> str:
@@ -51,10 +92,10 @@ def state_directory(root: Path) -> Path:
     """A checkout has one ledger and lock, independent of cache and output choices."""
     marker = root.resolve() / ".git"
     if marker.is_file():
-        folder = subprocess.check_output(
-            ["git", "rev-parse", "--absolute-git-dir"], cwd=root, text=True
-        )
-        return Path(folder.rstrip("\n")) / "quality-loop"
+        folder = _git_line(root, "rev-parse", "--absolute-git-dir")
+        if not folder:
+            raise ValueError(f"Git cannot read the repository that {marker} names")
+        return Path(folder) / "quality-loop"
     return (marker if marker.is_dir() else root.resolve() / ".quality") / "quality-loop"
 
 
@@ -136,6 +177,22 @@ def checked_cases(data: Any) -> dict[str, list[str]]:
     return dict(data)
 
 
+def read_ledger(path: Path, *keys: str) -> Any:
+    """The JSON in ``path``, or its values at ``keys``; a damaged ledger is an
+    error that names the file."""
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+        return [data[key] for key in keys] if keys else data
+    except (ValueError, KeyError, TypeError) as error:
+        raise ValueError(f"Damaged test-count ledger {path}: {error!r}") from error
+
+
+def project_key(root: Path) -> str:
+    """Names the project by its first commit, so another project that later
+    lives at the same path does not inherit its counts."""
+    return PROJECT_PREFIX + _git_line(root, "rev-list", "--max-parents=0", HEAD)
+
+
 def suite(key: str) -> str:
     return "suite:" + key.partition(":")[2]
 
@@ -149,14 +206,30 @@ class Evidence:
         self.store = state_directory(root) / "verified.json"
         self.counts: dict[str, int] = {}
         self.cases: dict[str, list[str]] = {}
-        if self.path.is_file():
-            self.counts = checked_counts(json.loads(path.read_text(encoding="utf-8")))
+        mirrored = checked_counts(read_ledger(path)) if path.is_file() else {}
         if self.store.exists():
-            data = json.loads(self.store.read_text(encoding="utf-8"))
-            self.counts = checked_counts(data["verified_counts"])
-            self.cases = checked_cases(data["verified_cases"])
-        elif previous and previous.get("root") == str(root):
+            counts, cases = read_ledger(self.store, "verified_counts", "verified_cases")
+            self.counts = checked_counts(counts)
+            self.cases = checked_cases(cases)
+            return
+        self.counts = self._own_counts(mirrored)
+        if previous and previous.get("root") == str(root):
             self._restore(previous.get("baselines") or {})
+
+    def _own_counts(self, mirrored: dict[str, int]) -> dict[str, int]:
+        """The mirror's counts unless it names another project. A mirror from
+        an older version names none."""
+        projects = {key for key in mirrored if key.startswith(PROJECT_PREFIX)}
+        if projects and project_key(self.root) not in projects:
+            return {}
+        return {key: n for key, n in mirrored.items() if key not in projects}
+
+    def write_mirror(self, notes: list[str]) -> None:
+        """The mirror is a convenience: a cache nobody may write is noted."""
+        try:
+            write_json_atomic(self.path, {**self.counts, project_key(self.root): 0})
+        except OSError as error:
+            notes.append(f"Could not update the test-count copy: {error}")
 
     def _restore(self, saved: dict[str, Any]) -> None:
         if "verified_counts" in saved:
@@ -217,18 +290,20 @@ class Evidence:
         self,
         analysis: Analysis,
         key: str,
-        before: str,
-        after: str,
+        before: dict[str, str],
+        after: dict[str, str],
         changes: ChangeSet,
         approved: bool,
     ) -> None:
-        analysis.inputs_sha256 = before
+        analysis.inputs_sha256 = combined(before)
         if before != after:
             analysis.gates.append(
                 GateRun.not_run(
                     "inputs",
                     BLOCKED,
-                    "INPUT_CHANGED_DURING_RUN: rerun on stable inputs.",
+                    "INPUT_CHANGED_DURING_RUN: rerun on stable inputs. Changed: "
+                    f"{changed_inputs(self.root, before, after)}. If the run itself "
+                    "writes a file, ignore it in Git or write it somewhere else.",
                 )
             )
         else:
@@ -239,7 +314,7 @@ class Evidence:
             self.counts[suite(key)] = count
             self.counts.pop(key.partition(":")[0], None)
             write_json_atomic(self.store, self.snapshot())
-            write_json_atomic(self.path, self.counts)
+            self.write_mirror(analysis.notes)
         analysis.baselines = {**self.previous(key)["baselines"], **self.snapshot()}
 
     def snapshot(self) -> dict[str, Any]:

@@ -17,6 +17,7 @@ this file and its test are exempt from the marker scan by file name.
 
 from __future__ import annotations
 
+import sys
 from collections import Counter
 from collections.abc import Sequence
 from pathlib import Path
@@ -24,7 +25,12 @@ from typing import Any
 
 import source_files
 from diff_scope import ChangeSet
-from gate_shortcuts_handlers import SilentHandler, silent_handlers
+from gate_shortcuts_handlers import (
+    PYTHON_EXTENSIONS,
+    SilentHandler,
+    python_tree,
+    silent_handlers,
+)
 from gate_shortcuts_markers import (
     PYTHON,
     MarkerHit,
@@ -36,7 +42,14 @@ from gate_shortcuts_text import (
     inside_quotes,
     python_string_spans,
 )
-from gate_types import FAIL, PASS, GateItem, GateOutcome, plural
+from gate_types import (
+    FAIL,
+    PASS,
+    GateItem,
+    GateOutcome,
+    block_on_unreadable,
+    plural,
+)
 
 KEY = "shortcuts"
 TITLE = "No shortcuts"
@@ -47,7 +60,7 @@ _EXEMPT_NAMES = frozenset(
 )
 
 POLICY_FILES = (".quality/quality-gate.json", ".quality/quality-thresholds.json")
-POLICY_METRIC = "project policy changed"
+POLICY_METRIC = "project policy"
 POLICY_VALUE = "changed without user approval"
 
 CHECK_CONFIG_PATTERNS = (
@@ -100,7 +113,25 @@ def marker_scan_files(root: Path, changes: ChangeSet) -> list[Path]:
     return sorted(result)
 
 
-def marker_items(root: Path, changes: ChangeSet) -> list[GateItem]:
+# Path to the reason this gate could not judge the file.
+Unreadable = dict[str, str]
+
+
+def _read(path: Path, relative: str, unreadable: Unreadable | None) -> str | None:
+    """File text, or None after noting the reason in ``unreadable``. A caller
+    that passes no record gets the error itself."""
+    try:
+        return source_files.read_text(path)
+    except OSError as error:
+        if unreadable is None:
+            raise
+        unreadable[relative] = error.strerror or type(error).__name__
+        return None
+
+
+def marker_items(
+    root: Path, changes: ChangeSet, unreadable: Unreadable | None = None
+) -> list[GateItem]:
     """Markers on added lines of every changed text file (every line of every
     text file in repository scope)."""
     items: list[GateItem] = []
@@ -108,8 +139,9 @@ def marker_items(root: Path, changes: ChangeSet) -> list[GateItem]:
         relative = source_files.normalize_path(path, root)
         if is_exempt_from_markers(relative):
             continue
-        lines = source_files.read_text(path).split("\n")
-        items.extend(_markers_in_lines(relative, lines, changes))
+        text = _read(path, relative, unreadable)
+        if text is not None:
+            items.extend(_markers_in_lines(relative, text.split("\n"), changes))
     return items
 
 
@@ -166,14 +198,26 @@ def hidden_file_items(root: Path, source_config: dict[str, Any]) -> list[GateIte
     ]
 
 
+def _unparsed_python(path: Path, text: str) -> bool:
+    return path.suffix.lower() in PYTHON_EXTENSIONS and python_tree(text) is None
+
+
 def silent_handler_items(
-    root: Path, changes: ChangeSet, source_config: dict[str, Any]
+    root: Path,
+    changes: ChangeSet,
+    source_config: dict[str, Any],
+    unreadable: Unreadable | None = None,
 ) -> list[GateItem]:
     """Silent handlers the change introduced in production files."""
     items: list[GateItem] = []
     for path in source_files.discover_source_files(root, source_config, changes):
         relative = source_files.normalize_path(path, root)
-        text = source_files.read_text(path)
+        text = _read(path, relative, unreadable)
+        if text is None:
+            continue
+        if unreadable is not None and _unparsed_python(path, text):
+            version = f"{sys.version_info.major}.{sys.version_info.minor}"
+            unreadable[relative] = f"Python {version} cannot parse it"
         for handler in new_silent_handlers(root, changes, relative, text):
             items.append(_handler_item(relative, handler))
     return items
@@ -296,8 +340,9 @@ def evaluate_shortcuts(
     """Run every shortcut check and fail on any hidden file, new marker, new
     silent handler, or unapproved policy edit."""
     hidden = hidden_file_items(root, source_config)
-    markers = marker_items(root, changes)
-    handlers = silent_handler_items(root, changes, source_config)
+    unreadable: Unreadable = {}
+    markers = marker_items(root, changes, unreadable)
+    handlers = silent_handler_items(root, changes, source_config, unreadable)
     policy_files = changed_policy_files(changes)
     policy = [] if allow_policy_change else policy_items(policy_files)
     items = [*hidden, *markers, *handlers, *policy]
@@ -309,7 +354,7 @@ def evaluate_shortcuts(
     }
     details = [item.describe() for item in items]
     details.extend(_informational_details(changes, policy_files, allow_policy_change))
-    return GateOutcome(
+    outcome = GateOutcome(
         KEY,
         TITLE,
         FAIL if items else PASS,
@@ -321,6 +366,9 @@ def evaluate_shortcuts(
             "check_config_changes": len(changed_check_configs(changes)),
         },
     )
+    if unreadable:
+        block_on_unreadable(outcome, sorted(unreadable.items()), "file")
+    return outcome
 
 
 def _informational_details(

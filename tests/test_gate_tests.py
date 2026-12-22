@@ -362,6 +362,15 @@ class ParseTestExecutionTests(unittest.TestCase):
             parser="vitest",
         )
 
+    def test_vitest_tests_with_an_unknown_outcome_are_not_passes(self):
+        self.assert_counts(
+            "      Tests  4 passed | 1 expected fail (5)\n",
+            executed=5,
+            passed=4,
+            skipped=1,
+            parser="vitest",
+        )
+
     def test_vitest_all_pass_line_with_colors(self):
         self.assert_counts(
             VITEST_COLORED, executed=12, passed=12, failed=0, parser="vitest"
@@ -449,6 +458,71 @@ class ParseTestExecutionTests(unittest.TestCase):
 
     def test_rspec_minimal_line(self):
         self.assert_counts("3 examples, 0 failures\n", executed=3, passed=3)
+
+    def test_rspec_filters_leave_examples_out(self):
+        for options in (
+            "Run options: exclude {:slow=>true}\n",
+            "Run options: include {:focus=>true}\n",
+            "Run options:\n  include {:a=>true}\n  exclude {:slow=>true}\n",
+        ):
+            with self.subTest(options=options):
+                text = f"{options}\n...\n\n3 examples, 0 failures\n"
+                self.assert_counts(text, executed=3, deselected=1, parser="rspec")
+
+    def test_an_ignored_rspec_filter_is_a_full_run(self):
+        ignored = "All examples were filtered out; ignoring {:focus=>true}\n"
+        include = "Run options: include {:focus=>true}\n"
+        self.assert_counts(
+            f"{include}\n{ignored}\n3 examples, 0 failures\n", executed=3, deselected=0
+        )
+        both = "Run options:\n  include {:focus=>true}\n  exclude {:slow=>true}\n"
+        self.assert_counts(
+            f"{both}\n{ignored}\n3 examples, 0 failures\n", executed=3, deselected=1
+        )
+        self.assert_counts(
+            "Run options: --seed 1\n\n3 examples, 0 failures\n", deselected=0
+        )
+
+    def test_deno_summary(self):
+        """Recorded from Deno 2.9.8."""
+        self.assert_counts(
+            "FAILED | 3 passed (2 steps) | 1 failed | 1 ignored (27ms)\n",
+            executed=5,
+            passed=3,
+            failed=1,
+            skipped=1,
+            parser="deno",
+        )
+        self.assert_counts(
+            "ok | 1 passed | 0 failed | 2 filtered out (3ms)\n",
+            executed=1,
+            passed=1,
+            deselected=2,
+        )
+        self.assert_counts(
+            "ok | 1 passed (1 step) | 0 failed | 0 ignored (1 step) (4ms)\n",
+            passed=1,
+            skipped=1,
+        )
+
+    def test_bun_summary_of_passed_and_failed_tests(self):
+        self.assert_counts(
+            "--seed=12345\n 2 pass\n 8 fail\n 12 expect() calls\n"
+            "Ran 10 tests across 2 files. [50.00ms]\n",
+            executed=10,
+            passed=2,
+            failed=8,
+            parser="bun",
+        )
+
+    def test_a_bun_summary_with_other_counts_is_not_measured(self):
+        for text in (
+            " 2 pass\n 1 skip\n 0 fail\nRan 3 tests across 1 file. [5.00ms]\n",
+            " 2 pass\n 5 filtered out\n 0 fail\nRan 2 tests across 1 file. [5ms]\n",
+            " 2 pass\n 0 fail\nRan 3 tests across 1 file. [5.00ms]\n",
+        ):
+            with self.subTest(text=text):
+                self.assertFalse(gate_tests.parse_test_execution(text).measured)
 
     def test_phpunit_ok_and_failure_summaries(self):
         self.assert_counts(
@@ -742,6 +816,38 @@ class JunitReportTests(unittest.TestCase):
             )
             execution = gate_tests.read_junit_reports([path])
         self.assertEqual((execution.executed, execution.failed), (2, 0))
+
+    def counts(self, text):
+        with tempfile.TemporaryDirectory() as temporary:
+            path = self.write(Path(temporary), "r.xml", text)
+            execution = gate_tests.read_junit_reports([path])
+        return execution.executed, execution.failed, execution.skipped
+
+    def test_marked_cases_count_without_suite_totals(self):
+        cases = (
+            '<testcase name="a"><skipped/></testcase>'
+            '<testcase name="b"><failure>x</failure></testcase>'
+            '<testcase name="c"><error/></testcase><testcase name="d"/>'
+        )
+        self.assertEqual(
+            self.counts(f'<testsuite tests="4">{cases}</testsuite>'), (4, 2, 1)
+        )
+        self.assertEqual(self.counts(f"<testsuite>{cases}</testsuite>"), (4, 2, 1))
+        agreeing = f'<testsuite tests="4" failures="1" errors="1" skipped="1">{cases}'
+        self.assertEqual(self.counts(f"{agreeing}</testsuite>"), (4, 2, 1))
+
+    def test_a_case_with_two_marks_counts_once(self):
+        case = '<testcase name="a"><failure/><failure/></testcase>'
+        text = f'<testsuite tests="1" failures="1">{case}</testsuite>'
+        self.assertEqual(self.counts(text), (1, 1, 0))
+
+    def test_a_suite_with_its_own_cases_and_a_nested_suite(self):
+        inner = '<testsuite name="in" tests="2" failures="0"/>'
+        own = '<testcase name="a"><failure/></testcase><testcase name="b"/>'
+        text = f'<testsuite name="out" tests="4" failures="1">{own}{inner}</testsuite>'
+        self.assertEqual(self.counts(text), (4, 1, 0))
+        wrapped = f"<testsuites>{text}</testsuites>"
+        self.assertEqual(self.counts(wrapped), (4, 1, 0))
 
     def test_no_suites_is_none(self):
         with tempfile.TemporaryDirectory() as temporary:

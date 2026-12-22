@@ -42,6 +42,13 @@ _GIT_NAMED_ESCAPES = {
 
 _HUNK = re.compile(r"^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@")
 _EMPTY_TREE = "4b825dc642cb6eb9a060e54bf8d69288fbee4904"
+# The user's git settings may drop or rename the a/ and b/ prefixes, or show a
+# converted text instead of the file. --relative names files from the checked
+# folder and leaves out the rest, so a package inside a larger repository works.
+_DIFF = (
+    *("diff", "--no-color", "--no-ext-diff", "--no-textconv", "-M", "-U0"),
+    *("--src-prefix=a/", "--dst-prefix=b/", "--relative"),
+)
 
 
 @dataclasses.dataclass(frozen=True)
@@ -155,7 +162,7 @@ def local_changes(root: Path, reference: str = "HEAD") -> ChangeSet:
     """Compare the whole working tree to an explicit Git base."""
     base = _revision(root, reference)
     tree = base or _EMPTY_TREE
-    diff = _git(root, ["diff", "--no-color", "--no-ext-diff", "-M", "-U0", tree])
+    diff = _git(root, [*_DIFF, tree])
     changes = _changes_from_diff(LOCAL_CHANGES, base, diff)
     files = dict(changes.files)
     untracked = _git(root, ["ls-files", "--others", "--exclude-standard", "-z"])
@@ -163,7 +170,31 @@ def local_changes(root: Path, reference: str = "HEAD") -> ChangeSet:
         if raw:
             path = Path(raw).as_posix()
             files[path] = FileChange(path, is_new=True, all_lines=True)
+    return _with_countable_lines(root, dataclasses.replace(changes, files=files))
+
+
+_LONE_CARRIAGE_RETURN = re.compile(rb"\r(?!\n)")
+
+
+def _with_countable_lines(root: Path, changes: ChangeSet) -> ChangeSet:
+    """Git ends a line only at "\\n". Python and most tools also end one at a
+    lone "\\r", so in a file that has one their numbers do not match git's, and
+    the whole file counts as changed."""
+    files = {
+        path: dataclasses.replace(change, all_lines=True)
+        if _LONE_CARRIAGE_RETURN.search(_bytes(root / path))
+        else change
+        for path, change in changes.files.items()
+    }
     return dataclasses.replace(changes, files=files)
+
+
+def _bytes(path: Path) -> bytes:
+    """The gates report a file they cannot read; here it changes nothing."""
+    try:
+        return path.read_bytes()
+    except OSError:
+        return b""
 
 
 def _verify_checkout(root: Path, revision: str) -> None:
@@ -191,19 +222,13 @@ def commit_changes(root: Path, reference: str = "HEAD") -> ChangeSet:
         raise ValueError(f"Git commit does not exist: {reference}")
     _verify_checkout(root, revision)
     parent = _revision(root, f"{revision}^1")
-    diff = _git(
-        root,
-        [
-            "diff",
-            "--no-color",
-            "--no-ext-diff",
-            "-M",
-            "-U0",
-            parent or _EMPTY_TREE,
-            revision,
-        ],
-    )
-    return _changes_from_diff(COMMIT, parent, diff)
+    if parent is None and "\nparent " in _git(root, ["cat-file", "commit", revision]):
+        raise ValueError(
+            "The parent of this commit is missing from a shallow clone. "
+            "Run git fetch --deepen=1 first."
+        )
+    diff = _git(root, [*_DIFF, parent or _EMPTY_TREE, revision])
+    return _with_countable_lines(root, _changes_from_diff(COMMIT, parent, diff))
 
 
 _DELETED_MARKER = "\0deleted"
@@ -383,10 +408,11 @@ def _header_path(line: str) -> str | None:
 
 
 def git_show(root: Path, revision: str, path: str) -> str | None:
+    """The text of ``path``, named from ``root``, at ``revision``."""
     if not shutil.which("git"):
         return None
     result = subprocess.run(
-        ["git", "-C", str(root), "show", f"{revision}:{path}"],
+        ["git", "-C", str(root), "show", f"{revision}:./{path}"],
         stdout=subprocess.PIPE,
         stderr=subprocess.DEVNULL,
         check=False,

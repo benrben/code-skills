@@ -20,6 +20,7 @@ from gate_types import (
     DEFERRED,
     NOT_APPLICABLE,
     OFF,
+    PASS,
     SKIPPED,
     GateItem,
     GateOutcome,
@@ -117,6 +118,7 @@ class Analysis:
     full_rerun_command: str = ""
     inputs_sha256: str = ""
     baselines: dict[str, Any] = dataclasses.field(default_factory=dict)
+    nothing_changed: bool = False
 
     @property
     def ran_gates(self) -> list[GateRun]:
@@ -124,14 +126,22 @@ class Analysis:
 
     @property
     def passed(self) -> bool:
-        """A full run where at least one gate ran and every gate that ran
-        passed. Fast and partial runs never certify."""
-        ran = self.ran_gates
+        """A full run of a real change where at least one gate measured a PASS
+        and every gate that ran passed. Fast and partial runs never certify."""
         return (
             self.mode == FULL
-            and bool(ran)
-            and all(gate.passed for gate in ran)
+            and self._change_is_green
             and not any(gate.status == DEFERRED for gate in self.gates)
+        )
+
+    @property
+    def _change_is_green(self) -> bool:
+        """N/A alone proves nothing, and neither does a scope without a change."""
+        ran = self.ran_gates
+        return (
+            not self.nothing_changed
+            and any(gate.status == PASS for gate in ran)
+            and all(gate.passed for gate in ran)
         )
 
     @property
@@ -141,8 +151,7 @@ class Analysis:
 
     @property
     def ready_for_full(self) -> bool:
-        ran = self.ran_gates
-        return self.mode == FAST and bool(ran) and all(g.passed for g in ran)
+        return self.mode == FAST and self._change_is_green
 
     @property
     def status(self) -> str:
@@ -152,6 +161,8 @@ class Analysis:
             return "selected_pass"
         if self.ready_for_full:
             return "ready_for_full"
+        if self.nothing_changed and self.ran_gates and not self.failing_gates:
+            return "nothing_changed"
         return "fail"
 
     @property
@@ -202,6 +213,7 @@ def analysis_state(analysis: Analysis, html_path: str = "") -> dict[str, Any]:
         "status": analysis.status,
         "gates": [gate_record(gate) for gate in analysis.gates],
         "inputs_sha256": analysis.inputs_sha256,
+        "nothing_changed": analysis.nothing_changed,
         "issues": issues,
         "notes": list(analysis.notes),
         "rerun_command": analysis.rerun_command,
@@ -231,6 +243,7 @@ def analysis_from_state(state: Mapping[str, Any]) -> Analysis:
         rerun_command=str(state.get("rerun_command", "")),
         full_rerun_command=str(state.get("full_rerun_command", "")),
         baselines=dict(state.get("baselines") or {}),
+        nothing_changed=state.get("nothing_changed") is True,
     )
 
 

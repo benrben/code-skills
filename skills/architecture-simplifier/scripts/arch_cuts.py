@@ -8,6 +8,8 @@ from arch_issues import LATE_NOTE, AnalysisFindings, cycle_advice
 from arch_layout import bulk, degrees, file_count, rank_cycle_back_edges, shown
 from arch_scan import FolderSmell, ScanResult
 
+SHOWN_FILES = 3
+
 
 def build_all_cuts(findings: AnalysisFindings) -> list[dict[str, object]]:
     """Build ordered simplification cuts with score gains and safety checks."""
@@ -191,7 +193,7 @@ def _crowded_cut(idx: int, crowded: list[FolderSmell]) -> dict[str, object]:
         "title": f"Split {len(crowded)} crowded flat folder(s) (>10 files)",
         "stat": f"Top: {', '.join(top_names)}",
         "risk": "Low risk",
-        "nodes": [top_names[0].split("/")[0]] if top_names else [],
+        "nodes": ["root" if top_names[0] == "." else top_names[0].split("/")[0]],
         "diagram": "bag",
         "fence": "Separate file moves from behavior changes.",
         "handoff": "Group by sub-feature -> update imports -> run code-discipline -> rescan.",
@@ -324,8 +326,21 @@ def soften_cycle(
     return cut
 
 
-def file_cycle_cut(idx: int, group: tuple[str, ...], owner: str) -> dict[str, object]:
+def name_files(group: tuple[str, ...]) -> str:
+    """The first files of a cycle. The card's data keeps the whole list."""
+    more = len(group) - SHOWN_FILES
+    return ", ".join(group[:SHOWN_FILES]) + (f" and {more} more" if more > 0 else "")
+
+
+def file_cycle_cut(
+    idx: int, group: tuple[str, ...], owner: str, edges: list[tuple[str, str]]
+) -> dict[str, object]:
     """Keep the map at module level and name the files on the card."""
+    fence = "Verify the imports at runtime before moving code."
+    if len(group) > SHOWN_FILES:
+        ranked = rank_cycle_back_edges(group, edges, dict.fromkeys(edges, 1))
+        first = ", ".join(f"{src} -> {dst}" for _, _, src, dst in ranked[:SHOWN_FILES])
+        fence = f"Look at these imports first: {first}. {fence}"
     return {
         "id": f"C{idx}",
         "selected": False,
@@ -334,12 +349,12 @@ def file_cycle_cut(idx: int, group: tuple[str, ...], owner: str) -> dict[str, ob
         "principle": "ADP · Acyclic",
         "scoreGain": min(40, 12 + len(group) * 2),
         "delta": {"cycles": -1},
-        "title": "Circular imports in " + ", ".join(group),
+        "title": "Circular imports in " + name_files(group),
         "stat": f"{len(group)} files in {owner}",
         "risk": "Med risk",
         "nodes": [owner],
         "diagram": "files",
         "files": list(group),
-        "fence": "Verify the imports at runtime before moving code.",
+        "fence": fence,
         "handoff": "Pin behavior with tests, remove the circular dependency, then rescan.",
     }

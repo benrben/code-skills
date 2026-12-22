@@ -11,12 +11,12 @@ from __future__ import annotations
 
 import argparse
 import hashlib
-from fnmatch import fnmatchcase
 import re
 import subprocess
 import sys
 from dataclasses import dataclass
 from datetime import date
+from fnmatch import fnmatchcase
 from pathlib import Path
 from urllib.parse import unquote
 
@@ -24,16 +24,18 @@ DESCRIPTION = "Check the project brain and every pointer and link to it."
 BRAIN = ".brain"
 FOLDERS = ("product", "decisions", "experience")
 INDEX = "INDEX.md"
+NO_BRAIN = f"note: {{}} has no {BRAIN}/ folder; check --root"
 STATUSES = ("Active", "Superseded", "Deprecated")
 ADR_SECTION = "## Rejected Alternatives"
 EXPERIENCE_LABELS = ("**Trigger:**", "**What Broke:**", "**Rule:**")
 EXPERIENCE_MAX_LINES = 15
 CONSOLIDATE_AT = 30
 SHOWN_PLACES = 3
+NO_SOURCE = {"", "tbd", "todo", "unknown", "none"}
 PROSE_SUFFIXES = (".md", ".markdown", ".rst", ".txt")
 SKIPPED_DIRECTORIES = {".git", BRAIN, "node_modules", ".venv", "__pycache__"}
 
-POINTER = re.compile(r"^\s*(?:#|//|/\*|\*|--|;|%|<!--)\s*@brain:\s*(\S+)")
+POINTER = re.compile(r"^\s*(?:#|//|\{?/\*|\*|--|;|%|<!--)\s*@brain:\s*(\S+)")
 STATUS = re.compile(r"^Status:\s*(\S+)", re.MULTILINE)
 SUPERSEDED_BY = re.compile(
     r"^Superseded by:[ \t]*(?:\[[^\]]*\]\()?([^)\s]+)", re.MULTILINE
@@ -42,7 +44,7 @@ SUPERSEDES = re.compile(r"^Supersedes:[ \t]*(.*)$", re.MULTILINE)
 APPLIES_TO = re.compile(r"^Applies to:[ \t]*(.*)$", re.MULTILINE)
 HEADING = re.compile(r"^#{1,6}\s+(.*?)\s*#*\s*$", re.MULTILINE)
 FENCE = re.compile(r"^ {0,3}(`{3,}|~{3,})(.*)$")
-INDEX_LINK = re.compile(r"\]\(([^)#\s]+)")
+INDEX_LINK = re.compile(r"\]\((?:\./)?([^)#\s]+)")
 INDEX_ENTRY = re.compile(r"\]\((?:\./)?([^)#\s]+)[^)]*\)\s*(?:[—–:-]+\s*)?(.*)")
 RETIRED = re.compile(
     r"(?i)\W*(Superseded|Deprecated)\b(?=\W*$|\W*by\b|\s*[.:;,(—–]|\s+-)"
@@ -70,7 +72,7 @@ def visible_text(text: str) -> str:
     """Keep physical lines while hiding Markdown examples and comments."""
     lines = []
     fence = ""
-    for line in text.splitlines():
+    for line in text.split("\n"):
         marker = FENCE.match(line)
         if marker:
             if not fence:
@@ -95,9 +97,8 @@ def heading_anchors(text: str) -> set[str]:
     """The anchors GitHub gives the headings of a Markdown text."""
     anchors: set[str] = set()
     seen: dict[str, int] = {}
-    for line in visible_text(text).splitlines():
-        match = HEADING.match(line)
-        if match is None:
+    for line in visible_text(text).split("\n"):
+        if not (match := HEADING.match(line)):
             continue
         slug = re.sub(r"[^\w\- ]", "", match.group(1).lower()).replace(" ", "-")
         count = seen.get(slug, 0)
@@ -117,10 +118,9 @@ def status_of(text: str) -> str | None:
 
 def is_inside(base: Path, path: Path) -> bool:
     try:
-        path.resolve().relative_to(base.resolve())
+        return path.resolve().is_relative_to(base.resolve())
     except ValueError:
         return False
-    return True
 
 
 def target_problem(brain: Path, target: str) -> str | None:
@@ -132,8 +132,7 @@ def target_problem(brain: Path, target: str) -> str | None:
     if ".." in Path(relative).parts or not is_inside(brain, path) or not path.is_file():
         return "does not exist"
     text = path.read_text(encoding="utf-8", errors="replace")
-    status = status_of(text)
-    if status != "Active":
+    if (status := status_of(text)) != "Active":
         return f"is {status or 'missing a Status line'}, not Active"
     if anchor and anchor not in heading_anchors(text):
         return f"names no heading #{anchor}"
@@ -142,21 +141,17 @@ def target_problem(brain: Path, target: str) -> str | None:
 
 def pointer_findings(brain: Path, relative: str, text: str) -> list[Finding]:
     findings = []
-    for number, line in enumerate(text.splitlines(), 1):
+    for number, line in enumerate(text.split("\n"), 1):
         match = POINTER.match(line)
-        if match is None:
-            continue
-        problem = target_problem(brain, match.group(1))
-        if problem:
-            message = f"@brain: {match.group(1)} {problem}"
-            findings.append(Finding(relative, number, message))
+        if match and (problem := target_problem(brain, match[1])):
+            findings.append(Finding(relative, number, f"@brain: {match[1]} {problem}"))
     return findings
 
 
 def link_findings(root: Path, label: str, text: str) -> list[Finding]:
     """Relative Markdown links that lead into the brain and reach nothing."""
     findings = []
-    for number, line in enumerate(visible_text(text).splitlines(), 1):
+    for number, line in enumerate(visible_text(text).split("\n"), 1):
         for match in LINK.finditer(CODE_SPAN.sub("", line)):
             target = (match[1] or match[2]).partition("#")[0]
             base = root if target.startswith("/") else (root / label).parent
@@ -193,7 +188,7 @@ def code_text(path: Path) -> str | None:
     data = path.read_bytes()
     if b"\0" in data[:8192]:
         return None
-    return data.decode("utf-8", errors="replace")
+    return data.decode("utf-8", errors="replace").replace("\r\n", "\n")
 
 
 def project_findings(root: Path) -> list[Finding]:
@@ -213,7 +208,7 @@ def index_entries(folder: Path) -> dict[str, tuple[int, str]]:
     text = code_text(folder / INDEX) if (folder / INDEX).is_file() else ""
     return {
         match[1]: (number, match[2].strip())
-        for number, line in enumerate(visible_text(text or "").splitlines(), 1)
+        for number, line in enumerate(visible_text(text or "").split("\n"), 1)
         if (match := INDEX_ENTRY.search(line))
     }
 
@@ -247,7 +242,7 @@ def index_findings(folder: Path, label: str, docs: list[Path]) -> list[Finding]:
     index = folder / INDEX
     if not index.is_file():
         return [Finding(f"{label}/{INDEX}", 0, "is missing")]
-    index_text = visible_text(index.read_text(encoding="utf-8"))
+    index_text = visible_text(index.read_text(encoding="utf-8", errors="replace"))
     links = set(INDEX_LINK.findall(index_text))
     findings = [
         Finding(f"{label}/{doc.name}", 1, f"is not listed in {INDEX}")
@@ -273,12 +268,9 @@ def lifecycle_findings(path: Path, label: str, text: str) -> list[Finding]:
 
 
 def successor_path(folder: Path, targets: list[str]) -> Path | None:
-    if not targets:
-        return None
-    target = (folder / targets[0]).resolve()
-    if target.parent == folder and target.suffix == ".md" and target.is_file():
-        return target
-    return None
+    target = (folder / targets[0]).resolve() if targets else folder
+    usable = target.parent == folder and target.suffix == ".md" and target.is_file()
+    return target if usable else None
 
 
 def successor_findings(path: Path, label: str, text: str) -> list[Finding]:
@@ -287,9 +279,8 @@ def successor_findings(path: Path, label: str, text: str) -> list[Finding]:
     while True:
         targets = SUPERSEDED_BY.findall(visible_text(text))
         if len(targets) > 1:
-            return [
-                Finding(label, 1, "multiple Superseded by entries in replacement chain")
-            ]
+            message = "multiple Superseded by entries in replacement chain"
+            return [Finding(label, 1, message)]
         target = successor_path(folder, targets)
         if target is None:
             break
@@ -307,7 +298,7 @@ def successor_findings(path: Path, label: str, text: str) -> list[Finding]:
 
 def decision_findings(text: str, label: str) -> list[Finding]:
     section = 0
-    for number, line in enumerate(visible_text(text).splitlines(), 1):
+    for number, line in enumerate(visible_text(text).split("\n"), 1):
         if line.strip() == ADR_SECTION:
             section = number
         elif section and re.match(r"^#{1,2}\s", line):
@@ -325,11 +316,7 @@ def source_findings(root: Path, text: str, label: str) -> list[Finding]:
     header = metadata(text)
     sources = re.findall(r"^Source:[ \t]*(.*)$", header, re.M)
     source = sources[0].strip() if len(sources) == 1 else ""
-    if (
-        not source
-        or source.startswith("<")
-        or source.lower() in {"tbd", "todo", "unknown", "none"}
-    ):
+    if source.startswith("<") or source.lower() in NO_SOURCE:
         return [Finding(label, 1, "Active product requires one named Source")]
     pins = re.findall(r"^Source SHA256:[ \t]*(.*)$", header, re.M)
     if len(pins) > 1:
@@ -356,12 +343,12 @@ def relevant(root: Path, relative: str) -> list[tuple[str, str, str]]:
     code = (code_text(path) if is_code else "") or ""
     matches = [
         (match[1].rstrip(".,;:)"), "", f"{relative}:{number}")
-        for number, line in enumerate(code.splitlines(), 1)
+        for number, line in enumerate(code.split("\n"), 1)
         if (match := POINTER.match(line))
     ]
     for folder in FOLDERS:
         for doc in (root / BRAIN / folder).glob("*.md"):
-            if doc.name != INDEX and (scope := covering_scope(doc, relative)):
+            if doc.name != INDEX and (scope := covering_scope(root, doc, relative)):
                 matches.append((f"{folder}/{doc.name}", scope, relative))
     return matches
 
@@ -371,7 +358,7 @@ def summary_of(brain: Path, target: str) -> str:
     if problem := target_problem(brain, target):
         return problem
     path = brain / target.partition("#")[0]
-    title = HEADING.search(visible_text(path.read_text(encoding="utf-8")))
+    title = HEADING.search(visible_text(code_text(path) or ""))
     summary = index_entries(path.parent).get(path.name, (0, ""))[1]
     return summary or (title[1] if title else f"no summary in {INDEX}")
 
@@ -397,7 +384,7 @@ def path_note(root: Path, path: str) -> tuple[str, str]:
 def lookup(root: Path, paths: list[str]) -> list[str]:
     """Each record to read with its reasons, then notes on paths that need care."""
     if not (root / BRAIN).is_dir():
-        return [f"note: {root} has no {BRAIN}/ folder; check --root"]
+        return [NO_BRAIN.format(root)]
     found: dict[str, dict[str, list[str]]] = {}
     uncovered = []
     notes = dict(path_note(root, path) for path in paths)
@@ -427,17 +414,27 @@ def scope_patterns(text: str) -> list[str]:
     return parts
 
 
-def covering_scope(doc: Path, relative: str) -> str:
+def scope_covers(root: Path, scope: str, relative: str) -> bool:
+    """Whether a scope covers a path. Only ``*`` is a wildcard, so a bracket in
+    a route such as ``app/[id]/`` is itself, and a folder covers its files."""
+    pattern = "" if scope == "." else scope.removeprefix("./")
+    if not pattern or pattern.endswith("/"):
+        pattern += "*"
+    elif (root / pattern).is_dir():
+        pattern += "/*"
+    return fnmatchcase(relative, pattern.replace("[", "[[]"))
+
+
+def covering_scope(root: Path, doc: Path, relative: str) -> str:
     """The first Applies to pattern of an Active record that covers the path."""
-    text = doc.read_text(encoding="utf-8")
+    text = code_text(doc) or ""
     if status_of(text) != "Active":
         return ""
     try:
         patterns = scope_patterns(text)
     except ValueError as exc:
         raise ValueError(f"{doc.name}: {exc}") from exc
-    globs = ((p, p + "*" if p.endswith("/") else p) for p in patterns)
-    return next((p for p, glob in globs if fnmatchcase(relative, glob)), "")
+    return next((p for p in patterns if scope_covers(root, p, relative)), "")
 
 
 def review_findings(text: str, label: str) -> list[Finding]:
@@ -457,7 +454,7 @@ def review_findings(text: str, label: str) -> list[Finding]:
 
 def experience_findings(root: Path, text: str, label: str) -> list[Finding]:
     lines = text.rstrip().splitlines()
-    visible = visible_text(text).splitlines()
+    visible = visible_text(text).split("\n")
     findings = [
         Finding(label, 1, f"has no {name} line")
         for name in EXPERIENCE_LABELS
@@ -470,8 +467,7 @@ def experience_findings(root: Path, text: str, label: str) -> list[Finding]:
         findings.append(Finding(label, EXPERIENCE_MAX_LINES + 1, message))
     if status_of(text) == "Deprecated":
         findings.append(Finding(label, 1, "is Deprecated; delete it", True))
-    findings.extend(stale_scope_findings(root, text, label))
-    return findings
+    return findings + stale_scope_findings(root, text, label)
 
 
 def stale_scope_findings(root: Path, text: str, label: str) -> list[Finding]:
@@ -507,7 +503,7 @@ def document_findings(root: Path, folder: str, path: Path) -> list[Finding]:
 
 def decision_links(docs: list[Path]) -> list[Finding]:
     """Compare the complete forward and reverse ADR relations, including orphans."""
-    records = {p.name: visible_text(p.read_text(encoding="utf-8")) for p in docs}
+    records = {p.name: visible_text(code_text(p) or "") for p in docs}
     by_id: dict[str, list[str]] = {}
     incoming: dict[str, set[str]] = {}
     findings: list[Finding] = []
@@ -515,12 +511,12 @@ def decision_links(docs: list[Path]) -> list[Finding]:
         by_id.setdefault(name.split("-")[0].split(".")[0], []).append(name)
         links = SUPERSEDED_BY.findall(text)
         if links and status_of(text) != "Superseded":
-            findings.append(Finding(name, 1, "only Superseded decisions can point to successors"))
+            message = "only Superseded decisions can point to successors"
+            findings.append(Finding(f"{BRAIN}/decisions/{name}", 1, message))
         for target in links:
             incoming.setdefault(target.removeprefix("./"), set()).add(name)
     for name, text in records.items():
-        error = reverse_error(text, by_id, incoming.get(name, set()))
-        if error:
+        if error := reverse_error(text, by_id, incoming.get(name, set())):
             findings.append(Finding(f"{BRAIN}/decisions/{name}", 1, error))
     return findings
 
@@ -579,6 +575,8 @@ def main(argv: list[str] | None = None) -> int:
     )
     args = parser.parse_args(argv)
     root = args.root.resolve()
+    if not root.is_dir():
+        parser.error(f"--root {root} is not a folder")
     if hasattr(sys.stdout, "reconfigure"):
         sys.stdout.reconfigure(errors="backslashreplace")
     if args.for_path:
@@ -587,6 +585,8 @@ def main(argv: list[str] | None = None) -> int:
         except ValueError as exc:
             parser.error(str(exc))
         return 0
+    if not (root / BRAIN).is_dir():
+        print(NO_BRAIN.format(root))
     findings = check(root)
     for finding in findings:
         print(finding)

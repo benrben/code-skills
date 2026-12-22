@@ -241,6 +241,51 @@ class InitIntegrationTests(unittest.TestCase):
                 (quality / "quality-gate.json").read_text(encoding="utf-8"), "{}\n"
             )
 
+    def init(self, root: Path) -> tuple[int, str, str]:
+        output, errors = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(output), contextlib.redirect_stderr(errors):
+            code = project_setup.run_init(root, argparse.Namespace())
+        return code, output.getvalue(), errors.getvalue()
+
+    def test_run_results_are_ignored_but_never_the_policy(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary).resolve()
+            ignore = root / ".quality" / ".gitignore"
+            self.assertIn(f"Wrote {ignore}", self.init(root)[1])
+            for name in ("quality-gate-state.json", "quality-gate-report.html"):
+                (root / ".quality" / name).write_text("result", encoding="utf-8")
+            (root / ".quality/quality-loop").mkdir()
+            (root / ".quality/quality-loop/verified.json").write_text("{}")
+            git(root, "add", "-A")
+            staged = subprocess.check_output(
+                ["git", "-C", str(root), "diff", "--cached", "--name-only"], text=True
+            )
+            self.assertEqual(
+                staged.split(),
+                [
+                    ".quality/.gitignore",
+                    ".quality/quality-gate.json",
+                    ".quality/quality-thresholds.json",
+                ],
+            )
+            ignore.write_text("mine\n", encoding="utf-8")
+            self.assertNotIn("Wrote", self.init(root)[1])
+            self.assertEqual(ignore.read_text(encoding="utf-8"), "mine\n")
+
+    def test_a_broken_policy_stops_init(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary).resolve()
+            self.init(root)
+            config = root / ".quality" / "quality-gate.json"
+            config.write_text('{"tests": {}}', encoding="utf-8")
+            code, output, _ = self.init(root)
+            self.assertEqual(code, 0)
+            self.assertIn("Note: ignored unknown section 'tests'", output)
+            config.write_text('{"gates": {"testz": true}}', encoding="utf-8")
+            code, _, errors = self.init(root)
+            self.assertEqual(code, 2)
+            self.assertIn("unknown gate 'testz'", errors)
+
     def test_loop_init_writes_configuration_without_running_checks(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)

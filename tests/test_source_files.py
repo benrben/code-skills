@@ -45,6 +45,11 @@ class GlobTests(unittest.TestCase):
             "src/services/test.py",
             "bin/cli.js",
             "src/contest_entry.py",
+            "src/Latest.cs",
+            "app/Contest.php",
+            "src/contests/entry.swift",
+            "src/latest/java/App.java",
+            "src/com.contests/a.cs",
         ):
             self.assertFalse(source_files.is_test_path(production), production)
         for test in (
@@ -57,6 +62,18 @@ class GlobTests(unittest.TestCase):
             "src/__tests__/a.js",
             "src/test/java/AppTest.java",
             "Tests/AppTests/AppTests.swift",
+            "src/Calc.Tests/Helpers/Fake.cs",
+            "src/Calc.UnitTests/Setup.cs",
+            "src/CalcTest.cs",
+            "MyAppTests/Mocks.swift",
+            "MyApp/FooTest.swift",
+            "app/src/androidTest/java/A.kt",
+            "src/integrationTest/java/AIT.java",
+            "src/commonTest/kotlin/A.kt",
+            "app/FooSpec.scala",
+            "app/FooSpec.groovy",
+            "app/CalcTest.php",
+            "shop/tests.py",
         ):
             self.assertTrue(source_files.is_test_path(test), test)
 
@@ -114,6 +131,90 @@ class DiscoveryTests(unittest.TestCase):
                 for path in source_files.walk_files(root)
             )
             self.assertEqual(found, [".gitignore", "src/a.py"])
+
+    def test_tracked_source_in_a_folder_named_like_build_output_is_kept(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            subprocess.run(["git", "-C", str(root), "init", "-q"], check=True)
+            kept = [
+                "app/coverage/report.py",
+                "build/release.py",
+                "src/build/runner.ts",
+                "src/out/writer.go",
+            ]
+            left_out = [
+                "dist/index.js",
+                "obj/Debug/App.cs",
+                "packages/a/dist/index.js",
+                "packages/a/target/x.py",
+                "src/vendor/build/lib.py",
+            ]
+            for name in [*kept, *left_out, "packages/a/package.json"]:
+                write(root, name)
+            subprocess.run(["git", "-C", str(root), "add", "-A"], check=True)
+            write(root, "src/build/untracked.py")
+            self.assertEqual(
+                self.names(root), sorted([*kept, "packages/a/package.json"])
+            )
+
+    def test_newer_spellings_of_known_languages_are_source(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            names = ["a.cts", "a.hh", "a.hxx", "a.mts", "a.svelte"]
+            for name in names:
+                write(root, name)
+            found = source_files.discover_source_files(root, {})
+            self.assertEqual([path.name for path in found], names)
+        self.assertEqual(source_files.language_for("a.mts"), "TypeScript")
+        self.assertEqual(source_files.language_for("a.hxx"), "C++")
+        self.assertEqual(source_files.tool_name("src/a.mts"), "src/a.ts")
+        self.assertEqual(source_files.tool_name("src/a.svelte"), "src/a.vue")
+        self.assertEqual(source_files.tool_name("src/a.py"), "src/a.py")
+
+    def package_in_repository(self, directory: str) -> Path:
+        """A repository whose package folder ignores one file through the
+        top-level .gitignore."""
+        top = Path(directory)
+        subprocess.run(["git", "-C", str(top), "init", "-q"], check=True)
+        write(top, ".gitignore", "secret.txt\nscratch/\n")
+        write(top, "outside.py")
+        write(top, "pkg/secret.txt")
+        write(top, "pkg/src/a.py")
+        return top / "pkg"
+
+    def names(self, root: Path) -> list[str]:
+        return sorted(
+            source_files.normalize_path(path, root)
+            for path in source_files.walk_files(root)
+        )
+
+    def test_walk_of_a_package_inside_a_repository_honours_ignore_rules(self):
+        with tempfile.TemporaryDirectory() as directory:
+            package = self.package_in_repository(directory)
+            self.assertEqual(self.names(package), ["src/a.py"])
+
+    def test_walk_of_a_folder_the_outer_repository_ignores_uses_the_disk(self):
+        with tempfile.TemporaryDirectory() as directory:
+            scratch = self.package_in_repository(directory).parent / "scratch"
+            write(scratch, "app.py")
+            self.assertEqual(self.names(scratch), ["app.py"])
+
+    def test_walk_of_a_linked_worktree_honours_ignore_rules(self):
+        with tempfile.TemporaryDirectory() as directory:
+            top = self.package_in_repository(directory).parent
+            identity = ["-c", "user.name=T", "-c", "user.email=t@example.com"]
+            for arguments in (
+                ["add", "."],
+                [*identity, "commit", "-qm", "one", "--no-gpg-sign"],
+                ["worktree", "add", "-q", "--detach", "linked"],
+            ):
+                subprocess.run(["git", "-C", str(top), *arguments], check=True)
+            linked = top / "linked"
+            self.assertTrue((linked / ".git").is_file())
+            write(linked, "secret.txt")
+            self.assertEqual(
+                self.names(linked), [".gitignore", "outside.py", "pkg/src/a.py"]
+            )
 
     def test_walk_falls_back_when_git_listing_fails(self):
         with tempfile.TemporaryDirectory() as directory:

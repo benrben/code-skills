@@ -12,12 +12,9 @@ from install import (
     SKILL_FILES,
     VERSION,
     claude_link_for,
-    ensure_claude_link,
-    install_skill,
+    install_with_link,
     print_install_result,
-    record_install,
     repo_target,
-    validate_claude_link,
 )
 
 
@@ -30,11 +27,9 @@ def install_local(source: Path, root: Path, update: bool) -> Path:
     """Use the standard staged validation and rollback for a local installation."""
     target, scope_root = repo_target(root)
     link = claude_link_for(target, scope_root)
-    validate_claude_link(link, target)
-    versions = install_skill(target, local_payloads(source), update)
-    ensure_claude_link(link, target)
-    record_install(target)
-    print_install_result(target, update, link, *versions)
+    print_install_result(
+        *install_with_link(target, update, link, local_payloads(source))
+    )
     print(f"Read {target}/SKILL.md and continue setup in this chat, before handoff.")
     return target
 

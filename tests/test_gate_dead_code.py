@@ -265,6 +265,40 @@ class ExclusionTests(unittest.TestCase):
         for name in ("main", "init", "new", "constructor", "__str__", "_missing_"):
             self.assertEqual(self.reason(name), "entry point or language hook", name)
 
+    def test_php_magic_methods_are_language_hooks(self):
+        for name in ("Cart::__construct", "Cart::__get", "Cart::__toString"):
+            self.assertEqual(
+                self.reason(name, "src/Cart.php"), "entry point or language hook", name
+            )
+        self.assertIsNone(self.reason("Cart::__total", "src/Cart.php"))
+        self.assertIsNone(self.reason("Cart.__get", "src/cart.py"))
+
+    def test_functions_a_framework_calls_by_name_are_hooks(self):
+        for path, name in (
+            ("db/versions/1a_users.py", "upgrade"),
+            ("app/migrations/versions/2b.py", "downgrade"),
+            ("conftest.py", "pytest_addoption"),
+            ("docs/conf.py", "setup"),
+            ("gunicorn.conf.py", "post_fork"),
+            ("src/handler.py", "lambda_handler"),
+            ("src/Cart.java", "Cart::readObject"),
+        ):
+            self.assertEqual(
+                self.reason(name, path), "called by a framework", (path, name)
+            )
+
+    def test_hook_names_are_checked_everywhere_else(self):
+        for path, name in (
+            ("src/app.py", "upgrade"),
+            ("src/app.py", "pytest_addoption"),
+            ("conftest.py", "make_user"),
+            ("src/conf.py", "configure"),
+            ("src/server.py", "post_fork"),
+            ("src/Cart.kt", "lambda_handler"),
+            ("src/cart.py", "readObject"),
+        ):
+            self.assertIsNone(self.reason(name, path), (path, name))
+
     def test_methods_named_after_their_class_are_constructors(self):
         self.assertEqual(self.reason("Cart::Cart"), "constructor")
         self.assertEqual(self.reason("shop.Cart.Cart"), "constructor")
@@ -594,6 +628,18 @@ class IncrementalEvaluationTests(RepositoryFixture):
         self.assertEqual(outcome.status, FAIL)
         self.assertEqual(outcome.items[0].name, "_format_row")
         self.assertIn("removed its last reference", outcome.items[0].value)
+
+    def test_removing_a_test_does_not_orphan_the_function_it_called(self):
+        self.write("src/report.py", "def _format_row(row):\n    return row\n")
+        self.write("tests/test_a.py", "import report\nreport._format_row(1)\n")
+        self.write("tests/test_b.py", "import report\nreport._format_row(2)\n")
+        self.commit_all()
+        git(self.root, "rm", "-q", "tests/test_a.py")
+        self.write("tests/test_b.py", "import report\n")
+        functions = [function("src/report.py", "_format_row", 1)]
+        outcome = self.evaluate(functions, local_changes(self.root))
+        self.assertEqual(outcome.status, PASS)
+        self.assertEqual(outcome.measurements["orphan_candidates"], 0)
 
     def test_documentation_only_change_passes(self):
         self.write("src/cli.py", "def serve():\n    pass\n")

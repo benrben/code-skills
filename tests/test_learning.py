@@ -166,6 +166,31 @@ class Learning(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     learning.run_suite(self.suite, out)
 
+    def test_a_failing_subtest_is_a_reproduced_failure(self):
+        self.suite.write_text(
+            SUITE
+            + "\ndef looped(self):\n"
+            + "    for value in (1, 2):\n"
+            + "        with self.subTest(value=value):\n"
+            + "            self.assertEqual(value, 1)\n"
+            + "Probe.test_looped = looped\n"
+        )
+        out = self.root / "results.json"
+        with mock.patch.dict(os.environ, TARGET_ROOT=str(self.root)):
+            learning.run_suite(self.suite, out)
+        results = json.loads(out.read_text())
+        self.assertEqual(results["regression.Probe.test_looped"], "fail")
+        self.assertEqual(results["regression.Probe.test_control"], "pass")
+
+    def test_a_blocked_replay_names_the_cause(self):
+        broken = SUITE.replace("self.assertTrue", "self.assertInvalid")
+        with self.assertRaisesRegex(ValueError, "assertInvalid"):
+            learning.measure(self.root, "HEAD", broken.encode())
+        with self.assertRaisesRegex(ValueError, "not_installed"):
+            learning.measure(self.root, "HEAD", b"import not_installed\n")
+        with self.assertRaisesRegex(ValueError, "no-such-ref"):
+            learning.measure(self.root, "no-such-ref", SUITE.encode())
+
     def test_proposal_is_read_only(self):
         check = subprocess.run(
             [

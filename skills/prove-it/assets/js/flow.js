@@ -1,10 +1,10 @@
 // The left sidebar: the feature flow (a vertical map of the parts) and the files.
 
-import { $, el, svg, icon, state, nodes, nodeStatus, kindOf, statusIcon, short, openComments, onRender } from "./core.js";
+import { $, el, svg, icon, state, nodes, nodeStatus, kindOf, statusIcon, short, plural, openComments, onRender } from "./core.js";
 import { selectNode, openFile } from "./app.js";
 import { partCoverage } from "./explain.js";
 
-const STATUS_WORDS = { passed: "Passed", failed: "Failed", idle: "Not exercised" };
+const STATUS_WORDS = { passed: "Passed", failed: "Failed", stale: "Passed before the last change", idle: "Not exercised" };
 
 // Nodes in the order calls flow: each box after the boxes that call it.
 export function flowOrder() {
@@ -26,11 +26,10 @@ export function flowOrder() {
   return order.concat(all.filter((node) => !order.includes(node)));
 }
 
-function plural(count, word) { return count + " " + word + (count === 1 ? "" : "s"); }
-
 function diagramEdges() { return (state.spec.diagram && state.spec.diagram.edges) || []; }
 
 function seenText(look) {
+  if (look.status === "stale") return "older code";
   if (look.status === "idle") return look.hit ? "seen" : "Not exercised";
   return look.hit === "ok" ? "seen in the trace" : "";
 }

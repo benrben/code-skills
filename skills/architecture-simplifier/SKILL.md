@@ -53,7 +53,9 @@ Run these five steps in order for an existing codebase:
    ```
 
    Add `--json path.json` when you also want the raw metrics. Add `--src dir`
-   to scope the scan to one source root.
+   to scope the scan to one source root. The report is generated output, so
+   keep it out of version control.
+
    Check the reported scope first, because a score over the wrong scope
    misleads. The denominator counts supported files and recognized
    unsupported source types within that scope. Tests and generated folders
@@ -86,6 +88,11 @@ Run these five steps in order for an existing codebase:
    the flagged files and read what it lists. Drop a cut that brings back a
    rejected alternative, breaks a product rule or removes a guard from a
    past failure. If you keep such a cut, show the conflict in the report.
+
+   Put your findings on the cards. Run the analyzer again with
+   `--reject ID=REASON` for each cut you ruled out, and `--note ID=TEXT` for
+   what you confirmed. A rejected cut stays visible with its reason, and the
+   user cannot select it. The score does not change.
 3. **Refine the visual report.** Keep the report visual and light on prose.
    Show the current map, conceptual preview, observed score, ranked cuts, and
    reuse quadrant. Open or hand off the HTML file with a clickable link.
@@ -104,9 +111,16 @@ Run these five steps in order for an existing codebase:
    execution.
 
    Before you edit, repeat the scan with `--check-cut ID` for each approved
-   cut. This confirms that the cut still fits the current code. Recheck
-   approvals against the diff. Changed inputs need fresh review. Verify
-   partial scans by hand.
+   cut and the same `--src` and `--no-git` options. This confirms that the
+   cut still fits the current code. Exit code 1 names the reason:
+
+   - `STALE` means the ID is gone, so the inputs changed. Review the cut again.
+   - `INCOMPLETE` means the scan has gaps. Check the files it lists by hand.
+
+   An ID covers the whole scan, so the first applied cut makes the other IDs
+   stale. Rescan after each cut and find the next one by its title. Its
+   approval holds only if your last cut did not change the code it describes.
+   If it did, ask again.
 
 5. **Refactor through `code-discipline`.** Apply approved cuts one at a
    time, so a failure points to one cut and you can undo it alone. If the
@@ -169,11 +183,15 @@ between modules and between files inside each Python module. JavaScript and
 TypeScript use pattern matching for relative imports, re-exports and
 `require` calls. The analyzer resolves file extensions and directory indexes.
 
-Root `tsconfig.json` supports plain JSON paths with exact aliases, longest
-wildcard prefix and ordered fallbacks. A nested config makes the scan
-partial. Check template expressions, nested configs, inherited
-settings and runtime resolution manually. Go analysis works at module level.
-Verify dynamic imports and runtime paths by hand.
+An absolute Python import is local when a scanned file answers it from an
+import root. A name that Python itself ships, such as `logging`, means the
+standard library. Folders that Git ignores and virtual environments are
+skipped.
+
+The root `tsconfig.json` can hold comments, `baseUrl`, exact aliases,
+wildcard paths and ordered fallbacks. A nested config or `extends` makes the
+scan partial. Check these by hand, together with workspace package names,
+dynamic imports and runtime paths. Go analysis works at module level.
 
 The analyzer script measures import cycles, fan-in, fan-out, instability,
 thin pass-through files, folder layout, and git change coupling. It cannot

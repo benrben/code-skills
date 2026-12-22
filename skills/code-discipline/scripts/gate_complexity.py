@@ -135,7 +135,8 @@ def evaluate_complexity(
 ) -> GateOutcome:
     """Judge the functions the change touches (all functions in repository
     scope). Fails on any metric over its limit; blocked when lizard failed on
-    a file in the change, or failed to run, and nothing else failed.
+    a file in the change, or failed to run, and nothing else failed, or when
+    it measured no function and has no reader for a file in the change.
 
     ``functions`` may cover more files than the change (dead_code reuses one
     list for every production file), so unsupported files and per-file errors
@@ -150,16 +151,23 @@ def evaluate_complexity(
         for function in _functions_in_scope(functions, changes)
     ]
     items = [item for score in scores for item in violations(score, limits)]
-    status: Status = FAIL if items else (BLOCKED if errors else PASS)
+    unread = [] if scores else _unread_code(unsupported)
+    status = _status(items, [*errors, *unread])
     return GateOutcome(
         KEY,
         TITLE,
         status,
-        _summary(status, items, scores, limits, changes.incremental, errors),
+        _summary(status, items, scores, limits, changes.incremental, errors, unread),
         _details(items, scores, unsupported, errors),
         items,
         _measurements(scores, limits, len(functions), unsupported),
     )
+
+
+def _status(items: Sequence[GateItem], unknown: Sequence[object]) -> Status:
+    if items:
+        return FAIL
+    return BLOCKED if unknown else PASS
 
 
 def _functions_in_scope(
@@ -170,6 +178,11 @@ def _functions_in_scope(
         for function in functions
         if changes.touches(function.path, function.start_line, function.end_line)
     ]
+
+
+def _unread_code(unsupported: Sequence[str]) -> list[str]:
+    """Files that may hold functions nobody measured; a stub holds none."""
+    return sorted(path for path in unsupported if not path.endswith(".pyi"))
 
 
 def _error_in_scope(error: AnalysisError | str, changes: ChangeSet) -> bool:
@@ -185,6 +198,7 @@ def _summary(
     limits: ComplexityLimits,
     incremental: bool,
     errors: Sequence[AnalysisError | str],
+    unread: Sequence[str],
 ) -> str:
     noun = "changed functions" if incremental else "functions"
     if status == FAIL:
@@ -193,8 +207,13 @@ def _summary(
             f"{noun.capitalize()} over the complexity limits: {failing} of "
             f"{len(scores)}."
         )
-    if status == BLOCKED:
+    if errors:
         return f"Lizard could not analyze the code: {errors[0]}"
+    if unread:
+        return (
+            f"No {noun[:-1]} could be measured: Lizard has no reader for "
+            f"{', '.join(unread)}."
+        )
     if not scores:
         return f"No {noun} to measure."
     return (

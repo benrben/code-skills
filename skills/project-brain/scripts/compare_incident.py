@@ -12,26 +12,56 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from types import TracebackType
+from typing import Any, Union
+
+ErrorInfo = Union[
+    tuple[type[BaseException], BaseException, TracebackType], tuple[None, None, None]
+]
 
 
 class Outcomes(unittest.TestResult):
-    def __init__(self):
+    def __init__(self) -> None:
         super().__init__()
-        self.results = {}
+        self.results: dict[str, str] = {}
 
-    def startTest(self, test):
+    def startTest(self, test: unittest.TestCase) -> None:
         super().startTest(test)
         name = test.id()
         if name in self.results:
             raise ValueError(f"Duplicate test {name}")
         self.results[name] = "incomplete"
 
-    def addSuccess(self, test):
+    def addSuccess(self, test: unittest.TestCase) -> None:
         self.results[test.id()] = "pass"
 
-    def addFailure(self, test, err):
+    def addFailure(self, test: unittest.TestCase, err: ErrorInfo) -> None:
         super().addFailure(test, err)
         self.results[test.id()] = "fail"
+
+    def addSubTest(
+        self,
+        test: unittest.TestCase,
+        subtest: unittest.TestCase,
+        err: ErrorInfo | None,
+    ) -> None:
+        super().addSubTest(test, subtest, err)
+        if err is not None:
+            self.results[test.id()] = "fail"
+
+    def unusable(self) -> list[str]:
+        """Each test that gives no clear pass or fail, with the reason."""
+        found = [
+            f"{test.id()}: {trace.strip().splitlines()[-1]}"
+            for test, trace in self.errors
+        ]
+        found += [f"{test.id()}: skipped, {reason}" for test, reason in self.skipped]
+        named = " ".join(found)
+        return found + [
+            f"{name}: no clear result"
+            for name, result in self.results.items()
+            if result == "incomplete" and name not in named
+        ]
 
 
 def run_suite(suite: Path, output: Path) -> None:
@@ -42,24 +72,32 @@ def run_suite(suite: Path, output: Path) -> None:
     spec.loader.exec_module(module)
     outcomes = Outcomes()
     unittest.defaultTestLoader.loadTestsFromModule(module).run(outcomes)
-    if outcomes.errors or outcomes.skipped or "incomplete" in outcomes.results.values():
-        raise ValueError("Incomplete replay, errors or skipped cases")
+    if problems := outcomes.unusable():
+        raise ValueError("; ".join(problems))
     output.write_text(json.dumps(outcomes.results), encoding="utf-8")
 
 
-def git(root: Path, *args: str) -> bytes:
-    return subprocess.check_output(
-        ["git", "-C", str(root), *args], stderr=subprocess.PIPE
+def last_line(output: bytes) -> str:
+    """The line of a traceback or a Git error that names the cause."""
+    lines = output.decode("utf-8", errors="replace").strip().splitlines()
+    return lines[-1] if lines else "no error text"
+
+
+def resolve(root: Path, ref: str) -> str:
+    """The full commit that a ref names."""
+    result = subprocess.run(
+        ["git", "-C", str(root), "rev-parse", "--verify", "--end-of-options"]
+        + [ref + "^{commit}"],
+        capture_output=True,
     )
+    if result.returncode:
+        raise ValueError(f"Cannot use revision {ref}: {last_line(result.stderr)}")
+    return result.stdout.decode().strip()
 
 
 def materialize(root: Path, ref: str, dest: Path) -> str:
     """Export to a unique folder without checking out over local edits."""
-    revision = (
-        git(root, "rev-parse", "--verify", "--end-of-options", ref + "^{commit}")
-        .decode()
-        .strip()
-    )
+    revision = resolve(root, ref)
     env = {**os.environ, "GIT_INDEX_FILE": str(dest.parent / "index")}
     for args in [
         ["read-tree", revision],
@@ -95,7 +133,7 @@ def measure(root: Path, ref: str, suite: bytes) -> tuple[str, dict[str, str]]:
         )
         if result.returncode:
             raise ValueError(
-                f"Incomplete suite on {revision}: inspect errors and skips"
+                f"Incomplete suite on {revision}: {last_line(result.stderr)}"
             )
         return revision, json.loads(output.read_text(encoding="utf-8"))
 
@@ -111,7 +149,7 @@ def decide(before: dict[str, str], after: dict[str, str], case: str) -> None:
 
 def compare(
     root: Path, old: str, new: str, file: Path, case: str, incident: str
-) -> dict:
+) -> dict[str, Any]:
     if not incident.strip():
         raise ValueError("Missing incident ID")
     suite = file.read_bytes()

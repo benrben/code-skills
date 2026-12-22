@@ -19,6 +19,8 @@ from collections.abc import Callable, Iterable, Mapping
 from pathlib import Path
 from typing import Any, Optional
 
+from gate_project_checks_shell import only_prints
+
 CONFIG_SOURCE = ".quality/quality-gate.json"
 
 # package.json scripts that are checks, in the order they run.
@@ -28,8 +30,12 @@ PACKAGE_CHECK_SCRIPTS = (
     "type-check",
     "types",
     "check-types",
+    "check:types",
+    "types:check",
     "tsc",
     "format:check",
+    "format-check",
+    "check:format",
     "check-format",
     "fmt:check",
     "prettier:check",
@@ -38,8 +44,19 @@ PACKAGE_CHECK_SCRIPTS = (
 )
 TYPE_CHECK_SCRIPTS = frozenset(
     {"typecheck", "type-check", "types", "check-types", "tsc"}
+    | {"check:types", "types:check"}
 )
-MAKE_TARGET = re.compile(r"^(lint|typecheck|check):", re.MULTILINE)
+# ``lint:js`` and ``typecheck:app`` stand in for a missing ``lint`` or
+# ``typecheck``. Lint parts are a closed list, because names such as
+# ``lint:fix`` and ``lint:staged`` change files.
+_LINT_PARTS = re.compile(
+    r"lint:(?:all|check|ci|code|src|types|[jt]sx?|(?:s?c|le)ss|styles?|md|markdown"
+    r"|html|json|ya?ml|py|python|eslint|stylelint|oxlint|biome)"
+)
+_TYPE_PARTS = re.compile(r"typecheck:.+")
+_WATCHES = re.compile(r"(?:^|\s)(?:--watch|-w)(?:\s|$)")
+MAKE_CHECK_TARGETS = ("lint", "typecheck", "check")
+_MAKE_RULE = re.compile(r"^([^\s:=#.][^:=#\n]*):(?!:*=)", re.MULTILINE)
 MAKEFILE_NAMES = ("GNUmakefile", "makefile", "Makefile")
 PROJECT_ENV_DIRS = (".venv", "venv")
 DOTNET_SOLUTION_SUFFIXES = (".sln", ".slnx")
@@ -197,13 +214,31 @@ def _project_env_executable(root: Path, name: str) -> str | None:
 # Inference, one function per ecosystem
 
 
+def _script_parts(scripts: Mapping[str, str]) -> list[str]:
+    """``lint:js`` and the like, when no plain script covers them all."""
+    return [
+        name
+        for whole, parts in (("lint", _LINT_PARTS), ("typecheck", _TYPE_PARTS))
+        if whole not in scripts
+        for name, text in scripts.items()
+        if parts.fullmatch(name) and not _WATCHES.search(text)
+    ]
+
+
+def _does_nothing(name: str, scripts: Mapping[str, str]) -> bool:
+    """A placeholder such as ``echo no lint``, with its npm hooks."""
+    hooks = (f"pre{name}", name, f"post{name}")
+    return all(only_prints(scripts.get(hook, "")) for hook in hooks)
+
+
 def package_script_checks(root: Path) -> list[CheckSpec]:
     scripts = package_scripts(root)
     manager = package_manager(root)
+    declared = [name for name in PACKAGE_CHECK_SCRIPTS if name in scripts]
     return [
         CheckSpec(f"{manager} run {name}", (manager, "run", name), "package.json")
-        for name in PACKAGE_CHECK_SCRIPTS
-        if name in scripts
+        for name in (*_script_parts(scripts), *declared)
+        if not _does_nothing(name, scripts)
     ]
 
 
@@ -222,7 +257,8 @@ def _tsconfig_projects(root: Path) -> list[str]:
 
 def typescript_checks(root: Path) -> list[CheckSpec]:
     """``tsc --noEmit`` when TypeScript is a dependency but no script runs it."""
-    if TYPE_CHECK_SCRIPTS & set(package_scripts(root)):
+    scripts = package_scripts(root)
+    if TYPE_CHECK_SCRIPTS & set(scripts) or any(map(_TYPE_PARTS.fullmatch, scripts)):
         return []
     tsc = root / "node_modules" / ".bin" / "tsc"
     if not _has_dependency(root, "typescript") or not tsc.is_file():
@@ -367,14 +403,20 @@ def find_makefile(directory: Path) -> Path | None:
     return None
 
 
+def _make_targets(text: str) -> list[str]:
+    """The check targets in rule order; ``lint check: deps`` declares two."""
+    declared = (name for rule in _MAKE_RULE.findall(text) for name in rule.split())
+    return list(dict.fromkeys(name for name in declared if name in MAKE_CHECK_TARGETS))
+
+
 def make_checks(root: Path, which: Which) -> list[CheckSpec]:
     makefile = find_makefile(root)
     if makefile is None:
         return []
     make = which("make") or "make"
-    targets = dict.fromkeys(MAKE_TARGET.findall(read_or_empty(makefile)))
     return [
-        CheckSpec(f"make {target}", (make, target), makefile.name) for target in targets
+        CheckSpec(f"make {target}", (make, target), makefile.name)
+        for target in _make_targets(read_or_empty(makefile))
     ]
 
 

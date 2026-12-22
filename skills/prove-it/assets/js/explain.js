@@ -1,26 +1,38 @@
 // What each test checks and which changed lines the tests ran: read from the
 // test files and from the recordings the debugger made.
 
-import { state, fileByPath } from "./core.js";
+import { state, fileByPath, bareName } from "./core.js";
+
+// Only a recording of the code as it is now: in an older one, lines have moved.
+function current() { return state.recordings.filter((recording) => recording.code === state.code); }
 
 // A recorded test id (Class.method in Python, the name in JavaScript) against a test case.
 export function sameTest(id, item) {
   if (!id || !item) return false;
-  return id === item.id || id === item.name || id.endsWith("." + item.name) || item.id.endsWith("." + id);
+  const name = bareName(item.name);
+  const suite = item.suite ? item.suite.split(".").pop() + "." : "";
+  return [item.id, item.name, name].includes(id) || ("." + id).endsWith("." + suite + name) || bareName(item.id).endsWith("." + id);
+}
+
+function declares(test, item) {
+  return test.id === item.id || (test.name === bareName(item.name) && (!item.suite || !test.suite || test.suite === item.suite));
+}
+
+// "tests/a/test_total.py" is the file of "tests.a.test_total.test_total".
+function fileInId(path, item) {
+  const stem = path.split("/").pop().replace(/\.\w+$/, "");
+  return ("." + item.id).includes("." + stem + ".");
 }
 
 // The test as its file declares it: { about, checks: [{line, text}], path, line }.
 export function factsFor(item) {
-  for (const file of state.testFiles || []) {
-    const found = file.tests.find((test) => test.id === item.id || (test.name === item.name && (!item.suite || !test.suite || test.suite === item.suite)));
-    if (found) return { ...found, path: file.path };
-  }
-  return null;
+  const found = (state.testFiles || []).flatMap((file) => file.tests.filter((test) => declares(test, item)).map((test) => ({ ...test, path: file.path })));
+  return found.find((test) => fileInId(test.path, item)) || found[0] || null;
 }
 
 // The newest recording that holds this test's checks.
 function recordedChecks(item) {
-  for (const recording of state.recordings) {
+  for (const recording of current()) {
     const found = (recording.checks || []).filter((check) => sameTest(check.t, item));
     if (found.length) return { recording, checks: found };
   }
@@ -47,10 +59,11 @@ export function caseChecks(item) {
 let cache = { key: null, all: null };
 
 function merged() {
-  const key = state.recordings.map((r) => r.name + r.at).join("|");
+  const recordings = current();
+  const key = recordings.map((r) => r.name + r.at).join("|");
   if (cache.key === key) return cache.all;
   const all = {};
-  state.recordings.forEach((recording) => Object.entries(recording.lines || {}).forEach(([test, paths]) => {
+  recordings.forEach((recording) => Object.entries(recording.lines || {}).forEach(([test, paths]) => {
     all[test] = all[test] || {};
     Object.entries(paths).forEach(([path, lines]) => { all[test][path] = new Set([...(all[test][path] || []), ...lines]); });
   }));
@@ -58,10 +71,10 @@ function merged() {
   return all;
 }
 
-export function hasCoverage() { return state.recordings.length > 0; }
+export function hasCoverage() { return current().length > 0; }
 
 // The files the recordings followed: only for these can a line be "not run".
-export function followed(path) { return state.recordings.some((recording) => (recording.files || []).includes(path)); }
+export function followed(path) { return current().some((recording) => (recording.files || []).includes(path)); }
 
 // Lines that ran: in one test (by id), or anywhere when id is null.
 export function linesRun(id = null) {
@@ -111,10 +124,10 @@ export function changedCount(paths) {
   }, 0);
 }
 
-// One part of the diagram: its changed lines, those no test ran, and its tests.
+// One part of the diagram: its changed lines, those no test ran, and the files no recording follows.
 export function partCoverage(node) {
   const paths = (node.files || []).filter((path) => fileByPath(path));
-  return { paths, changed: changedCount(paths), missed: hasCoverage() ? missedLines(paths) : null };
+  return { paths, changed: changedCount(paths), missed: hasCoverage() ? missedLines(paths) : null, unknown: paths.filter((path) => !followed(path)) };
 }
 
 // How many changed lines one test ran, per file.

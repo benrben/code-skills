@@ -32,6 +32,11 @@ NOTHING = (
     "Nothing was recorded. Python records when it starts without -I or -E; "
     "Node.js needs version 20.6 or newer."
 )
+NO_STEPS = (
+    "No changed line was recorded. The test may not run the changed code, or a "
+    "coverage tool took over the recorder: try without it, such as without "
+    "pytest --cov."
+)
 Json = dict[str, Any]
 
 
@@ -209,22 +214,26 @@ def record(
     files = watched(root, base)
     if not files:
         raise ValueError("no changed Python or JavaScript file to follow")
+    code = proof_store.code_digest(root, spec)
     with tempfile.TemporaryDirectory(prefix="proof-record-") as out:
         run = proof_actions.execute(
             root, item, base, environment(root, files, out, focus)
         )
         found = parts(Path(out))
     if source == "tests":
-        run = proof_store.record_run(root, spec["feature"], run)
+        run = proof_store.record_run(root, spec["feature"], {**run, "code": code})
+    joined_parts = merge(found)
+    missing = NO_STEPS if found else NOTHING
     recording = {
-        **merge(found),
+        **joined_parts,
         "name": f"{source}-{index}",
         "title": run["test"],
         "focus": focus,
         "at": time.strftime("%Y-%m-%dT%H:%M:%S"),
         "outcome": run["outcome"],
+        "code": code,
         "files": files,
-        "note": "" if found else NOTHING,
+        "note": "" if joined_parts["steps"] else missing,
     }
     target = folder(root, spec["feature"])
     target.mkdir(parents=True, exist_ok=True)
@@ -250,7 +259,8 @@ def summaries(root: Path, feature: str) -> list[Json]:
     place = folder(root, feature)
     for path in sorted(place.glob("*.json")) if place.is_dir() else []:
         if NAME.match(path.stem):
-            data = json.loads(path.read_text(encoding="utf-8"))
-            data["count"] = len(data.pop("steps", []))
-            found.append(data)
+            data = proof_store.saved_object(path)
+            if data:
+                data["count"] = len(data.pop("steps", []))
+                found.append(data)
     return sorted(found, key=lambda item: item["at"], reverse=True)

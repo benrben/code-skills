@@ -526,6 +526,72 @@ class LockfileFormatTests(unittest.TestCase):
         reading = scanner.read_lockfile("package-lock.json", single, "x")
         self.assertEqual(coordinates(reading.packages), {("npm", "x", "1.0.0")})
 
+    def read(self, name, text):
+        return scanner.read_lockfile(name, text, name)
+
+    def test_npm_aliases_are_checked_under_the_real_package_name(self):
+        entry = {"name": "lodash", "version": "4.17.4"}
+        nested = {"old": {"version": "npm:lodash@4.17.4"}}
+        cases = {
+            "package-lock.json": json.dumps({"packages": {"node_modules/old": entry}}),
+            "npm-shrinkwrap.json": json.dumps({"dependencies": nested}),
+            "yarn.lock": '"old@npm:lodash@^4.17.4":\n  version "4.17.4"\n',
+        }
+        for name, text in cases.items():
+            with self.subTest(name=name):
+                self.assertEqual(
+                    coordinates(self.read(name, text).packages),
+                    {("npm", "lodash", "4.17.4")},
+                )
+        scoped = {"old": {"version": "npm:@babel/core@7.0.0"}}
+        reading = self.read("package-lock.json", json.dumps({"dependencies": scoped}))
+        self.assertEqual(
+            coordinates(reading.packages), {("npm", "@babel/core", "7.0.0")}
+        )
+
+    def test_gem_platform_is_not_part_of_the_version(self):
+        text = "GEM\n  specs:\n    nokogiri (1.13.0-x86_64-linux)\n    racc (1.6.0)\n"
+        self.assertEqual(
+            coordinates(self.read("Gemfile.lock", text).packages),
+            {("RubyGems", "nokogiri", "1.13.0"), ("RubyGems", "racc", "1.6.0")},
+        )
+
+    def test_the_projects_own_packages_are_not_queried(self):
+        uv = (
+            '[[package]]\nname = "app"\nversion = "0.1.0"\n'
+            'source = { editable = "." }\n'
+        )
+        idna = (
+            '[[package]]\nname = "idna"\nversion = "3.7"\n'
+            'source = { registry = "https://pypi.org/simple" }\n'
+        )
+        reading = self.read("uv.lock", uv + idna)
+        self.assertEqual(coordinates(reading.packages), {("PyPI", "idna", "3.7")})
+        self.assertFalse(self.read("uv.lock", uv).unreadable)
+        cargo = '[[package]]\nname = "app"\nversion = "0.1.0"\n'
+        serde = (
+            '[[package]]\nname = "serde"\nversion = "1.0.0"\n'
+            'source = "registry+https://github.com/rust-lang/crates.io-index"\n'
+        )
+        reading = self.read("Cargo.lock", cargo + serde)
+        self.assertEqual(
+            coordinates(reading.packages), {("crates.io", "serde", "1.0.0")}
+        )
+
+    def test_requirements_files_are_known_by_name_or_folder(self):
+        for path in (
+            "requirements.txt",
+            "svc/requirements-dev.txt",
+            "dev-requirements.txt",
+            "requirements/base.txt",
+            "svc/requirements/prod.txt",
+        ):
+            self.assertEqual(scanner.classify_lockfile(path), "supported", path)
+        for path in ("notes.txt", "requirements/notes/a.txt", "requirements/a.md"):
+            self.assertIsNone(scanner.classify_lockfile(path), path)
+        for path in ("ios/Podfile.lock", "deno.lock", "packages.config"):
+            self.assertEqual(scanner.classify_lockfile(path), "unsupported", path)
+
     def test_coordinate_ignores_the_lockfile_path(self):
         first = scanner.LockedPackage("npm", "a", "1", "one.lock")
         second = scanner.LockedPackage("npm", "a", "1", "two.lock")
@@ -594,6 +660,41 @@ class OsvQueryTests(unittest.TestCase):
         self.assertEqual(findings, (scanner.VulnerabilityFinding("GHSA-one", package),))
         self.assertEqual(scanner._vulnerability_ids({"vulns": "invalid"}), ())
         self.assertEqual(scanner._vulnerability_ids("invalid"), ())
+
+    def test_further_result_pages_are_read(self):
+        packages = tuple(
+            scanner.LockedPackage("npm", name, "1", "lock") for name in ("a", "b")
+        )
+        requests = []
+
+        def opener(request, timeout):
+            queries = json.loads(request.data)["queries"]
+            requests.append(queries)
+            first = len(requests) == 1
+            pages = [
+                {"vulns": [{"id": "ONE"}]},
+                {"vulns": [{"id": "TWO"}], "next_page_token": "more"},
+            ]
+            results = pages if first else [{"vulns": [{"id": "THREE"}]}]
+            return scanner.BytesResponse(json.dumps({"results": results}).encode())
+
+        found = scanner.query_osv(packages, opener=opener)
+        self.assertEqual(
+            [(item.vulnerability_id, item.package.name) for item in found],
+            [("ONE", "a"), ("THREE", "b"), ("TWO", "b")],
+        )
+        self.assertEqual(len(requests), 2)
+        self.assertEqual(requests[1][0]["page_token"], "more")
+        self.assertEqual(requests[1][0]["package"]["name"], "b")
+
+    def test_pages_without_an_end_fail_explicitly(self):
+        def opener(request, timeout):
+            results = {"results": [{"next_page_token": "again"}]}
+            return scanner.BytesResponse(json.dumps(results).encode())
+
+        package = scanner.LockedPackage("npm", "a", "1", "lock")
+        with self.assertRaisesRegex(ValueError, "pages"):
+            scanner.query_osv((package,), opener=opener)
 
     def test_large_response_and_non_list_results_fail_explicitly(self):
         package = scanner.LockedPackage("npm", "x", "1", "package-lock.json")

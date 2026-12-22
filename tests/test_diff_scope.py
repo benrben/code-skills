@@ -221,5 +221,137 @@ class GitChangeSetTests(unittest.TestCase):
             self.assertEqual(diff_scope.git_show(root, "HEAD", "a.py"), "x = 1\n")
 
 
+class GitSettingsTests(unittest.TestCase):
+    """The user's git settings must not change which files a change touches."""
+
+    def setUp(self):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.root = Path(directory.name)
+        make_repository(self.root)
+        (self.root / "b").mkdir()
+        (self.root / "b" / "app.py").write_text("x = 1\n")
+        git(self.root, "add", ".")
+        git(self.root, "commit", "-q", "-m", "base")
+
+    def edited_paths(self, *setting: str) -> list[tuple[str, ...]]:
+        git(self.root, "config", *setting)
+        (self.root / "b" / "app.py").write_text("x = 1\ny = 2\n")
+        local = diff_scope.local_changes(self.root)
+        self.assertEqual(local.files[local.paths[0]].added, frozenset({2}))
+        git(self.root, "commit", "-q", "-am", "edit")
+        return [local.paths, diff_scope.commit_changes(self.root).paths]
+
+    def test_mnemonic_prefixes_do_not_change_paths(self):
+        paths = self.edited_paths("diff.mnemonicPrefix", "true")
+        self.assertEqual(paths, [("b/app.py",)] * 2)
+
+    def test_missing_prefixes_do_not_shorten_paths(self):
+        paths = self.edited_paths("diff.noprefix", "true")
+        self.assertEqual(paths, [("b/app.py",)] * 2)
+
+    def test_text_conversion_does_not_change_line_numbers(self):
+        attributes = self.root / ".git" / "info" / "attributes"
+        attributes.parent.mkdir(exist_ok=True)
+        attributes.write_text("*.py diff=numbered\n")
+        paths = self.edited_paths("diff.numbered.textconv", "tail -n 1")
+        self.assertEqual(paths, [("b/app.py",)] * 2)
+
+
+class CheckoutShapeTests(unittest.TestCase):
+    def setUp(self):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.root = Path(directory.name) / "origin"
+        self.root.mkdir()
+        make_repository(self.root)
+        (self.root / "a.py").write_text("x = 1\n")
+        git(self.root, "add", ".")
+        git(self.root, "commit", "-q", "-m", "one")
+        (self.root / "b.py").write_text("y = 1\n")
+        git(self.root, "add", ".")
+        git(self.root, "commit", "-q", "-m", "two")
+
+    def test_a_shallow_clone_does_not_make_every_file_new(self):
+        clone = self.root.parent / "clone"
+        source = self.root.resolve().as_uri()
+        git(self.root, "clone", "-q", "--depth", "1", source, str(clone))
+        with self.assertRaisesRegex(ValueError, "parent.*git fetch --deepen=1"):
+            diff_scope.commit_changes(clone)
+        git(clone, "fetch", "-q", "--deepen=1")
+        self.assertEqual(diff_scope.commit_changes(clone).paths, ("b.py",))
+
+    def test_a_lone_carriage_return_puts_the_whole_file_in_scope(self):
+        (self.root / "a.py").write_bytes(b"x = 1\n# a\rb = 2\nz = 3\n")
+        (self.root / "b.py").write_bytes(b"y = 1\r\nz = 2\r\n")
+        git(self.root, "add", ".")
+        git(self.root, "commit", "-q", "-m", "three")
+        with (self.root / "a.py").open("ab") as handle:
+            handle.write(b"q = 4\n")
+        with (self.root / "b.py").open("ab") as handle:
+            handle.write(b"q = 4\r\n")
+        changes = diff_scope.local_changes(self.root)
+        # Python and most tools count five lines here, and git counts four.
+        self.assertTrue(changes.is_added("a.py", 5))
+        self.assertEqual(changes.files["b.py"].added, frozenset({3}))
+        self.assertFalse(changes.files["b.py"].all_lines)
+        git(self.root, "commit", "-q", "-am", "four")
+        self.assertTrue(diff_scope.commit_changes(self.root).is_added("a.py", 5))
+
+
+class PackageRootTests(unittest.TestCase):
+    """``--root`` may name one package inside a larger repository."""
+
+    def setUp(self):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.top = Path(directory.name)
+        make_repository(self.top)
+        self.package = self.top / "pkg"
+        self.package.mkdir()
+        for name in ("calc.py", "gone.py", "old.py", "new\nline.py"):
+            (self.package / name).write_text(f"name = {name!r}\nb = 2\nc = 3\n")
+        (self.top / "outside.py").write_text("o = 1\n")
+        git(self.top, "add", ".")
+        git(self.top, "commit", "-q", "-m", "base")
+        with (self.package / "calc.py").open("a") as handle:
+            handle.write("d = 4\n")
+        (self.package / "gone.py").unlink()
+        (self.package / "old.py").rename(self.package / "moved.py")
+        (self.top / "outside.py").write_text("o = 2\n")
+
+    def check(self, changes: diff_scope.ChangeSet) -> None:
+        self.assertEqual(changes.paths, ("calc.py", "moved.py"))
+        self.assertEqual(changes.files["calc.py"].added, frozenset({4}))
+        self.assertEqual(changes.deleted, frozenset({"gone.py"}))
+        self.assertEqual(changes.base_path("moved.py"), "old.py")
+        self.assertEqual(
+            changes.base_text(self.package, "calc.py"),
+            "name = 'calc.py'\nb = 2\nc = 3\n",
+        )
+        self.assertIn("old.py", changes.base_text(self.package, "moved.py") or "")
+
+    def test_local_changes_use_paths_from_the_package(self):
+        git(self.top, "add", "-A")
+        self.check(diff_scope.local_changes(self.package))
+
+    def test_untracked_files_use_paths_from_the_package(self):
+        (self.package / "fresh.py").write_text("f = 1\n")
+        (self.top / "fresh_outside.py").write_text("f = 1\n")
+        changes = diff_scope.local_changes(self.package)
+        self.assertTrue(changes.is_new_file("fresh.py"))
+        self.assertNotIn("fresh_outside.py", " ".join(changes.paths))
+
+    def test_commit_changes_use_paths_from_the_package(self):
+        git(self.top, "add", "-A")
+        git(self.top, "commit", "-q", "-m", "edit")
+        self.check(diff_scope.commit_changes(self.package))
+
+    def test_move_into_the_package_is_a_new_file_there(self):
+        git(self.top, "mv", "outside.py", "pkg/inside.py")
+        changes = diff_scope.local_changes(self.package)
+        self.assertTrue(changes.is_new_file("inside.py"))
+
+
 if __name__ == "__main__":
     unittest.main()

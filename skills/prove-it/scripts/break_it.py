@@ -5,21 +5,23 @@ Usage: break_it.py --root . [--base HEAD] -- <test command>
 
 Exit codes: 0 every break was caught (or there was nothing to break),
 1 some breaks were missed, 2 blocked (the tests fail before any break,
-or the command or the repository cannot be used).
+the command or the repository cannot be used, or a stop signal came).
 """
 
 from __future__ import annotations
 
 import argparse
+import ast
 import contextlib
 import json
 import os
+import re
 import shutil
 import sys
 import tempfile
 from dataclasses import asdict
 from pathlib import Path
-from typing import Any, Iterator, Optional, Sequence
+from typing import Any, Iterator, Mapping, Optional, Sequence
 
 import changes
 import mutations
@@ -27,6 +29,13 @@ import runner
 
 DEFAULT_LINKS = (".venv", "venv", "node_modules")
 TAIL_LINES = 15
+# Where a package installed with "pip install -e" says its folders are.
+MAPPING = re.compile(r"^MAPPING[^=]*= *(\{.*\})\s*$", re.M)
+SITE_FOLDERS = ("lib/python*/site-packages", "Lib/site-packages")
+MISSED_ALL = (
+    "Every break was missed. If the tests are strong, they may run an "
+    "installed copy of the code: try --in-place."
+)
 
 
 def positive(text: str) -> int:
@@ -73,7 +82,7 @@ def parse_args(argv: Optional[Sequence[str]]) -> argparse.Namespace:
 def copy_project(root: Path, work: Path, links: Sequence[str]) -> None:
     """Copy tracked and new files, and link the ignored folders the tests need."""
     listing = changes.git(root, "ls-files", "-z", "-co", "--exclude-standard")
-    for name in filter(None, listing.split("\0")):
+    for name in changes.names(listing):
         source = root / name
         if source.is_file():
             target = work / name
@@ -83,26 +92,123 @@ def copy_project(root: Path, work: Path, links: Sequence[str]) -> None:
         source, target = root / name, work / name
         if source.exists() and not target.exists():
             target.parent.mkdir(parents=True, exist_ok=True)
-            target.symlink_to(source.resolve(), target_is_directory=source.is_dir())
+            link(source, target, root, work)
+
+
+def holds_packages(source: Path, package: bool) -> bool:
+    """True for node_modules, and for a folder of scoped packages inside it."""
+    named = source.name == "node_modules" or (package and source.name.startswith("@"))
+    return named and source.is_dir() and not source.is_symlink()
+
+
+def link(
+    source: Path, target: Path, root: Path, work: Path, package: bool = False
+) -> None:
+    """Link one ignored file or folder into the copy.
+
+    A `package` in node_modules may be a link to a folder of the project. It
+    must lead to the copy, or the tests would run the code that is not broken.
+    """
+    if holds_packages(source, package):
+        target.mkdir()
+        for entry in source.iterdir():
+            link(entry, target / entry.name, root, work, package=True)
+        return
+    inside = project_folder(source, root) if package and source.is_symlink() else None
+    if inside and "node_modules" not in Path(inside).parts:
+        target.symlink_to(work / inside, target_is_directory=True)
+    else:
+        target.symlink_to(source.resolve(), target_is_directory=source.is_dir())
+
+
+def project_folder(path: Path, root: Path) -> Optional[str]:
+    """The path from `root`, or None when it leads outside the project."""
+    try:
+        return path.resolve().relative_to(root).as_posix()
+    except ValueError:
+        return None  # The path is outside the project, which callers expect.
+
+
+def mapped_folders(text: str) -> list[Path]:
+    """The folders to search for the packages an editable install maps."""
+    found = []
+    for listed in MAPPING.findall(text):
+        try:
+            packages = ast.literal_eval(listed)
+        except (ValueError, SyntaxError):
+            continue  # Text that only looks like a mapping names no folder.
+        for name, path in packages.items():
+            found.append(Path(path).parents[name.count(".")])
+    return found
+
+
+def listed_folders(text: str) -> list[Path]:
+    """The folders a .pth file adds, without its import lines."""
+    lines = [line.strip() for line in changes.split_lines(text)]
+    return [Path(line) for line in lines if Path(line).is_absolute()]
+
+
+def installed(site: Path) -> list[Path]:
+    """The folders that the editable installs in one site-packages lead to."""
+    kinds = (("*.pth", listed_folders), ("__editable__*.py", mapped_folders))
+    return [
+        folder
+        for pattern, folders in kinds
+        for path in site.glob(pattern)
+        for folder in folders(changes.read_source(path) or "")
+    ]
+
+
+def source_paths(root: Path, folder: Path) -> list[str]:
+    """Project folders that the packages in a virtual environment lead to."""
+    own = folder.resolve()
+    found: set[Optional[str]] = set()
+    for name in SITE_FOLDERS:
+        for site in folder.glob(name):
+            outside = [f for f in installed(site) if own not in (f, *f.parents)]
+            found.update(project_folder(path, root) for path in outside)
+    return sorted(path for path in found if path is not None)
+
+
+def copy_environment(work: Path, paths: Sequence[str]) -> dict[str, str]:
+    """The settings that make the tests run the code in the copy.
+
+    `uv run` would reinstall the project from the copy into the user's own
+    environment, so it must not sync here.
+    """
+    env = {**os.environ, "UV_NO_SYNC": "1"}
+    places = [str(work / path) for path in paths] + [env.get("PYTHONPATH", "")]
+    joined = os.pathsep.join(place for place in places if place)
+    return {**env, "PYTHONPATH": joined} if joined else env
 
 
 @contextlib.contextmanager
-def workspace(root: Path, in_place: bool, links: Sequence[str]) -> Iterator[Path]:
+def workspace(
+    root: Path, in_place: bool, links: Sequence[str]
+) -> Iterator[tuple[Path, Mapping[str, str]]]:
+    """The folder to break files in, and the environment for the tests there."""
     if in_place:
-        yield root
+        yield root, os.environ
         return
+    every = [*DEFAULT_LINKS, *links]
     with tempfile.TemporaryDirectory(prefix="break-it-") as temp:
-        work = Path(temp) / root.name
+        work = Path(temp).resolve() / root.name
         work.mkdir()
-        copy_project(root, work, [*DEFAULT_LINKS, *links])
-        yield work
+        copy_project(root, work, every)
+        paths = [path for name in every for path in source_paths(root, root / name)]
+        yield work, copy_environment(work, paths)
 
 
-def run_tests(command: Sequence[str], cwd: Path, timeout: int) -> tuple[str, str]:
+def run_tests(
+    command: Sequence[str],
+    cwd: Path,
+    timeout: int,
+    env: Optional[Mapping[str, str]] = None,
+) -> tuple[str, str]:
     """The outcome of one test run ("passed", "failed" or "timeout") and its
     last lines of output."""
-    env = {**os.environ, "PYTHONDONTWRITEBYTECODE": "1"}
-    code, output = runner.run(command, cwd, timeout, env)
+    settings = {**(os.environ if env is None else env), "PYTHONDONTWRITEBYTECODE": "1"}
+    code, output = runner.run(command, cwd, timeout, settings)
     if code is None:
         return "timeout", f"no result after {timeout} seconds"
     tail = "\n".join(output.splitlines()[-TAIL_LINES:])
@@ -111,16 +217,17 @@ def run_tests(command: Sequence[str], cwd: Path, timeout: int) -> tuple[str, str
 
 @contextlib.contextmanager
 def broken(path: Path, mutant: mutations.Mutant) -> Iterator[None]:
-    """Put one mutant in place and always restore the file and its time."""
-    text = path.read_text(encoding="utf-8")
+    """Put one mutant in place and always restore the file's bytes and time."""
+    before = path.read_bytes()
     stat = path.stat()
     try:
-        path.write_text(mutations.apply(text, mutant), encoding="utf-8")
+        text = mutations.apply(changes.decode(before), mutant)
+        path.write_bytes(changes.encode(text))
         # A changed time stops Python from reusing the old compiled file.
         os.utime(path, ns=(stat.st_atime_ns, stat.st_mtime_ns + 2_000_000_000))
         yield
     finally:
-        path.write_text(text, encoding="utf-8")
+        path.write_bytes(before)
         os.utime(path, ns=(stat.st_atime_ns, stat.st_mtime_ns))
 
 
@@ -138,26 +245,32 @@ def plan(root: Path, args: argparse.Namespace) -> list[mutations.Mutant]:
     found: list[mutations.Mutant] = []
     for path, lines in sorted(changes.changed_lines(root, args.base).items()):
         if chosen(path, args.only):
-            text = (root / path).read_text(encoding="utf-8", errors="replace")
+            text = changes.read_source(root / path) or ""
             found += mutations.file_mutants(path, text, lines, args.per_line)
-    return found[: args.max]
+    return found
 
 
 def try_all(
-    work: Path, found: list[mutations.Mutant], args: argparse.Namespace
+    work: Path,
+    found: list[mutations.Mutant],
+    args: argparse.Namespace,
+    env: Mapping[str, str],
 ) -> dict[str, Any]:
-    outcome, output = run_tests(args.command, work, args.timeout)
+    outcome, output = run_tests(args.command, work, args.timeout, env)
     if outcome != "passed":
         reason = f"the tests {outcome} before any break. Last output:\n{output}"
         return {"status": "BLOCKED", "reason": reason}
     missed = []
     for mutant in found:
         with broken(work / mutant.path, mutant):
-            outcome, _ = run_tests(args.command, work, args.timeout)
+            outcome, _ = run_tests(args.command, work, args.timeout, env)
         if outcome == "passed":
             missed.append(asdict(mutant))
     status = "FAIL" if missed else "PASS"
-    return {"status": status, "tried": len(found), "missed": missed}
+    result: dict[str, Any] = {"status": status, "tried": len(found), "missed": missed}
+    if len(missed) == len(found) and not args.in_place:
+        result["note"] = MISSED_ALL
+    return result
 
 
 def check(args: argparse.Namespace) -> dict[str, Any]:
@@ -168,10 +281,16 @@ def check(args: argparse.Namespace) -> dict[str, Any]:
         found = plan(root, args)
         if not found:
             return {"status": "NONE", "tried": 0, "missed": []}
-        with workspace(root, args.in_place, args.link) as work:
-            return try_all(work, found, args)
+        with workspace(root, args.in_place, args.link) as (work, env):
+            result = try_all(work, found[: args.max], args, env)
+    except runner.Stopped:
+        reason = "stopped before the end. Every file is as it was."
+        return {"status": "BLOCKED", "reason": reason}
     except (RuntimeError, OSError) as error:
         return {"status": "BLOCKED", "reason": str(error)}
+    if "tried" in result and len(found) > args.max:
+        result["skipped"] = len(found) - args.max
+    return result
 
 
 def describe(result: dict[str, Any]) -> str:
@@ -180,10 +299,14 @@ def describe(result: dict[str, Any]) -> str:
         return f"BREAK_IT=BLOCKED\n{result['reason']}"
     if status == "NONE":
         return (
-            "BREAK_IT=NONE\nNo changed source lines to break, so nothing was checked."
+            "BREAK_IT=NONE\n"
+            "No changed source lines to break, so nothing was checked.\n"
+            "For committed work, give --base <the commit before the change>."
         )
-    missed = result["missed"]
+    missed, skipped = result["missed"], result.get("skipped", 0)
     lines = [f"BREAK_IT={status} tried={result['tried']} missed={len(missed)}"]
+    if skipped:
+        lines[0] += f" skipped={skipped}"
     for item in missed:
         lines.append(
             f"missed {item['path']}:{item['line']} ({item['rule']})\n"
@@ -194,7 +317,18 @@ def describe(result: dict[str, Any]) -> str:
             "Each missed break changed the code and every test still passed. "
             "Add a test that fails on it, or say why the change is harmless."
         )
+    if "note" in result:
+        lines.append(result["note"])
+    if skipped:
+        lines.append(
+            f"{skipped} more breaks were not tried. Raise --max, or use --only."
+        )
     return "\n".join(lines)
+
+
+def printable(text: str) -> str:
+    """The text without bytes that are not UTF-8, which print would refuse."""
+    return text.encode("utf-8", errors="replace").decode("utf-8")
 
 
 EXIT = {"PASS": 0, "NONE": 0, "FAIL": 1, "BLOCKED": 2}
@@ -202,8 +336,9 @@ EXIT = {"PASS": 0, "NONE": 0, "FAIL": 1, "BLOCKED": 2}
 
 def main(argv: Optional[Sequence[str]] = None) -> int:
     args = parse_args(argv)
-    result = check(args)
-    print(json.dumps(result, indent=2) if args.json else describe(result))
+    with runner.stops_handled():
+        result = check(args)
+    print(json.dumps(result, indent=2) if args.json else printable(describe(result)))
     return EXIT[result["status"]]
 
 

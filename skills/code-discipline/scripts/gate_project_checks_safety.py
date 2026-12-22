@@ -56,6 +56,8 @@ _RUNNER_SUBCOMMANDS = frozenset(
 )
 _PYTHON = re.compile(r"python(?:\d+(?:\.\d+)?)?")
 _FIX_OR_WRITE = re.compile(r"--(?:fix(?:-[\w-]+)?|write)(?:=.*)?", re.DOTALL)
+# golangci-lint.
+_ISSUES_EXIT_0 = re.compile(r"(?:^| )--issues-exit-code[= ]0(?: |$)")
 _READ_ONLY_FIX_FLAGS = frozenset({"--fix-type"})
 _MESSAGE_COMMANDS = frozenset({"echo", "printf"})
 
@@ -170,8 +172,20 @@ def tool_words(words: Sequence[str]) -> list[str]:
     return rest
 
 
+def _hidden_result(args: Sequence[str]) -> str | None:
+    """Flags that make a tool exit 0 although it found problems."""
+    if "--exit-zero" in args:
+        return "--exit-zero hides failures"
+    if _ISSUES_EXIT_0.search(" ".join(args)):
+        return "--issues-exit-code 0 hides failures"
+    return None
+
+
 def flag_problem(args: Sequence[str]) -> str | None:
-    """``--fix``-style and ``--write`` flags, whatever tool receives them."""
+    """Flags that write files or hide the result, whatever tool gets them."""
+    hidden = _hidden_result(args)
+    if hidden is not None:
+        return hidden
     for arg in args:
         flag = arg.split("=", 1)[0]
         if _FIX_OR_WRITE.fullmatch(arg) and flag not in _READ_ONLY_FIX_FLAGS:

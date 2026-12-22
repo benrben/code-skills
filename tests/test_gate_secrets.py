@@ -31,12 +31,15 @@ FAKE_TOKENS = {
     "GitHub token": GITHUB_TOKEN,
     "GitHub fine-grained token": "github" + "_pat_" + "B" * 22,
     "GitLab token": "gl" + "pat-" + "x_y-" * 5,
+    "GitLab deploy token": "gl" + "dt-" + "x_y-" * 5,
+    "GitLab runner token": "gl" + "rt-" + "x_y-" * 5,
     "Slack token": "xo" + "xb-" + "1234-abcdef",
     "Slack app token": "xa" + "pp-1-" + "A1B2C3D4E5",
     "Slack webhook": "https://hooks.slack" + ".com/services/T0ABC/B0DEF/" + "x" * 12,
     "Stripe live key": "rk" + "_live_" + "c" * 16,
     "Anthropic API key": "sk" + "-ant-" + "api03_" + "d" * 20,
     "OpenAI project key": "sk" + "-proj-" + "e" * 20,
+    "OpenAI service key": "sk" + "-svcacct-" + "n" * 24 + "T3Blbk" + "FJ" + "p" * 24,
     "OpenAI API key": "sk" + "-" + "f" * 20 + "T3Blbk" + "FJ" + "g" * 20,
     "Google API key": "AI" + "za" + "h" * 35,
     "npm token": "np" + "m_" + "i" * 36,
@@ -104,12 +107,18 @@ class ScanTextTests(unittest.TestCase):
             ),
             "concatenated strings": f'k = (\n"{PEM_HEADER}\\n"\n"{KEY_MATERIAL}\\n" +\n',
             "env value": f'KEY="{PEM_HEADER}\\r\\n{KEY_MATERIAL}"',
+            "after an escaped newline": f'"\\n{PEM_HEADER}\\n{KEY_MATERIAL}\\n"',
+            "newlines removed": f"KEY={PEM_HEADER}{KEY_MATERIAL}",
+            "newlines made spaces": f"KEY={PEM_HEADER} {KEY_MATERIAL} x",
         }
         expected_lines = {
             "yaml block": 3,
             "legacy encrypted": 3,
             "concatenated strings": 2,
             "env value": 1,
+            "after an escaped newline": 1,
+            "newlines removed": 1,
+            "newlines made spaces": 1,
         }
         for name, text in layouts.items():
             with self.subTest(layout=name):
@@ -124,6 +133,7 @@ class ScanTextTests(unittest.TestCase):
             f'if strings.HasPrefix(s, "{PEM_HEADER}") {{\n\treturn parse(s)\n}}\n',
             f"The file must start with `{PEM_HEADER}`.\n",
             f'"{PEM_HEADER} in /home/user/projects/someproject/keys/production/x"',
+            f"{PEM_HEADER} /home/user/projects/someproject/keys/production/file/x",
             f"{PEM_HEADER}\n1\n2\n3\n4\n5\n{KEY_MATERIAL}\n",
             f"{PEM_HEADER}\n{'M' * 39}\n",
         ]
@@ -168,6 +178,34 @@ class ScanTextTests(unittest.TestCase):
                 self.assertEqual(scan_text(text), [])
         mixed = examples[0] + " real=" + AWS_KEY
         self.assertEqual(scan_text(mixed), [("AWS access key", 1)])
+
+    def test_an_openai_admin_key_is_found_and_a_css_class_is_not(self):
+        key = "sk" + "-admin-" + "q" * 24 + "T3Blbk" + "FJ" + "r" * 24
+        self.assertEqual(scan_text(f"K={key}"), [("OpenAI service key", 1)])
+        css = ".sk" + "-admin-navigation-sidebar-skeleton-item { color: red }"
+        self.assertEqual(scan_text(css), [])
+
+    def test_template_values_are_not_secrets(self):
+        templates = {
+            "GITHUB_TOKEN": "gh" + "p_" + "x" * 36,
+            "ANTHROPIC_API_KEY": "sk" + "-ant-" + "api03-your-api-key-goes-here",
+            "OPENAI_API_KEY": "sk" + "-proj-" + "YOUR-OPENAI-API-KEY-HERE",
+            "SLACK_TOKEN": "xo" + "xb-" + "your-token-here",
+            "SLACK_BOT": "xo" + "xb-" + "xxxxxxxxxxxx-xxxxxxxxxxxx-xxxxxxxx",
+            "STRIPE_KEY": "sk" + "_live_" + "x" * 24,
+            "HOOK": "https://hooks.slack"
+            + ".com/services/T00000000/B00000000/"
+            + "X" * 24,
+        }
+        for name, value in templates.items():
+            with self.subTest(name=name):
+                self.assertEqual(scan_text(f"{name}={value}\n"), [])
+
+    def test_a_real_value_beside_a_template_value_is_still_found(self):
+        template = "gh" + "p_" + "x" * 36
+        self.assertEqual(scan_text(f"{template} {GITHUB_TOKEN}"), [("GitHub token", 1)])
+        almost = "gh" + "p_" + "x" * 30 + "a1b2c3"
+        self.assertEqual(scan_text(almost), [("GitHub token", 1)])
 
     def test_xoxo_in_prose_and_urls_is_not_a_slack_token(self):
         slug = 'url = "https://example.com/blog/' + "xo" + 'xo-love-letters-2024"'
@@ -423,6 +461,17 @@ class GitRepositoryTests(unittest.TestCase):
             [".vscode/launch.json", "build/deploy.sh"],
         )
         self.assertEqual(outcome.measurements["files_scanned"], 3)
+
+    def test_a_package_inside_the_repository_follows_the_ignore_rules(self):
+        line = f"TOKEN = '{AWS_KEY}'\n"
+        self.write(".gitignore", ".env\n")
+        self.write("pkg/.env", line)
+        self.write("pkg/build/deploy.sh", line)
+        package = self.root / "pkg"
+        outcome = gate_secrets.evaluate_secrets(
+            package, diff_scope.repository_changes()
+        )
+        self.assertEqual([item.path for item in outcome.items], ["build/deploy.sh"])
 
     def test_deleted_tracked_file_is_not_listed(self):
         self.write("gone.txt", "x\n")

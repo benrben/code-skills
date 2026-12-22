@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import os
+import shutil
 import subprocess
 import tempfile
 import textwrap
@@ -68,6 +69,35 @@ class PortableLauncherTests(unittest.TestCase):
                     "--no-install",
                 ],
             )
+
+    def test_a_linked_launcher_finds_its_scripts_and_python39(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            temp = Path(temporary)
+            (temp / "real").mkdir()
+            (temp / "real/first").symlink_to(LAUNCHER)
+            (temp / "quality").symlink_to("real/first")
+            only = temp / "bin"
+            only.mkdir()
+            for name in ("uname", "dirname", "readlink", "sh"):
+                path = shutil.which(name)
+                assert path is not None
+                (only / name).symlink_to(path)
+            self.write_executable(
+                only / "python3.9",
+                """
+                #!/bin/sh
+                [ "$1" = "-c" ] || printf '%s\\n' "$1"
+                """,
+            )
+            result = subprocess.run(
+                [str(temp / "quality"), "--fast"],
+                env={"PATH": str(only), "HOME": str(temp)},
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(result.stdout.strip(), str(LOOP))
 
     def test_rejects_unsupported_operating_system_and_architecture(self) -> None:
         cases = (

@@ -1,7 +1,7 @@
 // The frame around the panels: header, review bar, right tabs, comments,
 // resizable columns, maximize, collapse and the light/dark theme.
 
-import { $, el, fill, icon, state, totals, failures, reviewedCount, openComments, nodeById, human, onRender, render } from "./core.js";
+import { $, el, fill, icon, state, totals, gaps, plural, failures, reviewedCount, openComments, nodeById, human, onRender, render } from "./core.js";
 import { decide, saveComment, resolveComment, focusFailure, openFile, selectNode, showCase } from "./app.js";
 import { composer } from "./code.js";
 
@@ -32,8 +32,11 @@ function headStats() {
   const added = state.files.reduce((n, f) => n + f.added, 0);
   const removed = state.files.reduce((n, f) => n + f.removed, 0);
   const checks = () => switchRight("checks");
+  const ran = sum.passed + sum.failed + sum.stale;
   return el("div", { class: "stats" },
-    sum.passed + sum.failed ? stat("passed", "check", `${sum.passed} ${sum.passed === 1 ? "check" : "checks"} passed`, checks) : stat("idle", "dot", "Checks not run yet", checks),
+    ran ? stat(sum.passed ? "passed" : "idle", "check", plural(sum.passed, "check") + " passed", checks) : stat("idle", "dot", "Checks not run yet", checks),
+    sum.stale ? stat("stale", "rerun", `${sum.stale} passed before the last change`, checks) : null,
+    ran && sum.notRun ? stat("idle", "dot", plural(sum.notRun, "test") + " not run", checks) : null,
     sum.failed ? stat("failed", "x", `${sum.failed} failed`, () => focusFailure(failures()[0], { reproduce: true })) : null,
     stat("", "file", `${files} ${files === 1 ? "file" : "files"} changed`),
     el("span", { class: "stat diffstat" }, el("span", { class: "plus", textContent: "+" + added }), el("span", { class: "minus", textContent: "−" + removed })));
@@ -51,16 +54,23 @@ export function renderHeader() {
     headStats());
 }
 
+// One line for all checks: "All checks pass" needs every test run on the code as it is.
+function checksStat(fails) {
+  if (fails.length) return stat("failed", "x", plural(fails.length, "unresolved failure"), () => focusFailure(fails[0], { reproduce: true }));
+  const sum = totals();
+  if (!sum.passed && !sum.stale) return stat("idle", "dot", "Checks not run");
+  const missing = gaps();
+  return missing.length ? stat("stale", "rerun", missing.join(", "), () => switchRight("checks")) : stat("passed", "check", "All checks pass");
+}
+
 export function renderFooter() {
   const fails = failures();
-  const sum = totals();
   const reviewed = reviewedCount();
   const comments = openComments().length;
   const verdict = state.verdict;
   $("footer").replaceChildren(
     el("div", { class: "footer-status" },
-      fails.length ? el("button", { class: "stat failed", onclick: () => focusFailure(fails[0], { reproduce: true }) }, icon("x", 13), `${fails.length} unresolved ${fails.length === 1 ? "failure" : "failures"}`)
-        : sum.passed ? el("span", { class: "stat passed" }, icon("check", 13), "All checks pass") : el("span", { class: "stat idle" }, icon("dot", 13), "Checks not run"),
+      checksStat(fails),
       el("span", { class: "stat" }, icon("eye", 13), `${reviewed}/${state.files.length} files reviewed`),
       el("button", { class: "stat", onclick: () => switchRight("comments") }, icon("comment", 13), `${comments} open ${comments === 1 ? "comment" : "comments"}`),
       verdict ? el("span", { class: "pill " + (verdict.status === "approved" ? "passed" : verdict.status === "changes_requested" ? "failed" : ""), textContent: { approved: "Approved", changes_requested: "Changes requested" }[verdict.status] || verdict.status }) : null),
@@ -74,7 +84,9 @@ function reviewDialog(kind) {
   const fails = failures();
   const titles = { comment: "Comment on this change", changes_requested: "Request changes", approved: "Approve this change" };
   const note = el("textarea", { rows: 4, placeholder: kind === "approved" ? "Optional note" : "What should change?" });
-  const warn = kind === "approved" && fails.length ? el("p", { class: "warn" }, icon("x", 13), ` ${fails.length} ${fails.length === 1 ? "check is" : "checks are"} still failing.`) : null;
+  const failing = fails.length ? [`${fails.length} ${fails.length === 1 ? "check is" : "checks are"} still failing`] : [];
+  const reasons = kind === "approved" ? [...failing, ...gaps()] : [];
+  const warn = reasons.map((reason) => el("p", { class: "warn" }, icon("x", 13), ` ${reason}.`));
   const close = () => overlay.remove();
   const submit = async () => {
     const text = note.value.trim();
@@ -86,9 +98,9 @@ function reviewDialog(kind) {
   const overlay = el("div", { class: "overlay", onclick: (event) => { if (event.target === overlay) close(); } },
     el("div", { class: "dialog" },
       el("div", { class: "dialog-head" }, el("strong", { textContent: titles[kind] }), el("button", { class: "icon-button", title: "Close", onclick: close }, icon("close"))),
-      warn, note,
+      ...warn, note,
       el("div", { class: "callout-actions" }, el("button", { class: "button", onclick: close }, "Cancel"),
-        el("button", { class: "button " + (kind === "approved" ? "approve" : kind === "changes_requested" ? "danger" : "primary"), onclick: submit }, kind === "approved" ? (fails.length ? "Approve anyway" : "Approve") : kind === "comment" ? "Comment" : "Request changes"))));
+        el("button", { class: "button " + (kind === "approved" ? "approve" : kind === "changes_requested" ? "danger" : "primary"), onclick: submit }, kind === "approved" ? (reasons.length ? "Approve anyway" : "Approve") : kind === "comment" ? "Comment" : "Request changes"))));
   document.body.append(overlay);
   note.focus();
 }
@@ -128,11 +140,12 @@ export function switchRight(tab) { state.rightTab = tab; render(); }
 function renderRightTabs() {
   const tabsList = [["code", "Code", "code"], ["checks", "Checks", "flask"], ["comments", "Comments", "comment"]];
   const sum = totals();
-  const done = sum.passed + sum.failed;
+  const done = sum.passed + sum.failed + sum.stale;
+  const worst = sum.failed ? "failed" : sum.stale ? "stale" : "passed";
   const comments = openComments().length;
   $("right-tabs").replaceChildren(...tabsList.map(([id, label, iconName]) => el("button", { class: "tab" + (state.rightTab === id ? " on" : ""), onclick: () => switchRight(id) },
     icon(iconName, 14), label,
-    id === "checks" && done ? el("span", { class: "tab-count " + (sum.failed ? "failed" : "passed"), textContent: `${sum.passed}/${done}` }) : null,
+    id === "checks" && done ? el("span", { class: "tab-count " + worst, textContent: `${sum.passed}/${done}` }) : null,
     id === "comments" && comments ? el("span", { class: "tab-count", textContent: String(comments) }) : null)));
   $("code-pane").hidden = state.rightTab !== "code";
   $("checks-body").hidden = state.rightTab !== "checks";

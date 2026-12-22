@@ -46,32 +46,35 @@ def add_comment(root: Path, feature: str, target: str, text: str) -> Json:
     text = text.strip()
     if not text or len(text) > MAX_TEXT:
         raise ValueError(f"a comment needs 1 to {MAX_TEXT} characters")
-    data = load(root, feature)
-    number = max((item.get("id", 0) for item in data["comments"]), default=0) + 1
-    comment = {"id": number, "target": target, "text": text, "at": now()}
-    data["comments"].append({**comment, "resolved": False})
-    save(root, feature, data)
+    with proof_store.SAVING:
+        data = load(root, feature)
+        number = max((item.get("id", 0) for item in data["comments"]), default=0) + 1
+        comment = {"id": number, "target": target, "text": text, "at": now()}
+        data["comments"].append({**comment, "resolved": False})
+        save(root, feature, data)
     return data
 
 
 def resolve(root: Path, feature: str, number: int, resolved: bool) -> Json:
-    data = load(root, feature)
-    found = [item for item in data["comments"] if item.get("id") == number]
-    if not found:
-        raise ValueError(f"no comment number {number}")
-    found[0]["resolved"] = resolved
-    save(root, feature, data)
+    with proof_store.SAVING:
+        data = load(root, feature)
+        found = [item for item in data["comments"] if item.get("id") == number]
+        if not found:
+            raise ValueError(f"no comment number {number}")
+        found[0]["resolved"] = resolved
+        save(root, feature, data)
     return data
 
 
 def mark_viewed(root: Path, feature: str, name: str, digest: str) -> Json:
     """Mark a file viewed at this version of its change; an empty digest unmarks."""
-    data = load(root, feature)
-    if digest:
-        data["viewed"][name] = digest
-    else:
-        data["viewed"].pop(name, None)
-    save(root, feature, data)
+    with proof_store.SAVING:
+        data = load(root, feature)
+        if digest:
+            data["viewed"][name] = digest
+        else:
+            data["viewed"].pop(name, None)
+        save(root, feature, data)
     return data
 
 

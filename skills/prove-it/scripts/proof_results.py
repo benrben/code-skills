@@ -9,12 +9,16 @@ from __future__ import annotations
 
 import re
 import xml.etree.ElementTree as ElementTree
+from collections import Counter
 from pathlib import Path
 from typing import Any, Optional
 
 import proof_store
 
 Json = dict[str, Any]
+# Every case of a run under its full name, which keeps two files apart.
+Cases = dict[str, Json]
+COLOR = re.compile(r"\x1b\[[0-9;?]*[A-Za-z]")
 RULE = re.compile(r"^(=+|-+)$")
 TRACEBACK = re.compile(r'File "([^"]+)", line (\d+)')
 # Stack lines as JavaScript, Go and Java tools print them: path:line or path:line:col.
@@ -26,7 +30,7 @@ class Unittest:
 
     NAME = re.compile(r"^(\w+) \(([\w.]+)\)")
     END = re.compile(
-        r" \.\.\. (ok|FAIL|ERROR|skipped.*|expected failure|unexpected success)$"
+        r"(?:^| \.\.\. )(ok|FAIL|ERROR|skipped.*|expected failure|unexpected success)$"
     )
     BLOCK = re.compile(r"^(FAIL|ERROR): (\w+) \(([\w.]+)\)")
     RAN = re.compile(r"^Ran (\d+) tests? in")
@@ -34,12 +38,19 @@ class Unittest:
 
 
 class Pytest:
-    """Lines that pytest prints."""
+    """Lines that pytest prints, also with pytest-xdist."""
 
-    LINE = re.compile(r"^(\S+?)::(\S+) (PASSED|FAILED|ERROR|SKIPPED|XFAIL|XPASS)")
-    SUMMARY = re.compile(r"^(FAILED|ERROR) (\S+?)::(\S+)(?: - (.*))?$")
+    # path::test, where the [...] of a parametrized test may hold spaces.
+    NODE = r"(\S[^:]*?)::([^\s\[]+(?:\[.*?\])?)"
+    WORD = r"(PASSED|FAILED|ERROR|SKIPPED|XFAIL|XPASS)"
+    LINE = re.compile(rf"^{NODE} {WORD}(?=\s|$)")
+    PARALLEL = re.compile(rf"^\[gw\d+\] \[\s*\d+%\] {WORD} {NODE}$")
+    SUMMARY = re.compile(rf"^(FAILED|ERROR) {NODE}(?: - (.*))?$")
     SECTION = re.compile(r"^_+ (?:ERROR at \w+ of )?(.+?) _+$")
     TOTALS = re.compile(r"(\d+) (passed|failed|errors?|skipped)")
+    TOTALS_LINE = re.compile(
+        r"^=|^\d+ (?:passed|failed|errors?|skipped)\b.* in [\d.]+s"
+    )
     WHERE = re.compile(r"^([^\s:]+\.\w+):(\d+): ")
 
 
@@ -67,12 +78,26 @@ def case(name: str, suite: str, outcome: str) -> Json:
     }
 
 
-def short_suite(dotted: str, name: str) -> str:
+def keep(cases: Cases, full: str, item: Json) -> Json:
+    """Add a case, or update it: a pass never replaces a failure."""
+    found = cases.setdefault(full, item)
+    if found["outcome"] != "failed":
+        found["outcome"] = item["outcome"]
+    return found
+
+
+def unique(cases: Cases) -> list[Json]:
+    """The cases with their short ids, and the full id where two are the same."""
+    short = Counter(item["id"] for item in cases.values())
+    for full, item in cases.items():
+        if short[item["id"]] > 1:
+            item["id"] = full
+    return list(cases.values())
+
+
+def suite_path(dotted: str, name: str) -> str:
     """unittest prints module.Class, or module.Class.test on Python 3.11+."""
-    parts = dotted.split(".")
-    if parts[-1] == name:
-        parts = parts[:-1]
-    return parts[-1] if parts else ""
+    return dotted[: -len(name) - 1] if dotted.endswith("." + name) else dotted
 
 
 def places(lines: list[str], root: Path, pattern: re.Pattern[str]) -> list[list[Any]]:
@@ -94,23 +119,27 @@ def message(lines: list[str]) -> str:
     return chosen[:500]
 
 
-def unittest_cases(lines: list[str]) -> dict[str, Json]:
-    cases: dict[str, Json] = {}
+def unittest_case(cases: Cases, name: str, dotted: str, outcome: str) -> Json:
+    suite = suite_path(dotted, name)
+    item = case(name, suite.split(".")[-1], outcome)
+    return keep(cases, f"{suite}.{name}", item)
+
+
+def unittest_cases(lines: list[str]) -> Cases:
+    cases: Cases = {}
     named: Optional[re.Match[str]] = None
     for line in lines:
-        start = Unittest.NAME.match(line)
-        named = start or named
+        named = Unittest.NAME.match(line) or named
         end = Unittest.END.search(line)
         if end and named:
-            name, suite = named.group(1), short_suite(named.group(2), named.group(1))
             outcome = OUTCOMES.get(end.group(1), "skipped")
-            found = case(name, suite, outcome)
-            cases[found["id"]] = found
-            named = None
+            unittest_case(cases, named.group(1), named.group(2), outcome)
+            # The lines of its subtests come after a test, before its end.
+            named = named if line.startswith(" ") else None
     return cases
 
 
-def unittest_failures(lines: list[str], root: Path, cases: dict[str, Json]) -> None:
+def unittest_failures(lines: list[str], root: Path, cases: Cases) -> None:
     for index, line in enumerate(lines):
         start = Unittest.BLOCK.match(line)
         if not start or index == 0 or not lines[index - 1].startswith("==="):
@@ -120,10 +149,7 @@ def unittest_failures(lines: list[str], root: Path, cases: dict[str, Json]) -> N
             if rest.startswith("===") or Unittest.RAN.match(rest):
                 break
             block.append(rest)
-        name = start.group(2)
-        suite = short_suite(start.group(3), name)
-        found = cases.setdefault(f"{suite}.{name}", case(name, suite, "failed"))
-        found["outcome"] = "failed"
+        found = unittest_case(cases, start.group(2), start.group(3), "failed")
         found["message"] = message([b for b in block if not RULE.match(b)])
         found["where"] = places(block, root, TRACEBACK)
 
@@ -141,42 +167,68 @@ def unittest_totals(lines: list[str]) -> Optional[Json]:
     return {"passed": passed, "failed": failed, "skipped": counts["skipped"]}
 
 
-def pytest_cases(lines: list[str]) -> dict[str, Json]:
-    cases: dict[str, Json] = {}
+def pytest_line(line: str) -> Optional[tuple[str, str, str, str]]:
+    """The path, test, outcome and message of a line that names a test."""
+    found = Pytest.LINE.match(line)
+    if found:
+        return found.group(1), found.group(2), found.group(3), ""
+    found = Pytest.PARALLEL.match(line)
+    if found:
+        return found.group(2), found.group(3), found.group(1), ""
+    found = Pytest.SUMMARY.match(line)
+    if found:
+        return found.group(2), found.group(3), found.group(1), found.group(4) or ""
+    return None
+
+
+def pytest_cases(lines: list[str]) -> Cases:
+    cases: Cases = {}
     for line in lines:
-        found = Pytest.LINE.match(line) or Pytest.SUMMARY.match(line)
+        found = pytest_line(line)
         if not found:
             continue
-        if found.re is Pytest.SUMMARY:
-            outcome, path, test = found.group(1), found.group(2), found.group(3)
-        else:
-            path, test, outcome = found.group(1), found.group(2), found.group(3)
+        path, test, outcome, text = found
         suite, _, name = test.rpartition("::")
-        item = cases.setdefault(test, case(name, suite or Path(path).stem, ""))
-        item["outcome"] = OUTCOMES.get(outcome, "skipped")
-        if found.re is Pytest.SUMMARY and found.group(4):
-            item["message"] = found.group(4)[:500]
-    return {item["id"]: item for item in cases.values()}
+        module = path[: -len(".py")] if path.endswith(".py") else path
+        full = ".".join([*module.split("/"), *test.split("::")])
+        new = case(name, suite or Path(path).stem, OUTCOMES.get(outcome, "skipped"))
+        item = keep(cases, full, new)
+        item["message"] = text[:500] or item["message"]
+        # What its section is called, and where; both go before the page sees it.
+        item["title"], item["path"] = test.replace("::", "."), path
+    return cases
 
 
-def pytest_sections(lines: list[str], root: Path, cases: dict[str, Json]) -> None:
+def pytest_section(waiting: list[Json], title: str, where: list[list[Any]]) -> Json:
+    """The failed case a section is about: by its title, then by a file it names."""
+    same = [item for item in waiting if item["title"] == title]
+    named = [item for item in same if item["path"] in [path for path, _ in where]]
+    found = (named or same or [{}])[0]
+    if found:
+        waiting.remove(found)
+    return found
+
+
+def pytest_sections(lines: list[str], root: Path, cases: Cases) -> None:
+    waiting = [item for item in cases.values() if item["outcome"] == "failed"]
     title, block = "", []
     for line in [*lines, "____ end ____"]:
         start = Pytest.SECTION.match(line)
         if not start:
             block.append(line)
             continue
-        name = title.split(".")[-1].split("[")[0]
-        for item in cases.values():
-            if item["name"].split("[")[0] == name:
-                item["where"] = places(block, root, Pytest.WHERE)
-                item["message"] = item["message"] or message(block)
+        where = places(block, root, Pytest.WHERE)
+        item = pytest_section(waiting, title, where)
+        item["where"] = where
+        item["message"] = item.get("message") or message(block)
         title, block = start.group(1), []
+    for item in cases.values():
+        del item["title"], item["path"]
 
 
 def pytest_totals(lines: list[str]) -> Optional[Json]:
     for line in reversed(lines):
-        if line.startswith("=") and Pytest.TOTALS.search(line):
+        if Pytest.TOTALS_LINE.match(line) and Pytest.TOTALS.search(line):
             counts = {k.rstrip("s"): int(v) for v, k in Pytest.TOTALS.findall(line)}
             failed = counts.get("failed", 0) + counts.get("error", 0)
             skipped = counts.get("skipped", 0)
@@ -188,42 +240,64 @@ def pytest_totals(lines: list[str]) -> Optional[Json]:
     return None
 
 
-def junit_cases(report: Path, root: Path) -> dict[str, Json]:
-    cases: dict[str, Json] = {}
-    for node in ElementTree.parse(report).getroot().iter("testcase"):
-        name = node.get("name", "")
-        suite = (node.get("classname") or "").split(".")[-1]
-        problem = node.find("failure")
-        problem = problem if problem is not None else node.find("error")
-        skipped = node.find("skipped") is not None
-        item = case(name, suite, "skipped" if skipped else "passed")
-        seconds = node.get("time")
-        if seconds:
-            item["ms"] = round(float(seconds) * 1000)
-        if problem is not None:
-            text = (problem.text or "").splitlines()
-            item["outcome"] = "failed"
-            item["message"] = (problem.get("message") or message(text))[:500]
-            item["where"] = places(text, root, TRACEBACK) or places(text, root, STACK)
-        cases[item["id"]] = item
+def junit_suite(classname: str) -> str:
+    """The class of a dotted name; a file name or a sentence stays whole."""
+    whole = re.search(r"\s|\.(jsx?|tsx?|[cm]js|py|rb|go|php)$", classname)
+    return classname if whole else classname.split(".")[-1]
+
+
+def milliseconds(seconds: Optional[str]) -> Optional[int]:
+    """The time a report gives. Some tools write thousands with a comma."""
+    try:
+        return round(float((seconds or "").replace(",", "")) * 1000)
+    except (ValueError, OverflowError):
+        return None  # The page leaves out a time it cannot read.
+
+
+def junit_case(node: ElementTree.Element, root: Path) -> Json:
+    problem = node.find("failure")
+    problem = problem if problem is not None else node.find("error")
+    outcome = "skipped" if node.find("skipped") is not None else "passed"
+    item = case(node.get("name", ""), junit_suite(node.get("classname") or ""), outcome)
+    item["ms"] = milliseconds(node.get("time"))
+    if problem is not None:
+        text = (problem.text or "").splitlines()
+        item["outcome"] = "failed"
+        item["message"] = (problem.get("message") or message(text))[:500]
+        item["where"] = places(text, root, TRACEBACK) or places(text, root, STACK)
+    return item
+
+
+def junit_cases(report: Path, root: Path) -> Cases:
+    """The cases of a report. One test may run in many suites, such as one
+    suite for each browser, so the full name starts with the suite's."""
+    cases: Cases = {}
+    copies: Counter[str] = Counter()
+    for suite in ElementTree.parse(report).getroot().iter():
+        label = suite.get("hostname") or suite.get("name") or ""
+        for node in suite.findall("testcase"):
+            item = junit_case(node, root)
+            full = f"{label}.{item['id']}"
+            copies[full] += 1
+            cases[f"{full} ({copies[full]})" if copies[full] > 1 else full] = item
     return cases
 
 
-def totals_of(cases: dict[str, Json]) -> Json:
-    outcomes = [item["outcome"] for item in cases.values()]
+def totals_of(cases: list[Json]) -> Json:
+    outcomes = [item["outcome"] for item in cases]
     return {key: outcomes.count(key) for key in ("passed", "failed", "skipped")}
 
 
 def read(output: str, root: Path, report: Optional[Path] = None) -> Json:
     """The cases of one run, failures first, with totals for unseen passes."""
-    lines = output.splitlines()
+    lines = [line.rstrip() for line in COLOR.sub("", output).splitlines()]
     if report is not None and report.is_file():
         try:
-            cases = junit_cases(report, root)
+            listed = unique(junit_cases(report, root))
         except ElementTree.ParseError:
-            cases = {}
-        if cases:
-            return {"cases": ordered(cases), "totals": totals_of(cases)}
+            listed = []
+        if listed:
+            return {"cases": ordered(listed), "totals": totals_of(listed)}
     cases = unittest_cases(lines)
     unittest_failures(lines, root, cases)
     totals = unittest_totals(lines)
@@ -231,9 +305,14 @@ def read(output: str, root: Path, report: Optional[Path] = None) -> Json:
         cases = pytest_cases(lines)
         pytest_sections(lines, root, cases)
         totals = pytest_totals(lines)
-    return {"cases": ordered(cases), "totals": totals or totals_of(cases)}
+    listed = unique(cases)
+    named = totals_of(listed)
+    if totals is not None:
+        # A test with three failed subtests counts as three failures of one test.
+        named = {**totals, "passed": max(totals["passed"], named["passed"])}
+    return {"cases": ordered(listed), "totals": named}
 
 
-def ordered(cases: dict[str, Json]) -> list[Json]:
+def ordered(cases: list[Json]) -> list[Json]:
     rank = {"failed": 0, "skipped": 2}
-    return sorted(cases.values(), key=lambda item: rank.get(item["outcome"], 1))
+    return sorted(cases, key=lambda item: rank.get(item["outcome"], 1))

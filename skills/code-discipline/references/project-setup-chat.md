@@ -1,7 +1,7 @@
 # Guided project setup
 
-Use this conversation the first time a user sets up quality gates for a project,
-or when they ask to change that project's policy. Keep questions in chat; the runner
+Use this conversation the first time a user sets up quality gates for a project.
+Use it too when they ask to change that project's policy. Keep questions in chat; the runner
 asks no questions, so never send the user to a terminal wizard.
 
 ## Start with the project
@@ -77,9 +77,9 @@ say: **"Saved for this project. Future work will use these settings."** Report
 verification blockers instead of claiming readiness when checks cannot run.
 
 If the user chooses customization, ask only about the settings they want to
-change, one topic at a time. Every check remains individually switchable. Use
-the detailed tables below for internal configuration and explanations on
-request; do not show their JSON keys or full tables by default.
+change, one topic at a time. Every check remains individually switchable. The
+detailed tables below are for configuration, and for explanations on request.
+Do not show their JSON keys or full tables by default.
 
 For ordinary coding, reuse existing settings without forced onboarding. During
 installation, reuse a completed policy; otherwise finish the two setup choices
@@ -94,9 +94,8 @@ explain what the checks catch in the agent's change, what tools they need, and
 the main time cost. Recommend choices for this project, then ask which checks
 to enable or disable. Offer a custom answer.
 
-Use one short question at a time,
-or at most three closely related questions; do not present the entire table
-as a form. Wait for each answer before moving to dependent choices. Silence, a
+Use one short question at a time, or at most three closely related ones.
+Do not present the entire table as a form. Wait for each answer before moving to dependent choices. Silence, a
 preselected option, and detection do not accept a policy. The policy binds the
 project's future work, so only the user's own answer accepts it.
 
@@ -169,8 +168,9 @@ Skip threshold questions for disabled gates.
 | `shortcuts.max_findings`, `secrets.max_findings`, `project_checks.max_failures`, `tests.max_skipped`, `tests.max_failures`, `duplication.max_new_clones`, `dead_code.max_findings`, `vulnerabilities.max_findings` | Fixed at 0 when these gates are enabled; commands must also exit 0. Explain this rule rather than offering unsupported custom allowances. Users choose whether to enable each gate. | 0 each |
 
 Do not invent other limits; the runner rejects a threshold key that is not in
-this table. Validate all proposed numeric values with the
-runner's threshold validation before executing checks. Explain rejected values
+this table. To validate saved values before executing checks, run the `--init`
+command below again. It keeps both files and exits 2 on a value that the runner
+would reject. Explain rejected values
 and ask for a valid replacement rather than silently clamping them.
 
 ## Save and verify
@@ -185,9 +185,12 @@ python3 <skill-directory>/scripts/quality_loop.py --root PROJECT --init
 
 Use a Python 3.9+ interpreter. This command creates configuration templates
 without running checks or asking questions and refuses to overwrite existing
-files. When files already exist, edit only the requested project settings; do
-not initialize over them. Save the chosen policy before running the first
-baseline with `<skill-directory>/scripts/quality --root PROJECT --no-install`.
+files. When files already exist, edit only the requested project settings; run
+the command again only to check them. Save the chosen policy before running the first
+baseline with `<skill-directory>/scripts/quality --root PROJECT`. The first run
+installs the pinned tools into the skill cache, never into the project. Add
+`--no-install` when the user does not want downloads; a missing tool then
+reports BLOCKED.
 
 Save only in the target project's `.quality/` folder. Preserve existing commands
 and unrelated settings. Mark the completed conversation with

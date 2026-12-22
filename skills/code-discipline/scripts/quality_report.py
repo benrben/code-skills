@@ -45,6 +45,14 @@ COMMIT_LINE = "Fast checks are green. Commit only when authorized."
 COMMIT_COMMAND = "  Review and stage only the approved changes if authorized."
 CONTINUE_LINE = "Then continue; before hand-off run the full ship report:"
 RERUN_LINE = "Rerun after the fixes:"
+NOTHING_CHANGED_LINE = (
+    "Nothing changed in this scope, so no change was judged. "
+    "This does not certify. To judge the whole repository, run:"
+)
+NOTHING_MEASURED_LINE = (
+    "No gate measured a pass: each one is off, skipped, deferred or has nothing "
+    "to check. This does not certify. Turn a gate on or select another check."
+)
 MORE_FILES_NOTE = "quality_items.py --summary lists them"
 
 
@@ -80,7 +88,7 @@ class Issue:
 
     def describe(self) -> str:
         """The issue without its location."""
-        if self.repository_level:
+        if self.repository_level and not self.name:
             return f"{self.metric}: {self.value}"
         head = f"{self.name}: " if self.name else ""
         return head + self._measurement()
@@ -348,6 +356,10 @@ def next_step_lines(state: Mapping[str, Any]) -> list[str]:
         return command_lines(SELECTED_LINE, full)
     if status == "ready_for_full":
         return [COMMIT_LINE, COMMIT_COMMAND, *command_lines(CONTINUE_LINE, full)]
+    if status == "nothing_changed":
+        return command_lines(NOTHING_CHANGED_LINE, full)
+    if status == "fail" and not issues_from_state(state):
+        return [NOTHING_MEASURED_LINE]
     return command_lines(RERUN_LINE, state.get("rerun_command"))
 
 

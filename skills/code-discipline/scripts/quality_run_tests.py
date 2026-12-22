@@ -151,6 +151,13 @@ def _no_test_command(root: Path) -> TestRunResult:
     )
 
 
+def run_without_coverage(
+    request: TestRunRequest, command: Sequence[str]
+) -> GateOutcome:
+    """Build a native project when needed, then run and judge ``command``."""
+    return _run_plain(request, command, "").outcome
+
+
 def _run_plain(
     request: TestRunRequest,
     command: Sequence[str],

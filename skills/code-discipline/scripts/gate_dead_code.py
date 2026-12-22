@@ -62,12 +62,37 @@ _DUNDER = re.compile(r"^__\w+__$")
 # Python's ``_missing_``-style hooks that Enum and similar classes call by name.
 _SUNDER = re.compile(r"^_[A-Za-z0-9](?:\w*[A-Za-z0-9])?_$")
 _ENTRY_NAMES = frozenset({"main", "init", "constructor", "new"})
+# PHP calls these itself, and reads method names without regard to case.
+_PHP_MAGIC = re.compile(
+    r"^__(?:(?:con|de)struct|call(?:static)?|[gs]et|isset|unset|sleep|wakeup|"
+    r"(?:un)?serialize|tostring|invoke|set_state|clone|debuginfo)$",
+    re.IGNORECASE,
+)
+# Functions a framework finds by name, each only in the files it looks in.
+_FRAMEWORK_HOOKS: tuple[tuple[str, re.Pattern[str]], ...] = (
+    ("**/versions/*.py", re.compile(r"^(?:upgrade|downgrade)$")),
+    ("**/conftest.py", re.compile(r"^pytest_\w+$")),
+    ("**/docs/**/conf.py", re.compile(r"^setup$")),
+    (
+        "**/*gunicorn*.py",
+        re.compile(
+            r"^(?:on_(?:starting|reload|exit)|when_ready|(?:pre|post)_(?:fork|request)|"
+            r"post_worker_init|worker_(?:int|abort|exit)|child_exit|pre_exec|"
+            r"nworkers_changed|ssl_context)$"
+        ),
+    ),
+    ("**/*.py", re.compile(r"^lambda_handler$")),
+    (
+        "**/*.java",
+        re.compile(
+            r"^(?:(?:read|write)Object|readObjectNoData|readResolve|writeReplace)$"
+        ),
+    ),
+)
 
 # Text that can call a function: everything except prose, lockfiles and data.
 _AT_ANNOTATION = re.compile(r"^\s*@[A-Za-z_]")
-_AT_LANGUAGES = (
-    "Python Java Kotlin Scala Groovy Dart Swift JavaScript TypeScript Vue".split()
-)
+_AT_LANGUAGES = "Python Java Kotlin Scala Groovy Dart Swift JavaScript TypeScript Vue Svelte".split()
 _DECORATORS: dict[str, re.Pattern[str]] = {
     "C#": re.compile(r"^\s*\[\s*[A-Za-z_]"),
     "Rust": re.compile(r"^\s*#!?\["),
@@ -152,12 +177,19 @@ def search_name(function: FunctionInfo) -> str:
     return name[:-1] if name.endswith(_RUBY_SUFFIXES) else name
 
 
+def _production_reference(path: str) -> bool:
+    """A test never keeps a function alive, so removing one orphans nothing."""
+    return is_reference_path(path) and not source_files.is_test_path(path)
+
+
 def removed_lines(root: Path, changes: ChangeSet) -> RemovedLines:
-    """Lines the change removed from reference files, plus every line of each
-    deleted reference file, since deleting a file removes its calls too."""
-    texts = [line for path, line in changes.removed_text() if is_reference_path(path)]
+    """Lines the change removed from production reference files, plus every line
+    of each deleted one, since deleting a file removes its calls too."""
+    texts = [
+        line for path, line in changes.removed_text() if _production_reference(path)
+    ]
     for path in sorted(changes.deleted):
-        if is_reference_path(path):
+        if _production_reference(path):
             texts.extend((changes.base_text(root, path) or "").splitlines())
     by_name: defaultdict[str, list[str]] = defaultdict(list)
     for text in texts:
@@ -219,6 +251,19 @@ def is_constructor(function: FunctionInfo) -> bool:
     return False
 
 
+def is_language_hook(function: FunctionInfo, name: str) -> bool:
+    if name in _ENTRY_NAMES or _DUNDER.match(name) or _SUNDER.match(name):
+        return True
+    return function.path.lower().endswith(".php") and bool(_PHP_MAGIC.match(name))
+
+
+def is_framework_hook(path: str, name: str) -> bool:
+    return any(
+        names.match(name) and source_files.glob_matches(path, pattern)
+        for pattern, names in _FRAMEWORK_HOOKS
+    )
+
+
 def exclusion_reason(function: FunctionInfo) -> str | None:
     """Why a function is never reported, or None when it must be checked."""
     if not _PLAIN_NAME.match(function.bare_name):
@@ -226,8 +271,10 @@ def exclusion_reason(function: FunctionInfo) -> str | None:
     name = search_name(function)
     if len(name) < 3:
         return "name too short to search"
-    if name in _ENTRY_NAMES or _DUNDER.match(name) or _SUNDER.match(name):
+    if is_language_hook(function, name):
         return "entry point or language hook"
+    if is_framework_hook(function.path, name):
+        return "called by a framework"
     if is_constructor(function):
         return "constructor"
     if source_files.is_test_path(function.path):
@@ -323,7 +370,7 @@ def _c_visibility(name: str, prefix: str) -> Visibility:
 _VISIBILITY_RULES: dict[str, Callable[[str, str], Visibility]] = {
     "Go": _go_visibility,
     "Rust": _rust_visibility,
-    **dict.fromkeys(("JavaScript", "TypeScript", "Vue"), _script_visibility),
+    **dict.fromkeys(("JavaScript", "TypeScript", "Vue", "Svelte"), _script_visibility),
     **dict.fromkeys(
         ("Java", "Kotlin", "C#", "Swift", "Scala", "PHP", "Dart", "Groovy", "Ruby"),
         _modifier_visibility,

@@ -103,6 +103,58 @@ class DeclaresDependenciesTests(unittest.TestCase):
             with self.subTest(name=name, text=text):
                 self.assertEqual(declares(name, text), expected)
 
+    def test_more_python_manifests(self):
+        cases = [
+            ("dev-requirements.txt", "django==2.0\n", True),
+            ("requirements/base.txt", "django>=2 ; python_version > '3'\n", True),
+            ("requirements/base.txt", "a[x]~=1.0\nb @ https://x/y.whl\nc\n", True),
+            ("system-requirements.txt", "The host needs 4 GB of memory.\n", False),
+            ("docs/requirements/login.txt", "Users can log in.\nFast\n", False),
+            ("requirements/base.txt", "-r other.txt\n", False),
+            ("requirements.in", "django\n", True),
+            ("requirements/base.in", "-r other.in\n", False),
+            ("setup.py", 'setup(name="x", install_requires=["a>=1"])\n', True),
+            ("setup.py", 'setup(\n  install_requires=[\n    "a",\n])\n', True),
+            ("setup.py", 'setup(name="x", install_requires=[])\n', False),
+            ("setup.cfg", "[options]\ninstall_requires =\n    a>=1\n", True),
+            ("setup.cfg", "[options]\ninstall_requires = a>=1\n", True),
+            ("setup.cfg", "[options]\npackages = find:\n", False),
+            ("setup.cfg", "[flake8]\nmax-line-length = 88\n", False),
+            ("environment.yml", "dependencies:\n  - python=3.9\n", True),
+            ("environment.yaml", "dependencies:\n- numpy\n", True),
+            ("environment.yml", "name: production\nregion: eu\n", False),
+        ]
+        for name, text, expected in cases:
+            with self.subTest(name=name, text=text):
+                self.assertEqual(declares(name, text), expected)
+
+    def test_more_mobile_jvm_and_deno_manifests(self):
+        gradle = "dependencies {{\n    {}\n}}\n"
+        cases = [
+            ("build.gradle", gradle.format("implementation libs.log4j.core"), True),
+            ("build.gradle", gradle.format('debugImplementation "a:b:1"'), True),
+            ("build.gradle", gradle.format("androidTestImplementation 'a:b:1'"), True),
+            (
+                "build.gradle",
+                gradle.format("implementation group: 'a', name: 'b'"),
+                True,
+            ),
+            ("build.gradle.kts", gradle.format("kaptTest(libs.dagger)"), True),
+            ("build.gradle.kts", gradle.format('api(project(":core"))'), False),
+            ("build.gradle", gradle.format("implementation project(':core')"), False),
+            ("build.gradle.kts", gradle.format("api(projects.core)"), False),
+            ("build.gradle", "apiVersion = '1.0'\n", False),
+            ("Podfile", "target 'App' do\n  pod 'AFNetworking', '2.0'\nend\n", True),
+            ("Podfile", "platform :ios, '15.0'\n", False),
+            ("deno.json", '{"imports": {"lodash": "npm:lodash@4.17.4"}}', True),
+            ("deno.json", '{"tasks": {"dev": "deno run main.ts"}}', False),
+            ("build.sbt", 'libraryDependencies += "a" % "b" % "1"\n', True),
+            ("build.sbt", 'name := "app"\n', False),
+        ]
+        for name, text, expected in cases:
+            with self.subTest(name=name, text=text):
+                self.assertEqual(declares(name, text), expected)
+
     def test_unknown_names_have_no_rule(self):
         self.assertIsNone(manifests.manifest_rule("README.md"))
         self.assertTrue(manifests.is_dependency_file("go.sum"))
@@ -310,6 +362,36 @@ class CheckManifestTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "not a dependency manifest"):
                 manifests.check_manifest(root, "locked/yarn.lock", index)
 
+    def test_new_manifests_without_a_lockfile_never_pass(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            files = {
+                "a/setup.py": 'setup(install_requires=["a"])\n',
+                "b/environment.yml": "dependencies:\n  - numpy\n",
+                "c/build.sbt": 'libraryDependencies += "a" % "b" % "1"\n',
+                "d/requirements.in": "django\n",
+                "e/requirements.in": "django\n",
+                "e/requirements.txt": "django==4.0\n",
+                "requirements/base.in": "django\n",
+                "requirements/base.txt": "django==4.0\n",
+                "f/requirements.in": "django\n",
+                "f/notes.txt": "django==4.0\n",
+            }
+            index = index_for(root, files)
+            expected = {
+                "a/setup.py": manifests.UNLOCKED_BLOCKS,
+                "b/environment.yml": manifests.UNLOCKED_BLOCKS,
+                "c/build.sbt": manifests.UNLOCKED_BLOCKS,
+                "d/requirements.in": manifests.UNLOCKED_FAILS,
+                "e/requirements.in": "locked",
+                "requirements/base.in": "locked",
+                "f/requirements.in": manifests.UNLOCKED_FAILS,
+            }
+            for relative, wanted in expected.items():
+                with self.subTest(relative=relative):
+                    check = manifests.check_manifest(root, relative, index)
+                    self.assertEqual(check.verdict, wanted)
+
     def test_cargo_libraries_may_omit_the_lockfile(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
@@ -359,6 +441,26 @@ class DependencyFilesTests(unittest.TestCase):
                     "tests/requirements.txt",
                 ],
             )
+
+    def test_files_a_requirements_file_includes_are_dependency_files(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            write(
+                root,
+                "requirements.txt",
+                "-r deps/common.txt\n--requirement=missing.txt\n-c limits.txt\n"
+                "-r https://example.com/r.txt\n-r ../outside.txt\n",
+            )
+            write(root, "deps/common.txt", "-r more.txt\n-r ../requirements.txt\na\n")
+            write(root, "deps/more.txt", "b==1\n")
+            write(root, "limits.txt", "c<2\n")
+            files = manifests.dependency_files(root)
+            self.assertEqual(
+                files, ["deps/common.txt", "deps/more.txt", "requirements.txt"]
+            )
+            index = manifests.LockIndex.build(root, files)
+            check = manifests.check_manifest(root, "deps/common.txt", index)
+            self.assertEqual(check.verdict, manifests.UNLOCKED_FAILS)
 
 
 if __name__ == "__main__":

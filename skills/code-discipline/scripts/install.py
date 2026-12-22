@@ -14,7 +14,7 @@ import sys
 import tempfile
 import uuid
 from pathlib import Path
-from typing import Mapping, Sequence
+from typing import Mapping, Optional, Sequence, Tuple
 from urllib.error import HTTPError, URLError
 from urllib.parse import quote
 from urllib.request import Request, urlopen
@@ -29,23 +29,24 @@ HANDOFF_ENV = "CODE_DISCIPLINE_INSTALLER_HANDOFF"
 UPDATE_TARGET_ENV = "CODE_DISCIPLINE_UPDATE_TARGET"
 REGISTRY_ENV = "CODE_DISCIPLINE_INSTALL_REGISTRY"
 THRESHOLDS_SCHEMA = 3
+# Target, whether it was an update, Claude link, engine version, loop version.
+Installed = Tuple[Path, bool, Optional[Path], str, str]
 # Every packaged file. A test compares this list with the skill directory.
 SCRIPT_MODULES = """
-diff_scope gate_comments gate_complexity gate_complexity_indent
-gate_complexity_lizard gate_complexity_python gate_coverage
-gate_coverage_data gate_coverage_gcov gate_coverage_gcov_collect gate_coverage_paths
-gate_coverage_programs gate_coverage_python gate_coverage_readers gate_coverage_recipes
-gate_dead_code gate_dead_code_references gate_duplication gate_duplication_tokens
-gate_file_size gate_folder_size gate_project_checks
-gate_project_checks_inference
+diff_scope gate_comments gate_complexity gate_complexity_indent gate_complexity_lizard
+gate_complexity_python gate_coverage gate_coverage_data gate_coverage_gcov
+gate_coverage_gcov_collect gate_coverage_paths gate_coverage_programs
+gate_coverage_python gate_coverage_readers gate_coverage_recipes gate_dead_code
+gate_dead_code_references gate_duplication gate_duplication_tokens gate_file_size
+gate_folder_size gate_project_checks gate_project_checks_inference
 gate_project_checks_make gate_project_checks_safety gate_project_checks_shell
 gate_secrets gate_shortcuts gate_shortcuts_handlers gate_shortcuts_markers
 gate_shortcuts_text gate_tests gate_tests_command gate_tests_native gate_tests_parsers
 gate_tests_parsers_other gate_types gate_vulnerabilities gate_vulnerabilities_manifests
 install install_local portable_vulnerabilities project_setup quality_commands
-quality_config quality_evidence quality_html quality_items quality_loop quality_model quality_replay quality_report
-quality_run quality_run_tests quality_self_update quality_tools quality_update
-repo_quality_gate source_files verify_handoff
+quality_config quality_evidence quality_html quality_items quality_loop quality_model
+quality_replay quality_report quality_run quality_run_tests quality_self_update
+quality_tools quality_update repo_quality_gate source_files verify_handoff
 """.split()
 SKILL_FILES = (
     "SKILL.md",
@@ -85,21 +86,11 @@ def raw_url(reference: str, relative_path: str) -> str:
 def curl_command(
     executable: str, url: str, maximum_bytes: int, headers: Mapping[str, str]
 ) -> list[str]:
-    header_arguments = [
-        argument
-        for name, value in headers.items()
-        for argument in ("--header", f"{name}: {value}")
-    ]
-    return [
-        executable,
-        "-fsSL",
-        "--max-time",
-        "30",
-        "--max-filesize",
-        str(maximum_bytes),
-        *header_arguments,
-        url,
-    ]
+    command = [executable, "-fsSL", "--max-time", "30"]
+    command += ["--max-filesize", str(maximum_bytes)]
+    for name, value in headers.items():
+        command += ["--header", f"{name}: {value}"]
+    return [*command, url]
 
 
 def download_with_curl(
@@ -224,10 +215,7 @@ def validate_staged_python(directory: Path) -> None:
 
 def staged_versions(directory: Path) -> tuple[str, str]:
     versions = []
-    for relative in (
-        "scripts/repo_quality_gate.py",
-        "scripts/quality_loop.py",
-    ):
+    for relative in ("scripts/repo_quality_gate.py", "scripts/quality_loop.py"):
         completed = subprocess.run(
             [sys.executable, str(directory / relative), "--version"],
             stdout=subprocess.PIPE,
@@ -272,16 +260,13 @@ def remove_path(path: Path) -> None:
 def validate_install_target(target: Path, update: bool) -> bool:
     exists = path_exists(target)
     if exists and not update:
-        raise RuntimeError(f"skill already exists; use --update-current: {target}")
+        raise RuntimeError(
+            f"skill already exists: {target}; run its scripts/install.py "
+            "--update-current, or quality --install --update for a local copy"
+        )
     if exists and not managed_skill(target):
         raise RuntimeError(f"refusing to replace an unmanaged path: {target}")
     return exists
-
-
-def backup_existing_target(target: Path, backup: Path, target_exists: bool) -> bool:
-    if target_exists:
-        os.replace(target, backup)
-    return target_exists
 
 
 def restore_install_backup(target: Path, backup: Path, moved_existing: bool) -> None:
@@ -306,14 +291,15 @@ def install_skill(
         tempfile.mkdtemp(prefix=".code-discipline-install-", dir=target.parent)
     )
     backup = target.with_name(f".{target.name}.backup-{uuid.uuid4().hex}")
-    moved_existing = False
     try:
         write_staged_skill(staging, payloads)
         versions = validate_staged_skill(staging)
-        moved_existing = backup_existing_target(target, backup, target_exists)
+        staging.chmod(0o755)
+        if target_exists:
+            os.replace(target, backup)
         os.replace(staging, target)
-    except Exception:
-        restore_install_backup(target, backup, moved_existing)
+    except BaseException:
+        restore_install_backup(target, backup, path_exists(backup))
         raise
     finally:
         if staging.exists():
@@ -330,7 +316,8 @@ def claude_link_for(target: Path, scope_root: Path) -> Path:
 def validate_claude_link(link: Path, target: Path) -> None:
     if not path_exists(link):
         return
-    if link.is_symlink() and link.resolve() == target.resolve():
+    # The link, or a folder above it, may lead to the installed files.
+    if link.resolve() == target.resolve():
         return
     raise RuntimeError(f"refusing to replace existing Claude skill path: {link}")
 
@@ -468,6 +455,15 @@ def record_install(target: Path) -> None:
     )
 
 
+def try_record(target: Path) -> None:
+    """The skill works without its registry entry, so a failure only warns."""
+    try:
+        record_install(target)
+    except (OSError, RuntimeError) as error:
+        text = f"installed, but --update-all will skip {target}: {error}"
+        print(f"warning: {text}", file=sys.stderr)
+
+
 def sibling_claude_link(target: Path) -> Path | None:
     # Installs live at <scope>/.agents/skills/code-discipline; Claude Code reads
     # <scope>/.claude/skills/code-discipline, which links to the same files.
@@ -477,8 +473,9 @@ def sibling_claude_link(target: Path) -> Path | None:
 
 
 def update_registered_installs(
-    payloads: Mapping[str, bytes],
-) -> list[tuple[Path, bool, Path | None, str, str]]:
+    payloads: Mapping[str, bytes], problems: list[str] | None = None
+) -> list[Installed]:
+    """Update every registered install; one that fails does not stop the rest."""
     targets = registered_installs()
     if not targets:
         raise RuntimeError(
@@ -490,21 +487,29 @@ def update_registered_installs(
         if not managed_skill(target):
             print(f"skipped {target}: not a code-discipline install", file=sys.stderr)
             continue
-        results.append(update_install(target, payloads))
+        try:
+            results.append(update_install(target, payloads))
+        except (OSError, RuntimeError, ValueError, SyntaxError) as error:
+            print(f"not updated {target}: {error}", file=sys.stderr)
+            if problems is not None:
+                problems.append(str(target))
     return results
 
 
-def update_install(
-    target: Path, payloads: Mapping[str, bytes]
-) -> tuple[Path, bool, Path | None, str, str]:
-    link = sibling_claude_link(target)
+def update_install(target: Path, payloads: Mapping[str, bytes]) -> Installed:
+    return install_with_link(target, True, sibling_claude_link(target), payloads)
+
+
+def install_with_link(
+    target: Path, update: bool, link: Path | None, payloads: Mapping[str, bytes]
+) -> Installed:
     if link:
         validate_claude_link(link, target)
-    core_version, loop_version = install_skill(target, payloads, update=True)
+    core_version, loop_version = install_skill(target, payloads, update)
     if link:
         ensure_claude_link(link, target)
-    record_install(target)
-    return target, True, link, core_version, loop_version
+    try_record(target)
+    return target, update, link, core_version, loop_version
 
 
 def install_destination(
@@ -514,6 +519,8 @@ def install_destination(
         target = update_target()
         return target, True, sibling_claude_link(target)
     if args.repo:
+        if not Path(args.root).is_dir():
+            raise RuntimeError(f"no such folder: {args.root}")
         target, scope_root = repo_target(Path(args.root))
     else:
         target, scope_root = global_target()
@@ -522,15 +529,8 @@ def install_destination(
 
 def install_from_args(
     args: argparse.Namespace, payloads: Mapping[str, bytes]
-) -> tuple[Path, bool, Path | None, str, str]:
-    target, update, link = install_destination(args)
-    if link:
-        validate_claude_link(link, target)
-    core_version, loop_version = install_skill(target, payloads, update)
-    if link:
-        ensure_claude_link(link, target)
-    record_install(target)
-    return target, update, link, core_version, loop_version
+) -> Installed:
+    return install_with_link(*install_destination(args), payloads)
 
 
 def print_install_result(
@@ -558,40 +558,42 @@ def main(argv: Sequence[str] | None = None) -> int:
                 installer, str(update_flag(args)), update_target(), commit
             )
         payloads = download_skill(commit)
+        problems: list[str] = []
         if args.update_all:
-            results = update_registered_installs(payloads)
+            results = update_registered_installs(payloads, problems)
         else:
             results = [install_from_args(args, payloads)]
-        finish_installations(results, commit)
+        finish_installations(results, commit, problems)
     except (OSError, RuntimeError, ValueError, SyntaxError) as error:
         print(f"error: {error}", file=sys.stderr)
         return 2
     return 0
 
 
+def refresh_repository(target: Path, commit: str) -> bool:
+    script = str(target / "scripts/quality_update.py")
+    command = [sys.executable, "-B", script, "--skill", str(target), "--ref", commit]
+    return subprocess.run(command, check=False).returncode == 0
+
+
 def finish_installations(
-    results: Sequence[tuple[Path, bool, Path | None, str, str]], commit: str
+    results: Sequence[Installed], commit: str, problems: Sequence[str] = ()
 ) -> None:
+    """Refresh each updated repository, then fail when anything went wrong."""
     print(f"Source commit: {commit}", flush=True)
+    failures = []
     for result in results:
         print_install_result(*result)
-        if result[1]:
-            completed = subprocess.run(
-                [
-                    sys.executable,
-                    "-B",
-                    str(result[0] / "scripts/quality_update.py"),
-                    "--skill",
-                    str(result[0]),
-                    "--ref",
-                    commit,
-                ],
-                check=False,
+        if result[1] and not refresh_repository(result[0], commit):
+            failures.append(
+                f"Skill updated, but repository refresh failed at {result[0]}; "
+                "rerun the update after resolving the error above"
             )
-            if completed.returncode:
-                raise RuntimeError(
-                    f"Skill updated, but repository refresh failed at {result[0]}; rerun the update after resolving the error above"
-                )
+    if problems:
+        total = len(results) + len(problems)
+        failures.append(f"{len(problems)} of {total} installs could not be updated")
+    if failures:
+        raise RuntimeError("; ".join(failures))
 
 
 if __name__ == "__main__":

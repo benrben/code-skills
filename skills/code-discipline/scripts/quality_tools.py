@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import dataclasses
 import hashlib
+import importlib.util
 import json
 import os
 import shutil
@@ -18,7 +19,7 @@ import sys
 import sysconfig
 from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
-from typing import Optional
+from typing import Any, Optional
 from urllib.error import URLError
 from urllib.request import Request, urlopen
 
@@ -48,14 +49,24 @@ CARGO_INSTALL_TIMEOUT = 1800
 PROBE_TIMEOUT = 60
 DOWNLOAD_LIMIT = 5_000_000
 
+# Tool commands run here: in the project, its json.py could replace Python's.
+NEUTRAL_FOLDER = Path(__file__).resolve().parent
+
+# A package whose recorded modules are not all there was only half installed.
 VERSION_PROBE = """
 import importlib.metadata, json, sys
 found = {}
 for name in sys.argv[1:]:
     try:
-        found[name] = importlib.metadata.version(name)
+        package = importlib.metadata.distribution(name)
     except importlib.metadata.PackageNotFoundError:
         found[name] = None
+        continue
+    record = package.read_text("RECORD") or ""
+    names = [line.partition(",")[0] for line in record.splitlines()]
+    modules = [name for name in names if name.endswith(".py")]
+    complete = all(package.locate_file(name).exists() for name in modules)
+    found[name] = package.version if complete else None
 print(json.dumps(found))
 """
 
@@ -137,18 +148,23 @@ def _python_tools(setup: _Setup) -> ToolPython:
     # The project's own interpreter may run the tests (coverage.py), so the
     # path names where the tools live, not just this interpreter's defaults.
     interpreter_packages = sysconfig.get_paths()["purelib"]
-    if not setup.auto_install:
-        tool_python = ToolPython(sys.executable, {"PYTHONPATH": interpreter_packages})
-        _note_missing(setup, tool_python, "installed in the current interpreter")
-        return tool_python
     directory = python_tool_directory(setup.cache)
     path = os.pathsep.join([str(directory), interpreter_packages])
+    if not setup.auto_install:
+        known = path if directory.is_dir() else interpreter_packages
+        tool_python = ToolPython(sys.executable, {"PYTHONPATH": known})
+        _note_missing(
+            setup, tool_python, "in the tool cache or the current interpreter"
+        )
+        return tool_python
     tool_python = ToolPython(sys.executable, {"PYTHONPATH": path})
     missing = _missing_pins(setup, tool_python)
-    if missing:
-        directory.mkdir(parents=True, exist_ok=True)
+    if missing and _created(setup, directory):
         install = setup.run(
-            _pip_install(directory, missing), setup.root, INSTALL_TIMEOUT, None
+            _pip_install(directory, missing),
+            NEUTRAL_FOLDER,
+            INSTALL_TIMEOUT,
+            pip_environment(),
         )
         if not install.succeeded:
             setup.notes.append(
@@ -156,6 +172,28 @@ def _python_tools(setup: _Setup) -> ToolPython:
             )
         _note_missing(setup, tool_python, "installed in the tool cache")
     return tool_python
+
+
+def _created(setup: _Setup, directory: Path) -> bool:
+    """Create a cache folder; note why when that is impossible."""
+    try:
+        directory.mkdir(parents=True, exist_ok=True)
+    except OSError as error:
+        setup.notes.append(f"Cannot create the tool cache {directory}: {error}")
+        return False
+    return True
+
+
+def pip_environment(
+    find: Callable[[str], Any] = importlib.util.find_spec,
+) -> dict[str, str] | None:
+    """Variables with which ``python -m pip`` works. An environment without
+    pip, such as one from ``uv venv``, borrows the wheel Python ships."""
+    bundled = None if find("pip") else find("ensurepip")
+    if bundled is None or not bundled.origin:
+        return None
+    wheels = sorted(Path(bundled.origin).parent.glob("_bundled/pip-*.whl"))
+    return {"PYTHONPATH": str(wheels[-1])} if wheels else None
 
 
 def _pip_install(directory: Path, packages: Sequence[str]) -> list[str]:
@@ -177,7 +215,7 @@ def _missing_pins(setup: _Setup, tool_python: ToolPython) -> list[str]:
     """``name==version`` for every pinned tool the interpreter cannot import
     at its pinned version."""
     command = [tool_python.executable, "-c", VERSION_PROBE, *PYTHON_PINS]
-    probe = setup.run(command, setup.root, PROBE_TIMEOUT, tool_python.env)
+    probe = setup.run(command, NEUTRAL_FOLDER, PROBE_TIMEOUT, tool_python.env)
     try:
         found = json.loads(probe.output.strip().splitlines()[-1])
     except (ValueError, IndexError):
@@ -211,7 +249,8 @@ def _c8(setup: _Setup) -> str | None:
     if not setup.auto_install or npm is None:
         setup.notes.append(f"c8 {C8_VERSION} is not in the tool cache.")
         return None
-    prefix.mkdir(parents=True, exist_ok=True)
+    if not _created(setup, prefix):
+        return None
     command = [npm, "install", "--prefix", str(prefix), "--no-audit", "--no-fund"]
     install = setup.run(
         [*command, f"c8@{C8_VERSION}"], setup.root, INSTALL_TIMEOUT, None
@@ -275,7 +314,8 @@ def _jacoco_jar(setup: _Setup, directory: Path, kind: str) -> str | None:
     if _sha256(payload) != digest:
         setup.notes.append(f"The downloaded JaCoCo {kind} jar failed its checksum.")
         return None
-    directory.mkdir(parents=True, exist_ok=True)
+    if not _created(setup, directory):
+        return None
     temporary = path.with_name(f".{path.name}.download")
     temporary.write_bytes(payload)
     os.replace(temporary, path)

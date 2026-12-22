@@ -124,6 +124,64 @@ class PackageScriptTests(TempRootTest):
                     specs = inference.infer_project_checks(root, which=no_tools)
                     self.assertEqual(commands(specs), [(manager, "run", "lint")])
 
+    def package_checks(self, **scripts: str) -> list[str]:
+        named = {name.replace("__", ":"): text for name, text in scripts.items()}
+        write_package(self.root, scripts=named)
+        specs = inference.package_script_checks(self.root)
+        return [spec.command[-1] for spec in specs]
+
+    def test_other_spellings_of_type_and_format_checks_run(self):
+        write_package(
+            self.root,
+            scripts={
+                "check:types": "tsc --noEmit",
+                "types:check": "tsc --noEmit",
+                "format-check": "prettier --check .",
+                "check:format": "prettier --check .",
+            },
+        )
+        found = commands(inference.package_script_checks(self.root))
+        self.assertEqual(
+            [command[-1] for command in found],
+            ["check:types", "types:check", "format-check", "check:format"],
+        )
+
+    def test_parts_of_a_check_run_when_no_script_runs_them_all(self):
+        parts = {
+            "lint__js": "eslint .",
+            "lint__css": "stylelint .",
+            "typecheck__app": "tsc -p app",
+        }
+        self.assertEqual(
+            self.package_checks(**parts), ["lint:js", "lint:css", "typecheck:app"]
+        )
+        whole = {"lint": "npm run lint:js", "typecheck": "npm run typecheck:app"}
+        self.assertEqual(self.package_checks(**whole, **parts), ["lint", "typecheck"])
+
+    def test_scripts_that_fix_or_watch_are_not_parts_of_a_check(self):
+        self.assertEqual(
+            self.package_checks(
+                lint__fix="eslint --fix .",
+                lint__staged="lint-staged",
+                lint__report="eslint . -o report.json",
+                typecheck__watch="tsc --watch",
+                typecheck__dev="tsc -w",
+                test__js="jest",
+            ),
+            [],
+        )
+
+    def test_a_script_that_only_prints_is_not_a_check(self):
+        for text in ("echo no lint", "true", "exit 0", "", ":", "echo a && exit"):
+            with self.subTest(text=text):
+                self.assertEqual(self.package_checks(lint=text), [])
+        for text in ("echo Linting && eslint .", "echo TODO && exit 1", "false"):
+            with self.subTest(text=text):
+                self.assertEqual(self.package_checks(lint=text), ["lint"])
+        self.assertEqual(
+            self.package_checks(prelint="eslint .", lint="echo done"), ["lint"]
+        )
+
     def test_unreadable_or_odd_package_json_declares_nothing(self):
         for text in ("{not json", "[1, 2]", json.dumps({"scripts": ["lint"]})):
             with self.subTest(text=text):
@@ -355,6 +413,20 @@ class ToolchainTests(TempRootTest):
         )
         self.assertEqual(inference.swift_checks(self.root, no_tools), [])
 
+    def test_makefile_targets_that_share_a_line_or_have_a_space(self):
+        cases = {
+            "lint check: deps\n\truff check .\n": ["lint", "check"],
+            "lint :\n\truff check .\n": ["lint"],
+            "all typecheck:: x\n\tmypy .\n": ["typecheck"],
+            "lint := a\ncheck = b\ntypecheck ::= c\n": [],
+            ".PHONY: lint check\nprelint: x\n# lint: a\n\tlint: b\n": [],
+        }
+        for text, targets in cases.items():
+            with self.subTest(text=text):
+                write(self.root, "Makefile", text)
+                specs = inference.make_checks(self.root, no_tools)
+                self.assertEqual([spec.command[-1] for spec in specs], targets)
+
     def test_makefile_check_targets(self):
         write(
             self.root,
@@ -496,6 +568,26 @@ class WritingCommandTests(unittest.TestCase):
                 "cargo fmt": "cargo fmt",
                 "go fmt ./...": "go fmt",
             },
+        )
+
+    def test_flags_that_make_a_failing_check_exit_0(self):
+        assert_problems(
+            self,
+            {
+                "ruff check --exit-zero .": "--exit-zero hides failures",
+                "pylint --exit-zero src": "--exit-zero hides failures",
+                "golangci-lint run --issues-exit-code=0": "--issues-exit-code",
+                "golangci-lint run --issues-exit-code 0 ./...": "--issues-exit-code",
+            },
+        )
+        assert_safe(
+            self,
+            (
+                "golangci-lint run --issues-exit-code=2",
+                "golangci-lint run --issues-exit-code 2",
+                "ruff check --exit-non-zero-on-fix .",
+                "echo use --exit-zero",
+            ),
         )
 
     def test_writing_flags_with_values_or_suffixes(self):

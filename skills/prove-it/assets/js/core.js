@@ -7,7 +7,7 @@ export const state = {
   token: document.querySelector('meta[name="proof-token"]').content,
   spec: null, proofs: [], runs: [], shots: [], verdict: null, git: {},
   review: { comments: [], viewed: {} },
-  files: [],
+  files: [], code: "",
   selectedNode: null,
   currentFile: null,
   focus: null,
@@ -136,14 +136,17 @@ export function parsedJson(text) {
   try { return { ok: true, value: JSON.parse(text) }; } catch (error) { return { ok: false, error }; }
 }
 
+// The [values] of one case stay as they are: "[-1]" must not become "[ 1]".
 export function human(name) {
-  const words = String(name).replace(/^test_?/i, "").replace(/[_-]+/g, " ").replace(/([a-z])([A-Z])/g, "$1 $2").trim();
-  return words ? words[0].toUpperCase() + words.slice(1) : String(name);
+  const [, first, values] = String(name).match(/^([^[]*)(.*)$/s);
+  const words = first.replace(/^test_?/i, "").replace(/[_-]+/g, " ").replace(/([a-z])([A-Z])/g, "$1 $2").trim();
+  return words ? words[0].toUpperCase() + words.slice(1) + values : String(name);
 }
 
 export function short(text, size) { return text.length > size ? text.slice(0, size - 1) + "…" : text; }
 
 // ---- The review model: tests, cases, failures and the status of each box ----
+// "stale" is a pass from before the last change of the code: it proves nothing now.
 
 export function latestRun(name) {
   for (let i = state.runs.length - 1; i >= 0; i -= 1) if (state.runs[i].test === name) return state.runs[i];
@@ -160,14 +163,23 @@ function runCounts(run) {
   return { totals: null, passed: ok ? 1 : 0, failed: ok || !run ? 0 : 1 };
 }
 
+function aged(outcome, old) { return old && outcome === "passed" ? "stale" : outcome; }
+
 export function groups() {
   return (state.spec ? state.spec.tests : []).map((test, index) => {
     const name = testName(test);
     const run = latestRun(name);
+    const old = Boolean(run) && run.code !== state.code;
     const { totals, passed, failed } = runCounts(run);
-    const cases = run && run.cases ? run.cases : [];
-    return { index, name, run, cases, totals, outcome: run ? run.outcome : "idle", passed, failed, total: passed + failed };
+    const cases = (run && run.cases ? run.cases : []).map((item) => ({ ...item, outcome: aged(item.outcome, old) }));
+    return { index, name, run, old, cases, totals, outcome: run ? aged(run.outcome, old) : "idle", passed: old ? 0 : passed, stale: old ? passed : 0, failed, total: passed + failed };
   });
+}
+
+// The outcome of a whole test: a timeout is a failure too.
+export function groupOutcome(group) {
+  if (!group || !group.run) return "idle";
+  return ["passed", "stale"].includes(group.outcome) ? group.outcome : "failed";
 }
 
 export function failures() {
@@ -175,7 +187,7 @@ export function failures() {
   groups().forEach((group) => {
     const failing = group.cases.filter((item) => item.outcome === "failed");
     failing.forEach((item) => found.push({ key: group.name + "::" + item.id, group: group.name, groupIndex: group.index, case: item, name: human(item.name), message: item.message, where: item.where || [] }));
-    if (!failing.length && group.run && group.outcome !== "passed") {
+    if (!failing.length && groupOutcome(group) === "failed") {
       const lines = (group.run.output || "").trim().split("\n");
       const where = Object.entries(group.run.failing || {}).flatMap(([path, nums]) => nums.map((n) => [path, n]));
       found.push({ key: group.name + "::*", group: group.name, groupIndex: group.index, case: null, name: group.name, message: group.outcome === "timeout" ? "No result before the time limit" : lines[lines.length - 1] || "Failed", where });
@@ -186,7 +198,19 @@ export function failures() {
 
 export function totals() {
   const all = groups();
-  return { passed: all.reduce((sum, g) => sum + g.passed, 0), failed: all.reduce((sum, g) => sum + g.failed, 0), notRun: all.filter((g) => !g.run).length };
+  const sum = (key) => all.reduce((total, group) => total + group[key], 0);
+  return { passed: sum("passed"), stale: sum("stale"), failed: sum("failed"), notRun: all.filter((g) => !g.run).length };
+}
+
+export function plural(count, word) { return count + " " + word + (count === 1 ? "" : "s"); }
+
+// Why passing checks are not enough yet: old results and tests that never ran.
+export function gaps() {
+  const { stale, notRun } = totals();
+  return [
+    stale ? plural(stale, "check") + (stale === 1 ? " is" : " are") + " older than the code" : "",
+    notRun ? plural(notRun, "test") + " not run" : "",
+  ].filter(Boolean);
 }
 
 export function nodes() { return state.spec && state.spec.diagram ? state.spec.diagram.nodes : []; }
@@ -195,7 +219,13 @@ export function nodeById(id) { return nodes().find((node) => node.id === id) || 
 const KIND_BY_LAYER = { ui: "screen", screen: "screen", page: "screen", web: "screen", api: "api", route: "api", db: "database", database: "database", data: "database", storage: "database", queue: "queue", service: "service", external: "external" };
 export function kindOf(node) { return node.kind || KIND_BY_LAYER[(node.layer || "").toLowerCase()] || "function"; }
 
-export function caseMatches(item, wanted) { return item.name === wanted || item.suite === wanted || item.id === wanted || item.id.endsWith("." + wanted); }
+// The name of a test without the [values] of one of its cases.
+export function bareName(name) { return String(name).replace(/\[.*\]$/s, ""); }
+
+export function caseMatches(item, wanted) {
+  const names = [item.name, item.id, bareName(item.name), bareName(item.id)];
+  return item.suite === wanted || names.includes(wanted) || names.some((name) => name.endsWith("." + wanted));
+}
 
 export function groupNamed(name) { return groups().find((g) => g.name === name) || null; }
 
@@ -203,8 +233,8 @@ function casesNamed(group, wanted) { return group.cases.filter((item) => caseMat
 
 // One outcome for the cases a link names: a test class can name many.
 function casesOutcome(cases) {
-  if (cases.some((item) => item.outcome === "failed")) return "failed";
-  return cases.some((item) => item.outcome === "passed") ? "passed" : cases.length ? cases[0].outcome : "idle";
+  const seen = cases.map((item) => item.outcome);
+  return ["failed", "passed", "stale"].find((outcome) => seen.includes(outcome)) || seen[0] || "idle";
 }
 
 export function linkedOutcomes(node) {
@@ -212,7 +242,7 @@ export function linkedOutcomes(node) {
     const [name, wanted] = entry.split("::");
     const group = groupNamed(name);
     if (!group || !group.run) return { entry, outcome: "idle", count: 0 };
-    if (!wanted) return { entry, outcome: group.outcome === "passed" ? "passed" : "failed", count: group.total };
+    if (!wanted) return { entry, outcome: groupOutcome(group), count: group.total };
     const found = casesNamed(group, wanted);
     return { entry, outcome: casesOutcome(found), count: found.length };
   });
@@ -230,11 +260,17 @@ export function nodeStatus(node) {
   const failing = nodeFailures(node);
   const hit = state.hits[node.id];
   const changed = state.files.filter((file) => (node.files || []).includes(file.path));
-  let status = "idle";
-  if (failing.length || hit === "bad" || linked.some((item) => item.outcome === "failed")) status = "failed";
-  else if ((linked.length && linked.every((item) => item.outcome === "passed")) || hit === "ok") status = "passed";
+  const failed = failing.length || hit === "bad" || linked.some((item) => item.outcome === "failed");
   const tests = linked.reduce((sum, item) => sum + item.count, 0);
-  return { status, failing, changed, tests, hit };
+  return { status: failed ? "failed" : quietStatus(linked, hit), failing, changed, tests, hit };
+}
+
+// The status of a part with no failure. An old pass wins over a step in the trace.
+function quietStatus(linked, hit) {
+  const only = (...outcomes) => linked.length > 0 && linked.every((item) => outcomes.includes(item.outcome));
+  if (only("passed")) return "passed";
+  if (only("passed", "stale")) return "stale";
+  return hit === "ok" ? "passed" : "idle";
 }
 
 export function fileByPath(path) { return state.files.find((file) => file.path === path) || null; }
@@ -267,12 +303,31 @@ export function scenarios() {
 export function scenarioOutcome(scenario) {
   const check = scenario.check || {};
   const group = groupNamed(check.test);
-  if (!group || !group.run) return "idle";
-  const whole = group.outcome === "passed" ? "passed" : "failed";
-  if (!check.case) return whole;
-  const found = casesNamed(group, check.case);
-  if (found.length) return casesOutcome(found);
-  return whole === "passed" ? "passed" : "idle";
+  const whole = groupOutcome(group);
+  if (!check.case || whole === "idle") return whole;
+  if (group.cases.length) return casesOutcome(casesNamed(group, check.case));
+  return whole === "failed" ? "idle" : whole;
+}
+
+// How an answer or a finished command ended: its number, and "good", "refused" or "broken".
+function ending(result) {
+  if (result.kind === "command") {
+    const { exit, outcome } = result.run;
+    if (outcome === "passed") return { number: 0, end: "good" };
+    return { number: exit, end: typeof exit === "number" ? "refused" : "broken" };
+  }
+  const status = result.answer.status;
+  if (!status || status >= 500) return { number: status, end: "broken" };
+  return { number: status, end: status < 400 ? "good" : "refused" };
+}
+
+// What trying a scenario showed. linked is the outcome of the test that checks it.
+// Only the scenario's own status can turn a refusal into a pass.
+export function resultOutcome(scenario, result, linked) {
+  const { number, end } = ending(result);
+  if (scenario.status !== undefined) return number === scenario.status && linked !== "failed" ? "passed" : "failed";
+  if (end === "good") return result.kind === "command" ? "passed" : linked;
+  return end === "refused" && scenario.expected && linked !== "failed" ? "idle" : "failed";
 }
 
 // A saved call or an OpenAPI operation, as the request editor holds it.
@@ -293,7 +348,7 @@ export function scenarioFor(failure) {
 }
 
 export function statusIcon(status, size = 14) {
-  const name = { passed: "check", failed: "x", timeout: "x" }[status] || "dot";
+  const name = { passed: "check", failed: "x", timeout: "x", stale: "rerun" }[status] || "dot";
   return el("span", { class: "status " + (status || "idle") }, icon(name, size));
 }
 

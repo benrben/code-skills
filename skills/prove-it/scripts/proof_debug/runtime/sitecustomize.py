@@ -70,8 +70,11 @@ def text(value: Any) -> str:
 
 
 def matches(test: str, focus: str) -> bool:
-    """A test id is Class.method; the focus may name it, its method or its class."""
-    return focus in (test, test.rpartition(".")[2], test.partition(".")[0])
+    """A test id is Class.method. The focus may name it, its method or its class,
+    or be the page's id: with the module before it, or the [...] of one case."""
+    focus = focus.partition("[")[0]
+    known = (test, test.rpartition(".")[2], test.partition(".")[0])
+    return focus in known or (bool(test) and focus.endswith("." + test))
 
 
 def test_file(filename: str) -> bool:

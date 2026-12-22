@@ -10,7 +10,9 @@ from __future__ import annotations
 
 import ast
 import dataclasses
+import io
 import re
+import tokenize
 import warnings
 from collections.abc import Iterable, Sequence
 
@@ -36,12 +38,14 @@ def silent_handlers(text: str, extension: str) -> list[SilentHandler]:
     elif suffix in RUBY_EXTENSIONS:
         handlers = ruby_silent_handlers(text)
     else:
-        handlers = brace_silent_handlers(text)
+        handlers = brace_silent_handlers(text, suffix)
     if suffix in GO_EXTENSIONS:
         handlers.extend(go_discarded_errors(text))
-    lines = text.split("\n")
+    if not handlers:
+        return []
+    comments = comments_by_line(text, suffix)
     undocumented = [
-        handler for handler in handlers if not is_documented(handler, lines)
+        handler for handler in handlers if not is_documented(handler, comments)
     ]
     return sorted(undocumented, key=lambda handler: handler.start_line)
 
@@ -51,8 +55,12 @@ def silent_handlers(text: str, extension: str) -> list[SilentHandler]:
 # without a documented reason.
 # A tool directive (``type: ignore[misc]``, ``pylint: disable=x``) is not a
 # reason, so it is removed before the words are counted.
-_COMMENT_TOKEN = re.compile(r"#|//|/\*|\*/")
+_COMMENT_STARTS = {"#": re.compile(r"#"), "/": re.compile(r"//|/\*|\*/")}
 _REASON_WORDS = re.compile(r"^\s*\w+\W+\w+\W+\w+")
+# Commented-out code, such as ``// console.log(e);``, explains nothing.
+_ONLY_A_CALL = re.compile(
+    r"\s*(?:(?:await|return|throw|raise|new)\s+)*[\w$.]*[\w$]\(.*\)\s*;?\s*"
+)
 _DIRECTIVE = re.compile(
     r"""^\s*(?:
         (?:type|pylint|pyright|mypy|ruff|isort|fmt|pragma|rubocop|nosec|noqa|nolint|lint)
@@ -67,35 +75,70 @@ _DIRECTIVE = re.compile(
 )
 
 
-def has_reason(line: str) -> bool:
-    """A comment on this line gives three or more words that are not a directive."""
-    for part in _COMMENT_TOKEN.split(line)[1:]:
-        if _REASON_WORDS.search(_DIRECTIVE.sub("", part, count=1)):
+def has_reason(comment: str) -> bool:
+    """Three or more words that are neither a directive nor a bare call."""
+    for part in _COMMENT_STARTS[comment[0]].split(comment)[1:]:
+        words = _DIRECTIVE.sub("", part, count=1)
+        if _REASON_WORDS.search(words) and not _ONLY_A_CALL.fullmatch(words):
             return True
     return False
 
 
-def is_documented(handler: SilentHandler, lines: Sequence[str]) -> bool:
-    first = max(handler.start_line, 1)
-    last = min(handler.end_line, len(lines))
-    return any(has_reason(lines[number - 1]) for number in range(first, last + 1))
+def comments_by_line(text: str, suffix: str) -> dict[int, list[str]]:
+    """Line number to the comments on it. A comment mark inside a string, as in
+    a URL, starts no comment."""
+    found: dict[int, list[str]] = {}
+    for number, comment in _comments(text, suffix):
+        mark = "#" if comment.startswith("#") else "//"
+        for offset, line in enumerate(comment.split("\n")):
+            marked = line if offset == 0 else mark + line
+            found.setdefault(number + offset, []).append(marked)
+    return found
+
+
+def _comments(text: str, suffix: str) -> Iterable[tuple[int, str]]:
+    if suffix in PYTHON_EXTENSIONS:
+        tokens = tokenize.generate_tokens(io.StringIO(text).readline)
+        for token in tokens:
+            if token.type == tokenize.COMMENT:
+                yield token.start[0], token.string
+        return
+    noise = _HASH_NOISE if suffix in RUBY_EXTENSIONS else brace_noise(suffix)
+    for match in noise.finditer(text):
+        if match.group().startswith(("#", "//", "/*")):
+            yield line_at(text, match.start()), match.group()
+
+
+def is_documented(handler: SilentHandler, comments: dict[int, list[str]]) -> bool:
+    return any(
+        has_reason(comment)
+        for number in range(handler.start_line, handler.end_line + 1)
+        for comment in comments.get(number, ())
+    )
 
 
 # --- Python ---------------------------------------------------------------
 
 
-def python_silent_handlers(text: str) -> list[SilentHandler]:
-    """``except`` blocks whose body does nothing, and ``with suppress(...)``
-    blocks. A file the parser cannot read yields nothing; other gates report
-    syntax errors."""
+def python_tree(text: str) -> ast.Module | None:
+    """The parsed module, or None when this interpreter cannot read it: a
+    syntax error, syntax newer than this Python, or a generated expression too
+    long for the parser."""
     try:
         with warnings.catch_warnings():
             # Invalid escape sequences warn on parse; they are not our concern.
             warnings.simplefilter("ignore")
-            tree = ast.parse(text)
+            return ast.parse(text)
     except (SyntaxError, ValueError, RecursionError, MemoryError):
-        # Very long generated expressions exhaust the parser's recursion or
-        # memory limits; one such file must not abort the whole gate.
+        # The callers name the file and block the gate, or read it another way.
+        return None
+
+
+def python_silent_handlers(text: str) -> list[SilentHandler]:
+    """``except`` blocks whose body does nothing, and ``with suppress(...)``
+    blocks. A file the parser cannot read yields nothing; the gate then blocks."""
+    tree = python_tree(text)
+    if tree is None:
         return []
     handlers: list[SilentHandler] = []
     for node in ast.walk(tree):
@@ -180,9 +223,15 @@ def _end_line(node: ast.ExceptHandler) -> int:
 _SLASH_COMMENTS = r"//[^\n]*|/\*.*?\*/"
 _HASH_COMMENTS = r"#[^\n]*"
 _QUOTED = r"\"(?:\\.|[^\"\\\n])*\"|'(?:\\.|[^'\\\n])*'"
+_RUST_QUOTED = r"\"(?:\\.|[^\"\\])*\"|'(?:\\[^\n']+|[^\\'\n])'"
 _TEMPLATE = r"`(?:\\.|[^`\\])*`"
 
 _BRACE_NOISE = re.compile("|".join((_SLASH_COMMENTS, _QUOTED, _TEMPLATE)), re.S)
+_NOISE_BY_EXTENSION = {
+    ".go": re.compile(rf"{_SLASH_COMMENTS}|{_QUOTED}|`[^`]*`", re.S),
+    ".rs": re.compile(rf"{_SLASH_COMMENTS}|{_RUST_QUOTED}", re.S),
+    ".php": re.compile(rf"{_SLASH_COMMENTS}|#(?!\[)[^\n]*|{_QUOTED}|{_TEMPLATE}", re.S),
+}
 _HASH_NOISE = re.compile("|".join((_HASH_COMMENTS, _QUOTED)))
 
 
@@ -190,6 +239,25 @@ def mask(text: str, noise: re.Pattern[str]) -> str:
     """Blank comments and string contents, keeping every newline and offset
     so positions in the masked text match the original."""
     return noise.sub(lambda match: re.sub(r"[^\n]", " ", match.group()), text)
+
+
+def _without_comments(text: str, noise: re.Pattern[str]) -> str:
+    """Like ``mask``, but strings stay readable."""
+
+    def blank(match: re.Match[str]) -> str:
+        found = match.group()
+        if not found.startswith(("//", "/*", "#")):
+            return found
+        return re.sub(r"[^\n]", " ", found)
+
+    return noise.sub(blank, text)
+
+
+def brace_noise(suffix: str) -> re.Pattern[str]:
+    """Comments and strings of a brace language. A Go raw string has no
+    escapes. In Rust a lone apostrophe starts a lifetime (``&'a str``),
+    and in PHP ``#`` also starts a comment."""
+    return _NOISE_BY_EXTENSION.get(suffix, _BRACE_NOISE)
 
 
 def line_at(text: str, offset: int) -> int:
@@ -208,7 +276,7 @@ _BRACE_HANDLER = re.compile(
     rf"(?:{_GO_ERROR}\s*!=\s*nil|nil\s*!=\s*{_GO_ERROR})\s*\{{)"
 )
 # A statement that drops the error: a bare return, or ``void error;``.
-_NOTHING = r"(?:return\s*(?:null|nil|undefined)?|void\s+[\w$]+)"
+_NOTHING = r"(?:return\s*(?:null|nil|undefined|\"\"|'')?|void\s+[\w$]+)"
 _NOTHING_BODY = re.compile(rf"\s*(?:{_NOTHING}\s*)?;?\s*")
 # The callback may be async and its parameter list may carry TypeScript types.
 _PROMISE_CATCH = re.compile(
@@ -220,12 +288,16 @@ _PROMISE_CATCH = re.compile(
 )
 
 
-def brace_silent_handlers(text: str) -> list[SilentHandler]:
+def brace_silent_handlers(text: str, suffix: str) -> list[SilentHandler]:
     """Empty ``catch``/``if err != nil`` blocks, blocks that only return
     nothing, and promise ``.catch`` callbacks that drop the error."""
-    masked = mask(text, _BRACE_NOISE)
-    handlers = list(_empty_blocks(text, masked))
+    masked = mask(text, brace_noise(suffix))
+    named = _go_named_errors(masked) if suffix in GO_EXTENSIONS else []
+    code = _without_comments(text, brace_noise(suffix))
+    handlers = list(_empty_blocks(code, masked, named))
     for match in _PROMISE_CATCH.finditer(masked):
+        if not _PROMISE_CATCH.match(code, match.start()):
+            continue  # the callback returns a string, which is masked
         handlers.append(
             SilentHandler(
                 ".catch()", line_at(text, match.start()), line_at(text, match.end())
@@ -234,12 +306,42 @@ def brace_silent_handlers(text: str) -> list[SilentHandler]:
     return handlers
 
 
-def _empty_blocks(text: str, masked: str) -> Iterable[SilentHandler]:
+_GO_FUNCTION = re.compile(r"\bfunc\b(?:[^{}]|\{\})*\{")
+_GO_NAMED_ERROR = re.compile(r"(\w+)\s+error\s*\)\s*\{$")
+# (start, end, the name of the function's error result or "")
+GoFunction = tuple[int, int, str]
+
+
+def _go_named_errors(masked: str) -> list[GoFunction]:
+    functions: list[GoFunction] = []
+    for match in _GO_FUNCTION.finditer(masked):
+        named = _GO_NAMED_ERROR.search(match.group())
+        end = matching_brace(masked, match.end() - 1)
+        functions.append((match.start(), end, named.group(1) if named else ""))
+    return functions
+
+
+def _passes_named_error_on(
+    match: re.Match[str], body: str, functions: Sequence[GoFunction]
+) -> bool:
+    """A bare Go ``return`` hands back the named error result that was tested."""
+    enclosing = [name for start, end, name in functions if start < match.start() < end]
+    if not enclosing or not enclosing[-1] or body.strip(" \t\n;") != "return":
+        return False
+    return re.search(rf"\b{enclosing[-1]}\b", match.group()) is not None
+
+
+def _empty_blocks(
+    text: str, masked: str, functions: Sequence[GoFunction]
+) -> Iterable[SilentHandler]:
     for match in _BRACE_HANDLER.finditer(masked):
         close = matching_brace(masked, match.end() - 1)
         if close < 0:
             continue
-        if not _NOTHING_BODY.fullmatch(masked[match.end() : close]):
+        body = text[match.end() : close]
+        if not _NOTHING_BODY.fullmatch(body):
+            continue
+        if _passes_named_error_on(match, body, functions):
             continue
         kind = "catch" if match.group("catch") else "error check"
         yield SilentHandler(kind, line_at(text, match.start()), line_at(text, close))

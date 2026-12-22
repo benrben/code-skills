@@ -282,6 +282,61 @@ class ConfigTests(TemporaryDirectoryTest):
                 "not available", quality_config.ensure_git_repository(other) or ""
             )
 
+    def test_misspelled_sections_are_noted(self) -> None:
+        known = {"gates": {}, "folder_size": {}, "metrics": {}, "setup": {}}
+        self.assertEqual(quality_config.unknown_sections(known), [])
+        notes = quality_config.unknown_sections({"tests": {}, "zzz": 1})
+        self.assertEqual(
+            notes,
+            [
+                "ignored unknown section 'tests'; did you mean 'test'?",
+                "ignored unknown section 'zzz'",
+            ],
+        )
+
+    def test_timeouts_must_be_seconds(self) -> None:
+        for value in ("900s", True, -1):
+            with self.subTest(value=value):
+                path = self.write_json("c.json", {"test": {"timeout_seconds": value}})
+                with self.assertRaisesRegex(ValueError, "test.timeout_seconds must be"):
+                    quality_config.load_config(path)
+        path = self.write_json("c.json", {"project_checks": {"timeout_seconds": None}})
+        quality_config.load_config(path)
+
+    def test_the_saved_test_command_works_on_another_machine(self) -> None:
+        cases = (
+            (str(self.root / ".venv/bin/python"), ".venv/bin/python"),
+            (str(self.root / "gradlew"), "./gradlew"),
+            ("/usr/bin/tool", "tool"),
+            ("/opt/other/tool", "/opt/other/tool"),
+            ("npm", "npm"),
+        )
+        with mock.patch.object(
+            quality_config.shutil, "which", return_value="/usr/bin/tool"
+        ):
+            for program, saved in cases:
+                with self.subTest(program=program):
+                    self.assertEqual(
+                        quality_config.portable_command(self.root, [program, "-m"]),
+                        [saved, "-m"],
+                    )
+            self.assertIsNone(quality_config.portable_command(self.root, None))
+
+    def test_saved_policy_is_checked(self) -> None:
+        self.assertEqual(quality_config.policy_notes(self.root), [])
+        self.write_json(
+            quality_config.CONFIG_NAME, {"tests": {}, "gates": {"smoke": True}}
+        )
+        self.assertEqual(len(quality_config.policy_notes(self.root)), 2)
+        self.write_json(quality_config.CONFIG_NAME, {"gates": {"testz": True}})
+        with self.assertRaisesRegex(ValueError, "testz"):
+            quality_config.policy_notes(self.root)
+        self.write_json(quality_config.CONFIG_NAME, {})
+        limits = {**quality_config.default_thresholds(), "file_loc": {"max_lines": -4}}
+        self.write_json(quality_config.THRESHOLDS_NAME, limits)
+        with self.assertRaisesRegex(ValueError, "max_lines"):
+            quality_config.policy_notes(self.root)
+
     def test_deep_merge(self) -> None:
         merged = quality_config.deep_merge(
             {"a": {"b": 1, "c": 2}, "d": 1}, {"a": {"b": 3}, "d": {"e": 1}}

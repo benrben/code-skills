@@ -835,6 +835,14 @@ class PygmentsDetectionTests(unittest.TestCase):
         self.assertEqual(reasons["notes.unknownext"], "no Pygments lexer")
         self.assertTrue(reasons["missing.py"].startswith("unreadable"))
 
+    def test_newer_spellings_are_read_as_their_language(self) -> None:
+        names = ("a.mts", "a.cts", "a.hh", "a.hxx")
+        paths = [write(self.root, name, "int total = 1;\n") for name in names]
+        result = gate_duplication_tokens.tokenize_sources(
+            ToolPython(), self.root, paths
+        )
+        self.assertEqual((sorted(result.tokens), result.skipped), (sorted(names), []))
+
     def test_no_files_needs_no_helper(self) -> None:
         broken = ToolPython(executable=str(self.root / "missing-python"))
         result = gate_duplication_tokens.tokenize_sources(broken, self.root, [])
