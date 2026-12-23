@@ -22,6 +22,7 @@ from collections.abc import Callable, Iterable, Mapping
 from pathlib import Path
 from urllib.parse import quote
 
+from quality_commands import GIT_PLACE_VARIABLES, environment_without
 from quality_tools import download_bytes
 
 GITHUB_REPOSITORY = "benrben/code-skills"
@@ -119,6 +120,7 @@ def _git(
 ) -> subprocess.CompletedProcess[str]:
     return run(
         ["git", "-C", str(directory), *arguments],
+        env=environment_without(GIT_PLACE_VARIABLES),
         stdout=subprocess.PIPE,
         stderr=subprocess.PIPE,
         text=True,

@@ -2,6 +2,7 @@ import contextlib
 import importlib.util
 import io
 import json
+import os
 import subprocess
 import sys
 import tempfile
@@ -17,6 +18,10 @@ if str(SCRIPTS) not in sys.path:
     sys.path.insert(0, str(SCRIPTS))
 
 import quality_self_update as update  # noqa: E402
+from quality_commands import (  # noqa: E402
+    GIT_PLACE_VARIABLES,
+    environment_without,
+)
 
 import repo_quality_gate  # noqa: E402
 
@@ -318,6 +323,83 @@ class CheckoutAndInstallerTests(unittest.TestCase):
 
         self.assertEqual(self.update(run)[0], 5)
         self.assertEqual(calls[-1][2:], ["--update-current", "--ref", "main"])
+
+
+def git(folder: Path, *arguments: str) -> str:
+    identity = ["-c", "user.name=Test", "-c", "user.email=test@example.invalid"]
+    done = subprocess.run(
+        ["git", *identity, "-C", str(folder), *arguments],
+        env=environment_without(GIT_PLACE_VARIABLES),
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    return done.stdout
+
+
+class HookTests(unittest.TestCase):
+    """A Git hook names the user's repository in the environment. An update that
+    starts there must still work on the code-skills clone, with real Git."""
+
+    def setUp(self) -> None:
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        top = Path(directory.name).resolve()
+        self.upstream = self.repository(top / "upstream", "gate.py", "old")
+        self.clone = top / "clone"
+        git(top, "clone", "-q", str(self.upstream), str(self.clone))
+        self.first = git(self.clone, "rev-parse", "HEAD").strip()
+        (self.upstream / "gate.py").write_text("new")
+        git(self.upstream, "commit", "-qam", "new")
+        self.user = self.repository(top / "user", "app.py", "app")
+        (self.user / "app.py").write_text("changed")
+        git(self.user, "add", "app.py")
+        self.index = self.user / ".git" / "index"
+        self.before = self.index.read_bytes()
+
+    def repository(self, folder: Path, name: str, text: str) -> Path:
+        folder.mkdir()
+        git(folder, "init", "-q", "-b", "main")
+        (folder / name).write_text(text)
+        git(folder, "add", name)
+        git(folder, "commit", "-qm", "first")
+        return folder
+
+    def hooks(self) -> list[dict[str, str]]:
+        """What Git sets in a plain commit, and in a commit from a worktree."""
+        index = {"GIT_INDEX_FILE": str(self.index)}
+        return [index, {**index, "GIT_DIR": str(self.user / ".git")}]
+
+    def test_the_update_pulls_the_clone_and_leaves_the_commit_alone(self) -> None:
+        for hook in self.hooks():
+            with self.subTest(hook=sorted(hook)):
+                git(self.clone, "reset", "-q", "--hard", self.first)
+                out, err = io.StringIO(), io.StringIO()
+                with (
+                    mock.patch.dict(os.environ, hook),
+                    contextlib.redirect_stdout(out),
+                    contextlib.redirect_stderr(err),
+                ):
+                    code = update.update_checkout(self.clone, "main", subprocess.run)
+                self.assertEqual((code, err.getvalue()), (0, ""))
+                self.assertEqual((self.clone / "gate.py").read_text(), "new")
+                self.assertEqual(self.index.read_bytes(), self.before)
+                self.assertEqual((self.user / "app.py").read_text(), "changed")
+
+    def test_the_clone_is_still_recognized(self) -> None:
+        git(
+            self.clone,
+            "remote",
+            "set-url",
+            "origin",
+            f"https://github.com/{update.GITHUB_REPOSITORY}.git",
+        )
+        runner = self.clone / update.SCRIPTS_PATH / "repo_quality_gate.py"
+        runner.parent.mkdir(parents=True)
+        for hook in self.hooks():
+            with self.subTest(hook=sorted(hook)), mock.patch.dict(os.environ, hook):
+                found = update.shared_checkout_root(runner, subprocess.run)
+                self.assertEqual(found, self.clone)
 
 
 class EntryPointTests(unittest.TestCase):
