@@ -2,7 +2,7 @@
 
 Status: Active
 Applies to: skills/code-discipline/scripts/install.py, skills/code-discipline/scripts/install_local.py, .claude-plugin/plugin.json, .codex-plugin/plugin.json
-Source: README.md, project-setup-chat.md, commits cfa2037, edb3c97, 3a5cfde, 864a4ac, 2861058
+Source: README.md, project-setup-chat.md, commits cfa2037, edb3c97, 3a5cfde, 864a4ac, 2861058, 066366b
 
 ## Personas
 
@@ -29,7 +29,10 @@ Source: README.md, "Update"; commit 3a5cfde.
 
 Each install is recorded in `~/.agents/code-discipline-installs.json`.
 `--update-all` refreshes every recorded copy that is still a code-discipline
-install, and skips the rest. Source: commit 3a5cfde.
+install, and skips the rest. One copy that fails does not stop the others;
+the command names it and fails at the end. When an install cannot be
+recorded, the skill still works, and a warning says that `--update-all` will
+skip it. Source: commits 3a5cfde, 066366b.
 
 ### Old installers can still update
 
@@ -53,7 +56,15 @@ cannot do HTTPS. Source: commit cfa2037; `download_with_curl` in install.py.
 
 ### An unmanaged path is never replaced
 
-The installer replaces only a copy it manages. Source: project-setup-chat.md.
+The installer replaces only a copy it manages. When the Claude Code path
+already leads to the installed files through a link, it stays as it is.
+Source: project-setup-chat.md; commit 066366b.
+
+### Run results stay out of commits
+
+`--init` adds `.quality/.gitignore` when there is none. It also checks saved
+settings and exits 2 on a value that would stop a run.
+Source: quality-loop.md; commit 066366b.
 
 ### The installer copies code-discipline only
 

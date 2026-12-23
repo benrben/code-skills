@@ -2,7 +2,7 @@
 
 Status: Active
 Applies to: skills/architecture-simplifier/
-Source: skills/architecture-simplifier/SKILL.md, commits d3c70b6, 1a1ded5, cd672f3, 37a9655, 65d10d2; the user, 2026-12-19, after the FactoryAnything audit
+Source: skills/architecture-simplifier/SKILL.md, commits d3c70b6, 1a1ded5, cd672f3, 37a9655, 65d10d2, 066366b; the user, 2026-12-19, after the FactoryAnything audit
 
 ## Personas
 
@@ -52,10 +52,29 @@ top-level files keeps one `root` module. Source: the user, 2026-12-19.
 
 ### Local imports start at a module
 
-A Python import, or a Go path under its `go.mod`, is local only when its
-first part is a module. `alembic.runtime` is not the local `runtime/`.
+An absolute Python import is local only when a scanned file answers it from
+an import root. That is a folder that Python can have on its path, and never a
+package. `alembic.runtime` is not the local `runtime/`. A name that
+Python itself ships means the standard library. The exception is a file right
+beside a script in an import root, because Python reads that file first.
+
+A Go path under its `go.mod` is local only when its first part is a module.
 Without a `go.mod`, and for unresolved script paths, the module name can
-sit anywhere in the path. Source: the user, 2026-12-19.
+sit anywhere in the path. Source: the user, 2026-12-19; commit 066366b.
+
+### A missing import makes the scan partial
+
+A local import that no scanned file answers is listed in
+`coverage.unresolved`. It counts only when the gap is certain. A folder
+without `__init__.py` can share its name with a library. A module can also
+exist on disk outside the scan. Neither is reported.
+Source: commit 066366b.
+
+### Installed and ignored code is not scanned
+
+The scan skips hidden folders, dependency and build folders, untracked files
+that Git ignores, and every folder that holds a `pyvenv.cfg`, whatever its
+name is. Source: commit 066366b.
 
 ### Imports inside functions
 
@@ -143,7 +162,25 @@ When git coupling is unknown, the summary gives the reason.
 `coverage.gitStatus` is `disabled`, `unavailable`, `too little` or
 `available`. `coverage.gitSourceCommits` counts the commits that touch the
 scanned source.
-Source: SKILL.md, "Audit workflow".
+
+A `--root` or `--src` that does not exist exits 2.
+Source: SKILL.md, "Audit workflow"; commit 066366b.
+
+### Review verdicts on cuts
+
+`--reject ID=REASON` keeps a cut in the report with its reason, and the user
+cannot select it. `--note ID=TEXT` shows a finding from the review. Neither
+changes the score or the ID. An ID that is not in the scan, or an empty text,
+exits 2.
+
+`--check-cut ID` exits 1 with the reason when a cut cannot go ahead:
+
+- `STALE`: the ID is gone, because the code or the scan options changed.
+- `INCOMPLETE`: files or imports are missing from the scan. The message names
+  up to five of them.
+
+An ID covers the whole scan, so the first applied cut makes the others stale.
+Source: SKILL.md, "Audit workflow"; commit 066366b.
 
 ### Suggested folder groups
 

@@ -87,6 +87,13 @@ line names a path that is missing, is a folder or has no record, and a root
 without a brain.
 It takes several paths in one call and ignores example pointers in prose files.
 Only header fields define scope and provenance. Reject duplicate scopes.
+
+In a scope, `*` is the only wildcard, so the brackets in `app/[id]/` are plain
+text. A folder covers its files with or without the last slash. A leading `./`
+is ignored, and `.` covers the whole repository. A `--root` that is not a
+folder exits 2.
+Source: commit 066366b.
+
 Match both directions of every decision replacement. Resolve outstanding
 warnings before issuing a joint release receipt. Index links inside fenced
 examples do not count. Reject ambiguous digests and competing successors.

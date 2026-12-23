@@ -2,7 +2,7 @@
 
 Status: Active
 Applies to: skills/code-discipline/, docs/release-check.md
-Source: README.md, skills/code-discipline/SKILL.md, skills/code-discipline/references/quality-loop.md
+Source: README.md, skills/code-discipline/SKILL.md, skills/code-discipline/references/quality-loop.md, commit 066366b
 
 ## Personas
 
@@ -41,16 +41,21 @@ authorize a handoff. Source: README.md, quality-loop.md.
 
 ### A run that measured nothing never certifies
 
-A full run certifies only when at least one gate ran. When every gate is
-OFF, SKIPPED or DEFERRED, the run fails, even though no gate failed.
-Source: quality-loop.md, "Entrypoint and configuration"; `passed` in
-quality_model.py.
+A full run certifies only when at least one gate measured a real PASS. When
+every gate is OFF, SKIPPED, DEFERRED or N/A, the run fails, even though no
+gate failed.
+
+A scope without a changed or deleted file gives
+`QUALITY_LOOP=NOTHING_CHANGED` and exit 1, even when the tests are green. The
+files that the loop itself writes are not a change.
+Source: quality-loop.md, "Scope"; `passed` in quality_model.py.
 
 ### The change is judged, not the repository
 
 With `--local-changes` or `--commit`, only added or touched lines and
 functions count. A folder counts when the change adds files to it.
-Whole-repository scope judges everything.
+Whole-repository scope judges everything. `--root` may name a package inside
+a larger repository. Then only changes inside that package count.
 Decisions: [0003](../decisions/0003-ten-generic-gates.md),
 [0010](../decisions/0010-folder-size-gate.md).
 
@@ -83,6 +88,15 @@ Decisions: [0005](../decisions/0005-crap-limit-10.md),
 
 Every script runs on Python 3.9.
 Decision: [0009](../decisions/0009-python-3-9.md).
+
+### Tracked source is judged in any folder
+
+A tracked source file in a folder named `build`, `dist`, `out` or similar is
+judged like other source. At the root, or beside a manifest, two things still
+count as build output: JavaScript and TypeScript files, and everything in
+`obj` or `target`. Standard test patterns that name a capital, such as
+`*Test.java`, match case, so `Latest.java` is production code.
+Source: quality-loop.md, "Scope"; source_files.py.
 
 ## Default limits
 
@@ -126,7 +140,7 @@ Every run prints each gate, a `To fix` list, the next command,
 `.quality/quality-gate-report.html` and `.quality/quality-gate-state.json`.
 
 - Exit 0: `QUALITY_LOOP=PASS`, or `SELECTED_PASS` for a partial run.
-- Exit 1: items to fix, or `READY_FOR_FULL` in fast mode.
+- Exit 1: items to fix, `NOTHING_CHANGED`, or `READY_FOR_FULL` in fast mode.
 - Exit 2: the configuration, an adapter, or the runner failed.
 
 Source: quality-loop.md, "Results and the repair loop".
@@ -149,6 +163,20 @@ compare independent facts with fresh results from all four skills and block
 on missing evidence or input drift.
 
 For Strict joint releases, require a fresh independent review against the frozen contract. Missing proof and unresolved premises block the claim. An ordinary contract keeps its existing checks.
+
+### The replay copy
+
+The copy holds every tracked file and every untracked file that Git does not
+ignore. For a package, that is the whole repository. It links the entries of
+ignored `node_modules`, `vendor`, `.venv` and `venv` folders, without their
+tool caches. Other ignored files, such as `.env`, are missing. A link that
+leads back into the checkout stops the replay. CMake and Meson projects are
+built again.
+
+The summary line gives the replay's duration. A failed or unmeasured replay
+blocks certification. A replay that cannot start blocks only the Tests gate,
+so the other results stay in the report.
+Source: quality-loop.md, "Prior tests"; quality_replay.py.
 
 ### Project policy files
 

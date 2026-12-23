@@ -71,6 +71,9 @@
         "repo_quality_gate.py",
         "skills/code-discipline/scripts",
         "skills/agent-response/scripts",
+        "skills/project-brain/scripts",
+        "skills/prove-it/scripts",
+        "skills/architecture-simplifier/scripts",
         "tests"
       ],
       [
@@ -81,6 +84,9 @@
         "repo_quality_gate.py",
         "skills/code-discipline/scripts",
         "skills/agent-response/scripts",
+        "skills/project-brain/scripts",
+        "skills/prove-it/scripts",
+        "skills/architecture-simplifier/scripts",
         "tests"
       ],
       [
@@ -100,6 +106,24 @@
         "-m",
         "mypy",
         "skills/agent-response/scripts"
+      ],
+      [
+        ".venv/bin/python",
+        "-m",
+        "mypy",
+        "skills/project-brain/scripts"
+      ],
+      [
+        ".venv/bin/python",
+        "-m",
+        "mypy",
+        "skills/prove-it/scripts"
+      ],
+      [
+        ".venv/bin/python",
+        "-m",
+        "mypy",
+        "skills/architecture-simplifier/scripts"
       ]
     ],
     "timeout_seconds": 600
