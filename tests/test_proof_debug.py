@@ -479,7 +479,7 @@ class Recordings(Project):
             'import { test } from "node:test";\nimport assert from "node:assert/strict";\nimport { total } from "../cart.js";\n\n// Two and two.\ntest("adds two numbers", () => {\n  assert.equal(total(2, 2), 5);\n});\n',
         )
         data = self.spec(
-            tests=[{"name": "node", "command": ["node", "--test", "test/"]}]
+            tests=[{"name": "node", "command": ["node", "--test", "test/cart.test.js"]}]
         )
         found = recording.record(self.root, data, "tests", 0, "HEAD")["recording"]
         lines = [(step["path"], step["line"]) for step in found["steps"]]

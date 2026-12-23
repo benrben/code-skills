@@ -101,6 +101,12 @@ def wait(process: Process[bytes], timeout: int) -> Optional[int]:
         return None  # The caller reports this as a timeout and ends the group.
 
 
+def wait_until_gone(timeout: int = 5) -> None:
+    """Wait for the stopped commands, so none is left when this program ends."""
+    for process in list(STATE.running):
+        wait(process, timeout)
+
+
 def finish(process: Process[bytes], timeout: int) -> Optional[int]:
     """Wait for the command, then end all it left behind, whatever happens."""
     STATE.running.add(process)

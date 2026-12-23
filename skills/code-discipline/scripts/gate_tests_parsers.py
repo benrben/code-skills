@@ -155,8 +155,12 @@ def word_counts(
     return counts
 
 
+# A nextest run may show the ``test result:`` line of each test's own process.
+_NEXTEST_RUN = re.compile(
+    r"^ *Nextest run ID .*?^ *Summary \[[^\n]*", re.MULTILINE | re.DOTALL
+)
 _CARGO = re.compile(
-    r"test result:\s+\w+\.\s+(\d+) passed;\s+(\d+) failed;\s+(\d+) ignored;"
+    r"(?<! {4})test result:\s+\w+\.\s+(\d+) passed;\s+(\d+) failed;\s+(\d+) ignored;"
     r"(?:\s+\d+ measured;)?(?:\s+(\d+) filtered out;)?",
     re.IGNORECASE,
 )
@@ -173,8 +177,42 @@ def _cargo_fields(sums: list[int]) -> dict[str, int]:
     }
 
 
-# ``cargo test``: one ``test result`` line per test binary, summed.
-parse_cargo = column_parser("cargo", _CARGO, _cargo_fields)
+_cargo_results = column_parser("cargo", _CARGO, _cargo_fields)
+
+
+def parse_cargo(text: str) -> TestExecution | None:
+    """``cargo test``: one ``test result`` line per test binary, summed."""
+    return _cargo_results(_NEXTEST_RUN.sub("", text))
+
+
+_NEXTEST = re.compile(
+    r"^ *Summary \[[^\]\n]*\] +(?:(\d+)/)?(\d+) tests? run: (.+)$", re.MULTILINE
+)
+_NEXTEST_COUNT = re.compile(r"(\d+) (passed|failed|exec failed|timed out|skipped)\b")
+_NEXTEST_FLAKY = re.compile(r"(\d+) flaky\b")
+
+
+def parse_nextest(text: str) -> TestExecution | None:
+    """cargo-nextest: ``Summary [ 0.01s] 4 tests run: 3 passed (1 flaky), 1
+    failed, 2 skipped``. It calls ignored and filtered tests alike skipped and
+    starts neither. ``2/4 tests run`` stopped at a failure. A summary that does
+    not add up stays unmeasured."""
+    counts: Counter[str] = Counter()
+    for ran, total, outcomes in _NEXTEST.findall(text):
+        counts["run"] += int(ran or total)
+        counts["not run"] += int(total) - int(ran or total)
+        counts.update(word_counts(_NEXTEST_COUNT, outcomes))
+        counts.update(flaky=sum(map(int, _NEXTEST_FLAKY.findall(outcomes))))
+    failed = counts["failed"] + counts["exec failed"] + counts["timed out"]
+    if not counts or counts["passed"] + failed != counts["run"]:
+        return None
+    return measured_execution(
+        "nextest",
+        executed=counts["run"],
+        failed=failed,
+        retried=counts["flaky"],
+        deselected=counts["skipped"] + counts["not run"],
+    )
 
 
 _UNITTEST_RAN = re.compile(r"^Ran (\d+) tests? in ", re.MULTILINE)
@@ -285,6 +323,39 @@ def parse_jest(text: str) -> TestExecution | None:
         passed=counts.get("passed"),
         failed=counts["failed"],
         skipped=counts["skipped"] + counts["todo"],
+    )
+
+
+_PLAYWRIGHT_RUN = re.compile(
+    r"^Running (\d+) tests? using \d+ workers?(, shard \d+ of (?!1$)\d+)?", re.MULTILINE
+)
+_PLAYWRIGHT_COUNT = re.compile(
+    r"^  (\d+) (passed|flaky|failed|interrupted|skipped|did not run)(?: \(.+\))?$",
+    re.MULTILINE,
+)
+_PLAYWRIGHT_ERRORS = re.compile(
+    r"^  (\d+) (error)s? (?:was|were) not a part of any test", re.MULTILINE
+)
+
+
+def parse_playwright(text: str) -> TestExecution | None:
+    """Playwright Test: ``Running 6 tests using 2 workers``, then ``1 failed``,
+    ``3 skipped`` and ``2 passed (1.2s)`` on lines of their own, summed. Counts
+    that do not add up to the announced tests stay unmeasured."""
+    runs = _PLAYWRIGHT_RUN.findall(text)
+    counts = word_counts(_PLAYWRIGHT_COUNT, text)
+    announced = sum(int(total) for total, _ in runs)
+    if not runs or sum(counts.values()) != announced:
+        return None
+    errors = word_counts(_PLAYWRIGHT_ERRORS, text)["error"]
+    return measured_execution(
+        "playwright",
+        executed=announced,
+        passed=counts["passed"] + counts["flaky"],
+        failed=counts["failed"] + counts["interrupted"] + errors,
+        skipped=counts["skipped"] + counts["did not run"],
+        retried=counts["flaky"],
+        deselected=sum(1 for _, shard in runs if shard),
     )
 
 

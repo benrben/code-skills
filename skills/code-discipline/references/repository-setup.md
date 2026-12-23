@@ -311,12 +311,12 @@ The runner wraps the test command with the language's coverage tool:
 | Python | coverage.py with branch measurement | pinned coverage.py in the skill cache |
 | JavaScript/TypeScript | Jest or Vitest built-in coverage; other Node test commands use V8 coverage converted by c8 | the project's Jest or Vitest coverage package; pinned c8 in the skill cache |
 | Go | `go test -coverprofile` | Go toolchain |
-| Rust | `cargo llvm-cov` | cargo-llvm-cov in the skill cache |
+| Rust | `cargo llvm-cov`, also with nextest | cargo-llvm-cov in the skill cache |
 | Java/Kotlin (Maven, Gradle) | JaCoCo agent and report | pinned JaCoCo jars in the skill cache |
 | .NET | `XPlat Code Coverage` collector | the `coverlet.collector` package in the test projects |
 | Ruby | Ruby's built-in `Coverage` module | none |
 | Swift | `swift test --enable-code-coverage` | Swift toolchain |
-| PHP | PHPUnit Cobertura report | the pcov or Xdebug PHP extension |
+| PHP | PHPUnit or Pest Cobertura report | the pcov or Xdebug PHP extension |
 | C/C++ (CMake, Meson) | `--coverage` build read with gcov or `llvm-cov gcov` | CMake or Meson, a C/C++ compiler, and its gcov |
 
 PHP without pcov or Xdebug cannot produce a report. Coverage reports `BLOCKED`

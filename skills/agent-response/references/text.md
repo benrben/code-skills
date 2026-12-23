@@ -149,6 +149,27 @@ Read the draft once and answer four questions:
 3. Is any technical word left without an explanation?
 4. Did the shorter text lose a cause, a condition, a doubt, or a step?
 
+### Check it from the reader's side
+
+The style check counts words. It cannot tell whether a reader understands.
+For a message that someone will act on, write down the three to five questions
+that this reader will ask. These come up most:
+
+- Does it work now, for me?
+- What must I do, and by when?
+- What is not finished, not checked or not known?
+- What happens if I choose the other option, or do nothing?
+- Can I lose something, such as money or data?
+
+Find the sentence that answers each one. It must answer in the reader's own
+words, without help from another paragraph. "Shoppers still see the old
+search" beats "nothing is deployed yet". Add a missing answer. Then cut what
+answers no question.
+
+When many people will use a document, ask a fresh reader if you can. A
+sub-agent that gets only the text and the questions will do. A wrong or
+missing answer shows which sentence to rewrite.
+
 For a long reply or a document, run the style check. It counts long sentences,
 long paragraphs, and words from the word list:
 

@@ -179,7 +179,8 @@ and restore each `.claude/skills` link. Every skill change is also published as
 .agents/skills/code-discipline/scripts/quality --root . --init
 .agents/skills/code-discipline/scripts/quality --root . --local-changes --fast
 python3 .agents/skills/code-discipline/scripts/quality_items.py --root . --next
-.agents/skills/code-discipline/scripts/quality --root .   # ship report
+.agents/skills/code-discipline/scripts/quality --root . --local-changes   # ship report for a change
+.agents/skills/code-discipline/scripts/quality --root .   # ship report for a new project or an audit
 ```
 
 Targeted checks never certify: `--shortcuts`, `--secrets`, `--loc`, `--folders`,
@@ -349,8 +350,8 @@ python3 skills/architecture-simplifier/scripts/arch_analyze.py \
 ```
 
 Python analysis follows static imports between files, including files in
-the same folder. JavaScript and TypeScript follow common relative imports
-and root TypeScript path aliases. Go uses module-level patterns.
+the same folder. JavaScript and TypeScript follow relative imports, tsconfig
+path aliases and workspace package names. Go uses module-level patterns.
 
 A second script suggests how to split a crowded folder. It groups files that
 import each other, change in the same commits, or have the same users. It only

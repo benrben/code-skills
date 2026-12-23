@@ -12,8 +12,17 @@ proof. A problem found in the proof returns to the test step.
 
 ### break_it never breaks the real files by default
 It works on a copy unless `--in-place` is given, and in-place mode restores
-every file's exact bytes and its modification time. It also restores them
-after Ctrl-C or `kill`. Only `kill -9` leaves a broken file behind.
+every file's exact bytes and its modification time, however the run ends:
+
+- After Ctrl-C, `kill` or `kill -9`, the file comes back at once. A guard
+  process beside the run restores it when the run is killed.
+- After a power cut, the next run restores it. It prints `Restored <path>`,
+  or gives the path as `restored` in JSON.
+- A file that someone edited after the break is never overwritten. The run is
+  BLOCKED and names the saved original in `.proof/.break-it/`.
+
+Only one `--in-place` run can work in a project at a time.
+Source: testing.md; scripts/in_place/guard.py.
 
 ### The workspace runs only what the spec names
 It runs only the commands in proof.json, calls only api_base, listens on
@@ -39,8 +48,8 @@ cannot run, or the run was stopped.
 
 ### proof_server.py output
 `PROOF_SPEC=OK` or `PROOF_SPEC=INVALID` (exit 1); `PROOF_WORKSPACE=<url>`
-on start; `PROOFS=<n>` for `--list`. A stop signal ends a running test, prints
-`PROOF_WORKSPACE=STOPPED` and exits 0. When the server cannot start, it prints
+on start; `PROOFS=<n>` for `--list`. A stop signal ends a running test, waits
+up to 5 seconds until it is gone, prints `PROOF_WORKSPACE=STOPPED` and exits 0. When the server cannot start, it prints
 `PROOF_WORKSPACE=BLOCKED` with the reason and exits 2.
 
 ### Proof records

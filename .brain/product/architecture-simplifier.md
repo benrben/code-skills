@@ -62,6 +62,24 @@ A Go path under its `go.mod` is local only when its first part is a module.
 Without a `go.mod`, and for unresolved script paths, the module name can
 sit anywhere in the path. Source: the user, 2026-12-19; commit 066366b.
 
+### Script names follow the project's own settings
+
+A JavaScript or TypeScript import means what the project's settings say.
+Source: SKILL.md, "Honest limits"; scripts/script_projects/.
+
+- Config: each file uses the closest `tsconfig.json` or `jsconfig.json` that
+  covers it, also through `references`. `extends` works as in TypeScript: the
+  later value wins, `paths` is replaced whole, and each path starts at the
+  config that defines it.
+- Workspace packages: a package name leads to its source. A path to build
+  output, such as `dist/index.js`, leads to the source file of the same name.
+  The pnpm lockfile beats a guess from versions.
+- Gaps: a local name that leads nowhere is listed in `coverage.unresolved`. A
+  wrong edge is worse than a listed gap. Outside packages are not listed.
+
+Compare a change to these rules with the TypeScript compiler on real
+repositories, because small samples miss the wrong edges.
+
 ### A missing import makes the scan partial
 
 A local import that no scanned file answers is listed in
@@ -134,8 +152,7 @@ A detector flags a problem only when two signals agree. Source: commits
   types, and schema modules are exempt.
 - Flag arguments: 2 or more positional booleans, or 3 or more in total.
 - Exclude typing-only imports. Respect aliases, local overrides and negation.
-  Count runtime imports in template expressions. Report nested TypeScript
-  configuration as partial until verified.
+  Count runtime imports in template expressions.
 
 ## Contracts
 

@@ -23,6 +23,7 @@ from pathlib import Path
 from typing import Any
 
 import gate_tests_parsers as parsers
+import gate_tests_parsers_dotnet as dotnet_parsers
 import gate_tests_parsers_other as other_parsers
 import source_files
 from gate_tests_command import (
@@ -145,13 +146,15 @@ Parser = Callable[[str], "TestExecution | None"]
 PARSER_FAMILIES: tuple[tuple[Parser, ...], ...] = (
     (parse_go_json, parse_go_packages),
     (parsers.parse_cargo,),
+    (parsers.parse_nextest,),
     (parsers.parse_unittest,),
     (parsers.parse_vitest,),
     (parsers.parse_jest,),
+    (parsers.parse_playwright,),
     (parsers.parse_pytest,),
-    (other_parsers.parse_phpunit,),
+    (other_parsers.parse_php,),
     (other_parsers.parse_maven,),
-    (other_parsers.parse_dotnet,),
+    (dotnet_parsers.parse_dotnet,),
     (other_parsers.parse_swift,),
     (other_parsers.parse_rspec,),
     (other_parsers.parse_ruby_xunit,),

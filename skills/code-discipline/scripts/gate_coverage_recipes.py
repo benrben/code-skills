@@ -34,6 +34,7 @@ from gate_coverage_programs import (
 )
 from gate_coverage_python import is_python_command, program_name, python_interpreter
 from gate_coverage_readers import FORMATS
+from gate_tests_command import uses_testing_platform
 from gate_tests_native import MEASURED_SUFFIXES, native_build
 from gate_types import ToolPython
 
@@ -246,8 +247,9 @@ def _with_arguments(plan: _Plan, extra: Sequence[str]) -> Command:
 
 
 def _runner_flags(plan: _Plan, directory: Path) -> tuple[str, ...] | None:
-    """Flags that make bun, Jest, or Vitest write LCOV themselves, or None when
-    the command needs Node's V8 coverage plus c8 instead."""
+    """Flags that make bun, Jest, or Vitest write their own report, or None when
+    the command needs Node's V8 coverage plus c8 instead. Vitest's LCOV names
+    only the first line of a statement; its JSON report has the whole span."""
     if plan.program == "bun" and plan.command[1:2] == ("test",):
         return ("--coverage", "--coverage-reporter=lcov", f"--coverage-dir={directory}")
     package = _package_json(plan.root)
@@ -263,7 +265,7 @@ def _runner_flags(plan: _Plan, directory: Path) -> tuple[str, ...] | None:
     if framework == "vitest" and providers & _dependencies(package):
         return (
             "--coverage.enabled",
-            "--coverage.reporter=lcov",
+            "--coverage.reporter=json",
             f"--coverage.reportsDirectory={directory}",
         )
     return None
@@ -276,8 +278,13 @@ def _node_recipe(plan: _Plan) -> Recipe | str:
     flags = _runner_flags(plan, directory)
     if flags is None:
         return _c8_recipe(plan, directory, report, setup)
+    report_format = "lcov"
+    if "--coverage.reporter=json" in flags:
+        report, report_format = directory / "coverage-final.json", "istanbul-json"
     command = _with_arguments(plan, flags)
-    return Recipe(command, {}, report, "lcov", setup, measures=_RUNNER_EXTENSIONS)
+    return Recipe(
+        command, {}, report, report_format, setup, measures=_RUNNER_EXTENSIONS
+    )
 
 
 def _c8_recipe(
@@ -326,23 +333,25 @@ def _go_recipe(plan: _Plan) -> Recipe | str:
 def _rust_recipe(plan: _Plan) -> Recipe | str:
     if plan.tools.cargo_llvm_cov is None:
         return "cargo-llvm-cov is not installed in the tool cache"
-    if plan.command[1:2] != ("test",):
+    nextest = plan.command[1:3] == ("nextest", "run")
+    if plan.command[1:2] != ("test",) and not nextest:
         return "the Rust test command does not run `cargo test`"
     report = plan.out_dir / "lcov.info"
     command = (
         plan.tools.cargo_llvm_cov,
         "llvm-cov",
+        *(("nextest",) if nextest else ()),
         "--lcov",
         "--output-path",
         str(report),
-        *plan.command[2:],
+        *plan.command[3 if nextest else 2 :],
     )
     return Recipe(
         command,
         {},
         report,
         "lcov",
-        note="cargo llvm-cov replaces cargo test",
+        note="cargo llvm-cov replaces cargo",
         measures=frozenset({".rs"}),
     )
 
@@ -350,6 +359,11 @@ def _rust_recipe(plan: _Plan) -> Recipe | str:
 def _dotnet_recipe(plan: _Plan) -> Recipe | str:
     if plan.command[1:2] != ("test",):
         return "the .NET test command does not run `dotnet test`"
+    if uses_testing_platform(plan.root):
+        return (
+            "Microsoft.Testing.Platform has no XPlat Code Coverage collector; configure "
+            "coverage.command with --coverage --coverage-output-format cobertura"
+        )
     directory = plan.out_dir / "dotnet"
     flags = ("--collect:XPlat Code Coverage", "--results-directory", str(directory))
     return Recipe(
@@ -388,7 +402,7 @@ def _php_recipe(plan: _Plan) -> Recipe | str:
         env={"XDEBUG_MODE": "coverage"},
         report=report,
         format="cobertura",
-        note="PHPUnit's Cobertura report",
+        note="PHPUnit's Cobertura report, which Pest passes on",
         measures=frozenset({".php"}),
         prerequisite=(
             "the pcov or Xdebug PHP extension (PHPUnit writes no coverage "
@@ -490,6 +504,7 @@ _BY_PROGRAM: dict[str, _Builder] = {
     "dotnet": _dotnet_recipe,
     "swift": _swift_recipe,
     "phpunit": _php_recipe,
+    "pest": _php_recipe,
     "ctest": _native_recipe,
     "meson": _native_recipe,
     **{program: _node_recipe for program in _NODE_PROGRAMS},
@@ -502,7 +517,9 @@ def _builder_for(plan: _Plan) -> _Builder | None:
     program = plan.program
     if is_python_command(plan.command):
         return _python_recipe
-    if program == "php" and any(part.endswith("phpunit") for part in plan.command):
+    if program == "php" and any(
+        part.endswith(("phpunit", "bin/pest")) for part in plan.command
+    ):
         return _php_recipe
     return _BY_PROGRAM.get(program)
 

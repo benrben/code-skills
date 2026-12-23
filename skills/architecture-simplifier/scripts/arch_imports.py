@@ -5,16 +5,26 @@ from __future__ import annotations
 import ast
 import functools
 import glob
-import json
-import os
 import posixpath
-import re
 import sys
 import sysconfig
 import warnings
 from collections.abc import Iterator
-from dataclasses import dataclass, field
 from pathlib import Path
+
+from script_projects.files import SCRIPT_SUFFIXES, above, plain_json
+from script_projects.resolver import ScriptResolver
+from script_projects.syntax import without_noise
+
+__all__ = [
+    "SCRIPT_SUFFIXES",
+    "PythonImports",
+    "PythonNames",
+    "ScriptResolver",
+    "in_standard_library",
+    "plain_json",
+    "without_noise",
+]
 
 ROOT_MARKERS = "pyproject.toml setup.py setup.cfg requirements.txt manage.py".split()
 MODULE_SUFFIXES = (".py", ".pyi", ".pyx", ".so", ".pyd", ".*.so", ".*.pyd")
@@ -38,14 +48,6 @@ def in_standard_library(name: str) -> bool:
     )
 
 
-def _above(folder: str) -> Iterator[str]:
-    """A folder and every folder above it, as paths below the repository."""
-    while folder:
-        yield folder
-        folder = posixpath.dirname(folder)
-    yield ""
-
-
 class PythonNames:
     """Finds the scanned file that a Python import names.
 
@@ -59,7 +61,7 @@ class PythonNames:
         names = [p.relative_to(root).as_posix() for p in paths if p.suffix == ".py"]
         self.files = set(names)
         scanned = {p.parent.relative_to(root).as_posix().strip(".") for p in paths}
-        self.folders = {above for folder in scanned for above in _above(folder)}
+        self.folders = {parent for folder in scanned for parent in above(folder)}
         folders = {posixpath.dirname(name) for name in names}
         self.roots = {top for folder in folders for top in self._import_roots(folder)}
         self.unresolved: list[str] = []
@@ -69,7 +71,7 @@ class PythonNames:
 
     def _import_roots(self, folder: str) -> Iterator[str]:
         child = ""
-        for current in _above(folder):
+        for current in above(folder):
             if not current or (
                 not self._is_package(current) and self._is_import_root(current, child)
             ):
@@ -148,7 +150,7 @@ class PythonNames:
         """The import roots around a file, the closest first."""
         return [
             folder
-            for folder in _above(posixpath.dirname(source))
+            for folder in above(posixpath.dirname(source))
             if folder in self.roots
         ]
 
@@ -407,194 +409,3 @@ def _expects_missing_module(handler: ast.ExceptHandler) -> bool:
         return True
     names = caught.elts if isinstance(caught, ast.Tuple) else [caught]
     return any(isinstance(n, ast.Name) and n.id in IMPORT_ERRORS for n in names)
-
-
-SCRIPT_SUFFIXES = (".js", ".jsx", ".ts", ".tsx", ".mjs", ".cjs", ".mts", ".cts")
-# A quote that never closes on its line is text, such as the one in "Don't".
-_STRING = r"""\"(?:\\.|[^\"\\\n])*\"|'(?:\\.|[^'\\\n])*'"""
-_COMMENT = r"//[^\n]*|/\*.*?\*/"
-# A slash starts a pattern after an operator or ``return``, and divides elsewhere.
-_PATTERN = (
-    r"(?:(?<=[=(,:\[!&|?{};])|(?<=[=(,:\[!&|?{};]\s)|(?<=return\s))"
-    r"/(?![/*])(?:\\.|\[(?:\\.|[^\]\\\n])*\]|[^/\\\n\[])+/"
-)
-_NOISE = re.compile(
-    rf"(?P<drop>{_COMMENT}|{_PATTERN})|{_STRING}|`(?:\\.|[^`\\])*`", re.DOTALL
-)
-_SCRIPT_SYNTAX = re.compile(
-    rf"{_STRING}"
-    r"""|(?:(?<![\w$.])(?:import\b(?!\s*\.)|export\b)\s*"""
-    r"""(?:(?P<clause>(?:(?!\b(?:import|export)\b)[^;'"()=])*?)(?<![\w$.])from\s*|\(\s*)?"""
-    r"""|\brequire\s*\(\s*)['"](?P<path>[^'"\n]+)['"]""",
-    re.DOTALL,
-)
-_TYPE_NAMES = re.compile(r"\{\s*(?:type\s+[^,{}]+,?\s*)+\}\s*")
-
-# Skip literal segments but scan code inside template substitutions, including nested ones.
-_TEMPLATE_PART = re.compile(r"\\.|\$\{|`", re.DOTALL)
-_CODE_PART = re.compile(rf"{_COMMENT}|{_PATTERN}|{_STRING}|[`{{}}]", re.DOTALL)
-
-
-def without_noise(text: str) -> str:
-    """Script text without comments and patterns. Strings stay as they are."""
-    return _NOISE.sub(lambda found: " " if found["drop"] else found[0], text)
-
-
-def _only_types(clause: str) -> bool:
-    """``import type X`` and ``import { type X }`` leave nothing at run time."""
-    words = clause.split()
-    named = words[:1] == ["type"] and words[1:2] not in (["from"], [","])
-    return (named and len(words) > 1) or bool(_TYPE_NAMES.fullmatch(clause))
-
-
-def _ends_expression(symbol: str, depths: list[int]) -> bool:
-    if not depths or symbol not in ("{", "}"):
-        return False
-    depths[-1] += 1 if symbol == "{" else -1
-    if depths[-1] >= 0:
-        return False
-    depths.pop()
-    return True
-
-
-def _template_code(text: str) -> str:
-    if "`" not in text:
-        return text
-    depths: list[int] = []
-    chunks = []
-    start = offset = 0
-    literal = False
-    while token := (_TEMPLATE_PART if literal else _CODE_PART).search(text, offset):
-        offset = token.end()
-        symbol = token.group()
-        if literal:
-            if symbol.startswith("\\"):
-                continue
-            if symbol != "`":
-                depths.append(0)
-            start = offset
-            literal = False
-        elif symbol == "`" or _ends_expression(symbol, depths):
-            chunks.append(text[start : token.start()])
-            literal = True
-    if literal:  # A backtick that never closes is not a template.
-        return text
-    return ";".join([*chunks, text[start:]])
-
-
-def plain_json(text: str) -> str:
-    """A tsconfig may hold comments and trailing commas, which JSON refuses."""
-    kept = re.sub(
-        rf"({_STRING})|{_COMMENT}", lambda found: found[1] or " ", text, flags=re.DOTALL
-    )
-    return re.sub(rf"({_STRING})|,(?=\s*[}}\]])", lambda found: found[1] or "", kept)
-
-
-def nested_configs(root: Path, base: Path, paths: set[str]) -> list[str]:
-    above = {folder for name in paths for folder in (base / name).parents}
-    found = (d / "tsconfig.json" for d in above if root in d.parents)
-    return sorted(cfg.relative_to(root).as_posix() for cfg in found if cfg.is_file())
-
-
-def _resolve_script(source: str, target: str, paths: set[str]) -> str | None:
-    if not target.startswith(("./", "../")):
-        return None
-    path = posixpath.normpath(posixpath.join(posixpath.dirname(source), target))
-    if path in paths:
-        return path
-    stem, ext = posixpath.splitext(path)
-    candidates = [path + suffix for suffix in SCRIPT_SUFFIXES]
-    candidates.extend(f"{path}/index{suffix}" for suffix in SCRIPT_SUFFIXES)
-    if ext in (".js", ".jsx", ".mjs", ".cjs"):
-        candidates.extend(stem + suffix for suffix in (".ts", ".tsx", ".mts", ".cts"))
-    return next((name for name in candidates if name in paths), None)
-
-
-@dataclass
-class ScriptResolver:
-    paths: set[str]
-    aliases: dict[str, list[str]] = field(default_factory=dict)
-    unresolved: list[str] = field(default_factory=list)
-    resolved: int = 0
-    base: Path | None = None
-    bare: str | None = None  # Where a set ``baseUrl`` lets plain names start.
-
-    def configure(self, root: Path, base: Path) -> None:
-        self.base = base
-        self.unresolved.extend(nested_configs(root, base, self.paths))
-        cfg = root / "tsconfig.json"
-        if not cfg.is_file() or not self.paths:
-            return
-        try:
-            data = json.loads(plain_json(cfg.read_text(encoding="utf-8-sig")))
-            if "extends" in data:
-                self.unresolved.append("tsconfig.json extends")
-            options = data.get("compilerOptions", {})
-            prefix = root / options.get("baseUrl", ".")
-            if "baseUrl" in options:
-                self.bare = os.path.relpath(prefix, base).replace(os.sep, "/")
-            for pattern, values in options.get("paths", {}).items():
-                if not isinstance(values, list) or pattern.count("*") > 1:
-                    raise ValueError("invalid paths")
-                self.aliases[pattern] = [
-                    os.path.relpath(prefix / v, base).replace(os.sep, "/")
-                    for v in values
-                ]
-        except (AttributeError, ValueError, TypeError, OSError):
-            self.unresolved.append("tsconfig.json")
-
-    def candidates(self, target: str) -> list[str]:
-        if target in self.aliases:
-            return self.aliases[target]
-        for key in sorted(self.aliases, key=lambda k: -len(k.partition("*")[0])):
-            start, star, end = key.partition("*")
-            room = len(target) - len(end)
-            if star and room >= len(start) and target.startswith(start):
-                if target.endswith(end):
-                    part = target[len(start) : room]
-                    return [v.replace("*", part) for v in self.aliases[key]]
-        return []
-
-    def _places(self, target: str) -> list[str]:
-        """Where a target can live. A path alias wins over ``baseUrl``."""
-        if target.startswith(("./", "../")):
-            return [target]
-        aliased = ["./" + name for name in self.candidates(target)]
-        return aliased or ([f"./{self.bare}/{target}"] if self.bare is not None else [])
-
-    def resolve(self, rel: str, spelled: str) -> str | None:
-        target = spelled.partition("?")[0]
-        source = rel if target.startswith(("./", "../")) else ""
-        places = self._places(target)
-        for place in places:
-            if found := _resolve_script(source, place, self.paths):
-                self.resolved += 1
-                return found
-        if self.candidates(target) or target.startswith(("./", "../", "@/", "~/", "#")):
-            if not any(self._is_asset(source, place) for place in places):
-                self.unresolved.append(f"{rel} -> {spelled}")
-        return None
-
-    def _is_asset(self, source: str, place: str) -> bool:
-        """A style sheet or a picture on disk holds no imports to follow."""
-        path = posixpath.normpath(posixpath.join(posixpath.dirname(source), place))
-        suffix = posixpath.splitext(path)[1].lower()
-        if self.base is None or suffix in ("", ".vue", ".svelte", *SCRIPT_SUFFIXES):
-            return False
-        return (self.base / path).is_file()
-
-    def imports(self, text: str, rel: str) -> tuple[list[str], set[str]]:
-        targets = []
-        files = set()
-        for match in _SCRIPT_SYNTAX.finditer(without_noise(_template_code(text))):
-            target = match["path"]
-            if target is None or _only_types(match["clause"] or ""):
-                continue
-            resolved = self.resolve(rel, target)
-            if resolved:
-                files.add(resolved)
-                if "/" in resolved:
-                    targets.append(resolved.rsplit(".", 1)[0])
-            elif target.startswith(("./", "../")):
-                targets.append(target)
-        return targets, files

@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import shutil
 from collections.abc import Callable, Mapping
 from pathlib import Path
@@ -218,9 +219,11 @@ def _ruby_command(root: Path, which: Which) -> list[str] | None:
 
 
 def _php_command(root: Path, which: Which) -> list[str] | None:
-    phpunit = root / "vendor" / "bin" / "phpunit"
-    if phpunit.is_file() and os.access(phpunit, os.X_OK):
-        return [str(phpunit)]
+    """Pest brings PHPUnit along, which then refuses to run Pest's tests."""
+    for name in ("pest", "phpunit"):
+        tool = root / "vendor" / "bin" / name
+        if tool.is_file() and os.access(tool, os.X_OK):
+            return [str(tool)]
     return None
 
 
@@ -260,6 +263,7 @@ def _cargo_command(root: Path, which: Which) -> list[str] | None:
 
 
 _DOTNET_PATTERNS = ("*.sln", "*.slnx", "*.csproj", "*.fsproj", "*.vbproj")
+_PLATFORM_RUNNER = re.compile(r'"runner"\s*:\s*"Microsoft\.Testing\.Platform"')
 
 
 def _dotnet_command(root: Path, which: Which) -> list[str] | None:
@@ -267,6 +271,14 @@ def _dotnet_command(root: Path, which: Which) -> list[str] | None:
         return None
     dotnet = find_executable(root, "dotnet", which)
     return [dotnet, "test", "--no-restore"] if dotnet else None
+
+
+def uses_testing_platform(root: Path) -> bool:
+    """Whether the nearest ``global.json`` makes ``dotnet test`` run
+    Microsoft.Testing.Platform (.NET 10), which has no VSTest options."""
+    texts = (_read(folder / "global.json") for folder in (root, *root.parents))
+    nearest = next(filter(None, texts), "")
+    return _PLATFORM_RUNNER.search(nearest) is not None
 
 
 def _dart_command(root: Path, which: Which) -> list[str] | None:

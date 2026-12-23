@@ -62,6 +62,31 @@ Report the number of wins, ties and losses by skill. Report median paired
 differences in tokens, elapsed time and unrelated edits separately. A faster
 run that fails a required check still fails the task.
 
+## Reader test for agent-response
+
+The style check counts words. It cannot tell whether a reader understands a
+reply, so this test asks one. A writer (Sonnet) gets rough notes and writes
+the message, with or without the skill. A fresh reader (Haiku) sees only the
+message and answers five or six fixed questions about it. The answer that at
+least two of three readers give counts. For nine cases, another reader sees
+only the first two sentences and must find the main point there.
+
+Results of 2026-12-23: ten cases with four replies each.
+
+| Replies | Points understood | Misread | Main point in the first two sentences | Mean words |
+| --- | --- | --- | --- | --- |
+| No skill | 193 of 204 | 1 | 14 of 36 | 222 |
+| Skill before this change | 192 of 204 | 1 | 22 of 36 | 198 |
+| Skill with the reader questions | 197 of 204 | 0 | 25 of 36 | 201 |
+
+We wrote four of the cases together with the change, and did not tune the
+skill on their results. On those four, readers understood 76, 77 and 80
+of 80 points. The main point was in the opening of 7, 10 and 9 of 16 replies.
+So the better openings are not proven for new cases.
+
+The samples are small and the readers are models, not people. Good writers
+score near the top without help, so this test shows large failures best.
+
 ## Reproduce the December 2026 evaluation
 
 [Results and limitations](2026-12-13.md) cover two rounds. The

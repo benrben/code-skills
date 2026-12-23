@@ -325,6 +325,7 @@ def serve(root: Path, args: argparse.Namespace) -> int:
             print(f"PROOF_WORKSPACE={address}", flush=True)
             server.serve_forever()
         except KeyboardInterrupt:
+            runner.wait_until_gone()
             print("PROOF_WORKSPACE=STOPPED", flush=True)
     return 0
 

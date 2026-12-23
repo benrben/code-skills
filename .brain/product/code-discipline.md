@@ -71,6 +71,33 @@ A historical commit needs its own clean worktree. Never discard someone's
 work to make a checkout clean.
 Source: quality-loop.md, "Scope"; commit bd1bdfb.
 
+### A changed line counts with its statement
+
+Many coverage reports name only the first line of a statement. A change to a
+later line counts with the hits of the statement around it. The statement
+comes from the report, from Python's own parser, or from the brackets around
+the line. Blank lines and full-line comments never need coverage. Neither do
+lone brackets and types in JavaScript, TypeScript and Go.
+Source: quality-loop.md, "Statements over several lines";
+gate_coverage_lines.py.
+
+### Runner summaries come from real runs
+
+Test each summary parser against recorded output of the real tool. A summary
+that no parser can read is BLOCKED. Some runners never print that a filter left
+tests out, such as Playwright with `--grep`. The guide lists them, and
+`test.command` must be the complete run.
+Source: quality-loop.md, "Filters the output hides";
+tests/test_gate_tests_recorded.py.
+
+### Project commands do not inherit a hook's repository
+
+Git gives a hook variables such as `GIT_DIR` and `GIT_INDEX_FILE`. The
+project's test and check commands run without them, so a test that makes its
+own repository cannot write to the real index and branch.
+Source: quality-loop.md, "Runs from a Git hook"; `runner_for` in
+quality_commands.py.
+
 ### Project dependencies are never installed
 
 The runner may install pinned quality tools into its own cache. It never

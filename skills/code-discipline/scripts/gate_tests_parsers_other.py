@@ -1,6 +1,7 @@
-"""Test-runner summary parsers for PHP, JVM, .NET, Swift, Ruby, Elixir, Dart,
-and C/C++ (CTest, Meson). The JavaScript, Python, Rust, and TAP parsers live
-in ``gate_tests_parsers``; both share its counting helpers."""
+"""Test-runner summary parsers for PHP, JVM, Swift, Ruby, Elixir, Dart, and
+C/C++ (CTest, Meson). The JavaScript, Python, Rust, and TAP parsers live in
+``gate_tests_parsers``, whose counting helpers every parser module shares;
+the .NET parser has its own module."""
 
 from __future__ import annotations
 
@@ -9,13 +10,15 @@ from collections import Counter
 
 from gate_tests_parsers import (
     TestExecution,
-    column_parser,
     column_sums,
     measured_execution,
     parts_execution,
     summed_rows,
     word_counts,
 )
+
+# ``3 failed`` -> (``3``, ``failed``).
+_COUNT = re.compile(r"(\d+) ([a-z]+)")
 
 _PHPUNIT_OK = re.compile(r"^OK \((\d+) tests?, \d+ assertions?\)", re.MULTILINE)
 _PHPUNIT_TOTALS = re.compile(r"^Tests: (\d+), Assertions: \d+(.*)$", re.MULTILINE)
@@ -43,6 +46,46 @@ def parse_phpunit(text: str) -> TestExecution | None:
     )
 
 
+_PEST = re.compile(
+    r"^  Tests: +(\d+ [a-z]+(?:, \d+ [a-z]+)*) \(\d+ assertions?\b.*\)$", re.MULTILINE
+)
+_PEST_KINDS = {
+    **dict.fromkeys(("passed", "deprecated", "risky"), "passed"),
+    **dict.fromkeys(("notice", "notices", "warning", "warnings"), "passed"),
+    **dict.fromkeys(("skipped", "todo", "todos", "incomplete"), "skipped"),
+    "failed": "failed",
+    "pending": "pending",
+}
+
+
+def parse_pest(text: str) -> TestExecution | None:
+    """Pest, also as ``artisan test``: ``Tests:    2 failed, 1 skipped, 4
+    passed (7 assertions)``. ``--bail`` leaves ``pending`` tests out. A summary
+    that names an unknown outcome stays unmeasured."""
+    counts: Counter[str] = Counter()
+    for summary in _PEST.findall(text):
+        for amount, word in _COUNT.findall(summary):
+            counts[_PEST_KINDS.get(word, "unknown")] += int(amount)
+    if not counts or counts["unknown"]:
+        return None
+    return measured_execution(
+        "pest",
+        executed=counts["passed"] + counts["failed"] + counts["skipped"],
+        failed=counts["failed"],
+        skipped=counts["skipped"],
+        deselected=counts["pending"],
+    )
+
+
+def parse_php(text: str) -> TestExecution | None:
+    """Pest prints PHPUnit's summary as well with ``--testdox``. Two summaries
+    that disagree are two runs, of which neither count tells the whole."""
+    pest, phpunit = parse_pest(text), parse_phpunit(text)
+    if pest is None or phpunit is None:
+        return pest or phpunit
+    return pest if pest.executed == phpunit.executed else None
+
+
 _SUREFIRE = re.compile(
     r"Tests run: (\d+), Failures: (\d+), Errors: (\d+), Skipped: (\d+)(.*)$",
     re.MULTILINE,
@@ -67,66 +110,74 @@ def parse_maven(text: str) -> TestExecution | None:
     )
 
 
-_DOTNET = re.compile(
-    r"Failed:\s*(\d+),\s*Passed:\s*(\d+),\s*Skipped:\s*(\d+),\s*Total:\s*(\d+)"
-)
-
-
-def _dotnet_fields(sums: list[int]) -> dict[str, int]:
-    failed, passed, skipped, total = sums
-    return {"executed": total, "failed": failed, "passed": passed, "skipped": skipped}
-
-
-# ``dotnet test``: one ``Failed: N, Passed: N, Skipped: N, Total: N`` line
-# per test project, summed.
-parse_dotnet = column_parser("dotnet", _DOTNET, _dotnet_fields)
-
-
 _XCTEST = re.compile(
     r"Executed (\d+) tests?, with (?:(\d+) tests? skipped and )?(\d+) failures?"
 )
+# ``--filter`` and ``--skip`` rename the outermost suite.
+_XCTEST_SELECTED = "Test Suite 'Selected tests' "
+_XCTEST_PARALLEL = re.compile(r"^\[\d+/\d+\] Testing \S+", re.MULTILINE)
 _SWIFT_TESTING = re.compile(
     r"Test run with (\d+) tests?(?: in \d+ suites?)? (passed|failed) after "
-    r"[\d.]+ seconds?(?: with (\d+) issues?)?"
+    r"[\d.]+ seconds?(?: with (\d+) (?:known )?issues?)?"
+)
+_SWIFT_ENDINGS = re.compile(
+    r"^(?:\S+ )?Test (?!run with |case passing ).+ (?:"
+    r"(?P<skipped>skipped(?:\.|: \".*\")|was cancelled after .*)"
+    r"|(?P<failed>failed) after [\d.]+ seconds?.*"
+    r"|(?P<known>passed) after [\d.]+ seconds? with .*\d+ known issues?.*)$",
+    re.MULTILINE,
 )
 
 
-def _xctest_counts(text: str) -> tuple[int, int, int] | None:
+def _xctest_run(text: str) -> TestExecution | None:
     """The last ``Executed`` line is the outermost suite, the whole run."""
     rows = _XCTEST.findall(text)
     if not rows:
         return None
     executed, skipped, failed = rows[-1]
-    return int(executed), int(failed), int(skipped or 0)
+    return measured_execution(
+        "swift",
+        executed=int(executed),
+        failed=int(failed),
+        skipped=int(skipped or 0),
+        deselected=int(_XCTEST_SELECTED in text),
+    )
 
 
-def _swift_testing_counts(text: str) -> tuple[int, int, int] | None:
-    """swift-testing reports issues, not failed tests; a failed run counts
+def _swift_testing_run(text: str) -> TestExecution | None:
+    """Swift Testing. Its last line counts skipped tests as run, so each
+    test's own line tells how it ended. A failed run without such lines counts
     its issues (at least one, at most every test) as failures."""
     rows = _SWIFT_TESTING.findall(text)
     if not rows:
         return None
     total, verdict, issues = rows[-1]
     executed = int(total)
-    failed = 0 if verdict == "passed" else min(executed, max(1, int(issues or 0)))
-    return executed, failed, 0
+    ended = Counter(match.lastgroup for match in _SWIFT_ENDINGS.finditer(text))
+    failed = ended["failed"]
+    if verdict == "failed" and not failed:
+        failed = min(executed, max(1, int(issues or 0)))
+    return measured_execution(
+        "swift",
+        executed=executed,
+        failed=failed,
+        skipped=ended["skipped"] + ended["known"],
+        xfailed=ended["known"],
+    )
 
 
 def parse_swift(text: str) -> TestExecution | None:
-    """``swift test``: XCTest and swift-testing summaries, added together."""
-    parts = [
-        counts
-        for counts in (_xctest_counts(text), _swift_testing_counts(text))
-        if counts is not None
-    ]
+    """``swift test``: XCTest and Swift Testing summaries, added together.
+    ``--parallel`` hides the skipped XCTest tests, so it stays unmeasured."""
+    xctest, testing = _xctest_run(text), _swift_testing_run(text)
+    if xctest is None and _XCTEST_PARALLEL.search(text):
+        return None
+    parts = [part for part in (xctest, testing) if part is not None]
     if not parts:
         return None
-    return measured_execution(
-        "swift",
-        executed=sum(part[0] for part in parts),
-        failed=sum(part[1] for part in parts),
-        skipped=sum(part[2] for part in parts),
-    )
+    names = ("executed", "failed", "skipped", "xfailed", "deselected")
+    total = {name: sum(getattr(part, name) for part in parts) for name in names}
+    return measured_execution("swift", **total)
 
 
 _RSPEC = re.compile(
@@ -198,7 +249,6 @@ _EXUNIT = re.compile(
     r"^\d+ (?:doctests?|propert(?:y|ies)|tests?),.*\b\d+ failures?\b.*$",
     re.MULTILINE,
 )
-_EXUNIT_PAIR = re.compile(r"(\d+) ([a-z]+)")
 _EXUNIT_KINDS = {
     "doctest": "total",
     "doctests": "total",
@@ -218,7 +268,7 @@ def _exunit_line_counts(line: str) -> Counter[str] | None:
     """Counts by kind; None when the line names a count ExUnit never prints
     (another runner's summary, such as test-unit's ``1 omissions``)."""
     counts: Counter[str] = Counter()
-    for amount, word in _EXUNIT_PAIR.findall(line):
+    for amount, word in _COUNT.findall(line):
         kind = _EXUNIT_KINDS.get(word)
         if kind is None:
             return None

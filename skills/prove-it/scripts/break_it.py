@@ -26,6 +26,7 @@ from typing import Any, Iterator, Mapping, Optional, Sequence
 import changes
 import mutations
 import runner
+from in_place import guard
 
 DEFAULT_LINKS = (".venv", "venv", "node_modules")
 TAIL_LINES = 15
@@ -188,7 +189,8 @@ def workspace(
 ) -> Iterator[tuple[Path, Mapping[str, str]]]:
     """The folder to break files in, and the environment for the tests there."""
     if in_place:
-        yield root, os.environ
+        with guard.guarded(root):
+            yield root, os.environ
         return
     every = [*DEFAULT_LINKS, *links]
     with tempfile.TemporaryDirectory(prefix="break-it-") as temp:
@@ -216,19 +218,24 @@ def run_tests(
 
 
 @contextlib.contextmanager
-def broken(path: Path, mutant: mutations.Mutant) -> Iterator[None]:
+def broken(work: Path, mutant: mutations.Mutant, in_place: bool) -> Iterator[None]:
     """Put one mutant in place and always restore the file's bytes and time."""
+    path = work / mutant.path
     before = path.read_bytes()
     stat = path.stat()
+    after = changes.encode(mutations.apply(changes.decode(before), mutant))
+    if in_place:
+        guard.save(work, path, before, after)
     try:
-        text = mutations.apply(changes.decode(before), mutant)
-        path.write_bytes(changes.encode(text))
+        path.write_bytes(after)
         # A changed time stops Python from reusing the old compiled file.
         os.utime(path, ns=(stat.st_atime_ns, stat.st_mtime_ns + 2_000_000_000))
         yield
     finally:
         path.write_bytes(before)
         os.utime(path, ns=(stat.st_atime_ns, stat.st_mtime_ns))
+        if in_place:
+            guard.forget(work)
 
 
 def chosen(path: str, only: Sequence[str]) -> bool:
@@ -262,7 +269,7 @@ def try_all(
         return {"status": "BLOCKED", "reason": reason}
     missed = []
     for mutant in found:
-        with broken(work / mutant.path, mutant):
+        with broken(work, mutant, args.in_place):
             outcome, _ = run_tests(args.command, work, args.timeout, env)
         if outcome == "passed":
             missed.append(asdict(mutant))
@@ -273,21 +280,35 @@ def try_all(
     return result
 
 
+def recovered(root: Path) -> str:
+    """The file that a killed --in-place run left broken, now put back."""
+    if not (root / guard.SAVED).is_dir():
+        return ""
+    with guard.only_run(root):
+        return guard.put_back(root)
+
+
 def check(args: argparse.Namespace) -> dict[str, Any]:
     if not args.command:
         return {"status": "BLOCKED", "reason": "give the test command after --"}
     root = Path(args.root).resolve()
     try:
-        found = plan(root, args)
-        if not found:
-            return {"status": "NONE", "tried": 0, "missed": []}
-        with workspace(root, args.in_place, args.link) as (work, env):
-            result = try_all(work, found[: args.max], args, env)
+        restored = recovered(root)
+        result = break_all(root, args)
     except runner.Stopped:
         reason = "stopped before the end. Every file is as it was."
         return {"status": "BLOCKED", "reason": reason}
     except (RuntimeError, OSError) as error:
         return {"status": "BLOCKED", "reason": str(error)}
+    return {**result, "restored": restored} if restored else result
+
+
+def break_all(root: Path, args: argparse.Namespace) -> dict[str, Any]:
+    found = plan(root, args)
+    if not found:
+        return {"status": "NONE", "tried": 0, "missed": []}
+    with workspace(root, args.in_place, args.link) as (work, env):
+        result = try_all(work, found[: args.max], args, env)
     if "tried" in result and len(found) > args.max:
         result["skipped"] = len(found) - args.max
     return result
@@ -339,6 +360,8 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     with runner.stops_handled():
         result = check(args)
     print(json.dumps(result, indent=2) if args.json else printable(describe(result)))
+    if "restored" in result and not args.json:
+        print(f"Restored {result['restored']}, which a killed run had left broken.")
     return EXIT[result["status"]]
 
 

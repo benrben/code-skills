@@ -136,7 +136,13 @@ break is missed, the tests probably still read the original files.
 
 Use `--in-place` only when the tests must run inside the real folder. Every
 file gets its exact bytes back afterwards, also when you press Ctrl-C or stop
-the script with `kill`. Only `kill -9` leaves a broken file behind.
+the script with `kill` or `kill -9`. The tests of a run stopped with
+`kill -9` can go on until they end by themselves.
+
+While a break is in place, the original is in `.proof/.break-it/`. After a
+power cut, the next run puts it back and says so. If you edited the file in
+between, the run stops and tells you where the original is. Two runs cannot
+use `--in-place` in one project at the same time.
 
 | Result | Exit code | Meaning |
 | --- | --- | --- |

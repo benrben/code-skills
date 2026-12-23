@@ -103,8 +103,7 @@ def _comments(text: str, suffix: str) -> Iterable[tuple[int, str]]:
             if token.type == tokenize.COMMENT:
                 yield token.start[0], token.string
         return
-    noise = _HASH_NOISE if suffix in RUBY_EXTENSIONS else brace_noise(suffix)
-    for match in noise.finditer(text):
+    for match in noise_of(suffix).finditer(text):
         if match.group().startswith(("#", "//", "/*")):
             yield line_at(text, match.start()), match.group()
 
@@ -258,6 +257,11 @@ def brace_noise(suffix: str) -> re.Pattern[str]:
     escapes. In Rust a lone apostrophe starts a lifetime (``&'a str``),
     and in PHP ``#`` also starts a comment."""
     return _NOISE_BY_EXTENSION.get(suffix, _BRACE_NOISE)
+
+
+def noise_of(suffix: str) -> re.Pattern[str]:
+    """Comments and strings of a brace language or of Ruby."""
+    return _HASH_NOISE if suffix in RUBY_EXTENSIONS else brace_noise(suffix)
 
 
 def line_at(text: str, offset: int) -> int:

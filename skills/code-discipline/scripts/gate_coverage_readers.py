@@ -80,7 +80,9 @@ def parse_istanbul_json(text: str) -> RawCoverage:
         coverage = _file(raw, str(details.get("path", filename)))
         hits = details.get("s", {})
         for statement, location in details["statementMap"].items():
-            coverage.add_line(_start_line(location), int(hits.get(statement, 0)))
+            start = _start_line(location)
+            coverage.add_line(start, int(hits.get(statement, 0)))
+            coverage.add_span(start, int(location.get("end", {}).get("line") or start))
         _add_istanbul_branches(coverage, details)
     return raw
 

@@ -138,6 +138,7 @@ class MarkerTableTests(unittest.TestCase):
         ("test_app.py", "        raise unittest.SkipTest('later')", "SkipTest"),
         ("test_app.py", "@unittest.expectedFailure", "@unittest.expectedFailure"),
         ("test_app.py", "        self.skipTest('later')", "self.skipTest("),
+        ("tests/CartTest.php", "})->only();", "->only()"),
         ("app.test.js", "it.skip('works', () => {})", ".skip("),
         ("app.test.js", "describe.skip('suite', () => {})", ".skip("),
         ("app.test.js", "test.skip.each([1])('x', () => {})", ".skip("),
@@ -296,6 +297,7 @@ class MarkerTableTests(unittest.TestCase):
         ("a.cc", "constexpr int DISABLED_COUNT = 3;"),
         ("a.cpp", "#pragma warning(push)"),
         ("ATest.java", "@Test(enabled = true, timeout = 5)"),
+        ("tests/ATest.php", "$this->assertEquals([], $request->only('name'));"),
         ("a.py", "nosec = 1"),
         ("a.ts", "// @ty: ignore this"),
     )

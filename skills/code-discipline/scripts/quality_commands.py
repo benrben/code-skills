@@ -190,14 +190,22 @@ def _abandon(process: subprocess.Popen[str]) -> None:
 
 
 def runner_for(root: Path) -> Runner:
-    """The runner every gate uses: commands run in ``root``, offline."""
+    """The runner every gate uses: commands run in ``root``, offline. A Git
+    hook's own repository variables stay out: a test that makes a temporary
+    repository would write to the user's index and branch instead."""
 
     def run(
         command: Sequence[str],
         timeout_seconds: int,
         env: Mapping[str, str] | None = None,
     ) -> CommandRun:
-        return run_command(command, root, timeout_seconds, project_execution_env(env))
+        return run_command(
+            command,
+            root,
+            timeout_seconds,
+            project_execution_env(env),
+            without=GIT_PLACE_VARIABLES,
+        )
 
     return run
 

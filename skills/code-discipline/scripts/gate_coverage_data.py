@@ -13,7 +13,6 @@ from __future__ import annotations
 import ast
 import dataclasses
 import re
-from collections.abc import Iterator, Sequence
 from pathlib import Path
 
 from gate_shortcuts_handlers import brace_noise, mask, python_tree
@@ -28,14 +27,22 @@ class FileCoverage:
     unions the outcomes they took. Formats that only give counts per line
     (Cobertura, JaCoCo) merge with ``max``: a lower bound when two runs took
     different sides of one condition.
+
+    ``spans`` holds the first and last line of each statement that is longer
+    than one line, for formats that give them.
     """
 
     lines: dict[int, int] = dataclasses.field(default_factory=dict)
     branches: dict[int, tuple[int, int]] = dataclasses.field(default_factory=dict)
     outcomes: dict[int, dict[str, int]] = dataclasses.field(default_factory=dict)
+    spans: set[tuple[int, int]] = dataclasses.field(default_factory=set)
 
     def add_line(self, line: int, hits: int) -> None:
         self.lines[line] = max(self.lines.get(line, 0), hits)
+
+    def add_span(self, start: int, end: int) -> None:
+        if end > start:
+            self.spans.add((start, end))
 
     def add_branches(self, line: int, covered: int, total: int) -> None:
         """Record anonymous outcome counts; the best evidence per line wins."""
@@ -59,6 +66,7 @@ class FileCoverage:
         for line, named in other.outcomes.items():
             for outcome, hits in named.items():
                 self.add_outcome(line, outcome, hits)
+        self.spans |= other.spans
 
 
 # Report path as written by the tool -> coverage of that file.
@@ -155,42 +163,5 @@ def _undeclared(text: str, folded: str, declared: str) -> str:
     return text.strip()
 
 
-# --- Python statements -------------------------------------------------------
-
-
 def _is_docstring(node: ast.stmt) -> bool:
     return isinstance(node, ast.Expr) and isinstance(node.value, ast.Constant)
-
-
-def _statement_spans(tree: ast.Module) -> Iterator[tuple[int, int]]:
-    for node in ast.walk(tree):
-        if isinstance(node, (ast.stmt, ast.ExceptHandler)):
-            yield node.lineno, node.end_lineno or node.lineno
-        for decorator in getattr(node, "decorator_list", ()):
-            yield decorator.lineno, decorator.end_lineno or decorator.lineno
-
-
-def reported_python_lines(
-    added: frozenset[int], lines: Sequence[str], coverage: FileCoverage
-) -> frozenset[int]:
-    """``added`` with every line inside a longer statement replaced by the
-    line the report has for it: coverage.py names only a statement's first."""
-    inner = {
-        line
-        for line in added - coverage.lines.keys()
-        if line <= len(lines) and lines[line - 1].strip()[:1] not in ("", "#")
-    }
-    if not inner:
-        return added
-    tree = python_tree("\n".join(lines))
-    if tree is None:
-        return added.union(_reported_before(line, coverage) for line in inner)
-    first: dict[int, int] = {}
-    for start, end in sorted(_statement_spans(tree), key=lambda s: s[0] - s[1]):
-        first.update(dict.fromkeys(range(start, end + 1), start))
-    return added.union(first.get(line, line) for line in inner)
-
-
-def _reported_before(line: int, coverage: FileCoverage) -> int:
-    """The nearest reported line above ``line``, when its statement is unknown."""
-    return max((known for known in coverage.lines if known < line), default=line)

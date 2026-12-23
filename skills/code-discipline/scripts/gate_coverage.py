@@ -20,7 +20,8 @@ from pathlib import Path
 from typing import Any
 
 from diff_scope import ChangeSet
-from gate_coverage_data import holds_code, reported_python_lines
+from gate_coverage_data import holds_code
+from gate_coverage_lines import answering_lines, unrunnable_lines
 from gate_coverage_readers import CoverageData, FileCoverage
 from gate_types import (
     BLOCKED,
@@ -133,9 +134,10 @@ def file_scope(
         scope.never_loaded = True
         scope.uncovered = added_code_lines(relative, lines, changes)
         return scope
-    if changes.incremental and relative.lower().endswith(".py"):
-        added = reported_python_lines(added, lines, coverage)
-    for line in added & coverage.lines.keys():
+    if changes.incremental:
+        added = answering_lines(relative, added, lines, coverage)
+    runnable = added - unrunnable_lines(relative, lines, coverage)
+    for line in runnable & coverage.lines.keys():
         (scope.covered if coverage.lines[line] > 0 else scope.uncovered).add(line)
     scope.branches = {
         line: coverage.branches[line] for line in added & coverage.branches.keys()

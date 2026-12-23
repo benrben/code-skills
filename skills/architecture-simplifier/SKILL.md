@@ -188,10 +188,23 @@ import root. A name that Python itself ships, such as `logging`, means the
 standard library. Folders that Git ignores and virtual environments are
 skipped.
 
-The root `tsconfig.json` can hold comments, `baseUrl`, exact aliases,
-wildcard paths and ordered fallbacks. A nested config or `extends` makes the
-scan partial. Check these by hand, together with workspace package names,
-dynamic imports and runtime paths. Go analysis works at module level.
+Names in JavaScript and TypeScript follow the project's own settings. Each
+file uses the closest `tsconfig.json` or `jsconfig.json` that covers it. The
+analyzer applies `extends`, `baseUrl`, `paths` and `references`. It also finds
+workspace packages from npm, yarn, pnpm and lerna, and `#name` imports. When a
+package points to build output such as `dist/index.js`, the edge goes to the
+matching source file.
+
+A local name that leads nowhere stays in `coverage.unresolved`, and the scan
+is partial. These entries need a check by hand:
+
+- A config that `extends` names and that is not on disk, such as a generated one.
+- A build output that has no source file of the same name.
+- A `.vue` or `.svelte` file, because the scan does not read those.
+
+Some links leave no trace in the scan, so check them by hand. An alias can be
+set only in a bundler config. A dynamic import can compute its name, and a path
+can depend on the running program. Go analysis works at module level.
 
 The analyzer script measures import cycles, fan-in, fan-out, instability,
 thin pass-through files, folder layout, and git change coupling. It cannot

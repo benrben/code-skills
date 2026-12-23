@@ -140,8 +140,8 @@ scope it judges everything. Gates run, and appear in the report, in this order.
 | Folder size (`folder_size`) | Production files directly in one folder; sub-folders count for themselves. Incremental scope fails a folder the change takes past `folder_size.max_files` (10), or a folder already past it that gained files. | Agents tend to drop every new file in one folder until nobody can see which files belong together. | None. | Counts files, not topics. Not counted: tests, tooling files, `__init__.py`, `__main__.py`, `index.*`, `mod.rs`, and migrations. Moving files out always passes, and a renamed folder is judged as the folder it was. In Go a folder is a package, so a split changes the API; consider a higher limit there. |
 | Comments (`comments`) | Comment blocks on added lines of any source file, production or test: more consecutive full-line comments than `comments.max_block_lines` (1). Pointer comments whose path does not exist: `@brain:` under `.brain/`, and `Why:` or `Example:` under the repository root. | A reason written as a comment block drifts away from the code and repeats in many places. The project brain (`.brain/`) holds the reason once, and one line points to it. | None. | Matches text. Not judged: a shebang, a tool directive, a doc comment (`///`, `/** */`, and similar), and the header block before the first code line. In Go and Ruby a block directly above a declaration is its documentation. Outside Python the gate cannot tell a comment marker inside a multi-line string from a comment. Whole-repository scope judges every comment block, so a project with old blocks converts them or turns the gate off. |
 | Project checks (`project_checks`) | Every lint, type, format, and build command the repository declares exits cleanly. The gate reads `package.json` scripts such as `lint`, `typecheck`, `check:types`, `format:check`, and `build`, and runs them through the repo's package manager. When there is no plain `lint` or `typecheck`, it runs the parts, such as `lint:js` and `typecheck:app`. It runs local `tsc`, and Ruff and mypy when they are configured and installed in the project environment. It also runs `go vet` and `gofmt -l`, `cargo check` and `cargo fmt --check`, `dotnet build`, `swift build`, and Makefile `lint`/`typecheck`/`check` targets. | Keeps the repository's own rules binding on the agent's change. | The repository's own. | Never installs a checker. N/A when nothing is declared; a script that only prints, such as `echo no lint`, declares nothing. A missing executable is BLOCKED. A command that cannot fail or that rewrites files (`--fix`, `--write`, `--exit-zero`, `\|\| true`) is reported as a finding. |
-| Tests (`tests`) | The complete test command exits zero, and its output proves how many tests ran, passed, failed, and were skipped or filtered. Fails on any failure, skip, deselection, or `todo`, on fewer than the minimum executed, and when the executed count drops below the last full run. | Stops an empty, miswired, or quietly trimmed suite from passing by doing nothing. | The repository's own runner. | Reads pytest, unittest, Jest, Vitest, Mocha, node:test, Deno, Bun, Go, and Cargo summaries. Also reads RSpec, Minitest, PHPUnit, Maven, dotnet, Swift, Dart, Elixir, CTest, Meson, and TAP summaries, or JUnit XML. A zero exit without a recognizable summary is BLOCKED. RSpec names its `include` and `exclude` filters but not how many examples they left out, so a filtered run counts one deselected test. A test count drop passes only with `--allow-test-removal` after the user approves. |
-| Coverage (`coverage`) | Line and branch coverage of the changed executable lines, from the same single test run. Uncovered lines are grouped by function; a changed production file the tests never load counts as fully uncovered. | An agent can add code, including error and fallback paths, that no test ever runs. | The test runner plus pinned coverage tools in the skill cache (see below). | Branch data depends on the runtime; when it is missing the report says so. A changed file that holds no executable code, such as type declarations or re-exports, is listed and needs no coverage. A configured report measures only the languages it lists. Without a recipe or adapter the gate is BLOCKED, never PASS. |
+| Tests (`tests`) | The complete test command exits zero, and its output proves how many tests ran, passed, failed, and were skipped or filtered. Fails on any failure, skip, deselection, or `todo`, on fewer than the minimum executed, and when the executed count drops below the last full run. | Stops an empty, miswired, or quietly trimmed suite from passing by doing nothing. | The repository's own runner. | Reads pytest, unittest, Jest, Vitest, Playwright, Mocha, node:test, Deno, Bun, Go, Cargo, and cargo-nextest summaries. Also reads RSpec, Minitest, PHPUnit, Pest, Maven, dotnet, Swift, Dart, Elixir, CTest, Meson, and TAP summaries, or JUnit XML. A zero exit without a recognizable summary is BLOCKED. RSpec names its `include` and `exclude` filters but not how many examples they left out, so a filtered run counts one deselected test. Some runners never show a filter (see [filters the output hides](#filters-the-output-hides)). A test count drop passes only with `--allow-test-removal` after the user approves. |
+| Coverage (`coverage`) | Line and branch coverage of the changed executable lines, from the same single test run. Uncovered lines are grouped by function; a changed production file the tests never load counts as fully uncovered. | An agent can add code, including error and fallback paths, that no test ever runs. | The test runner plus pinned coverage tools in the skill cache (see below). | Branch data depends on the runtime; when it is missing the report says so. A changed line inside a longer statement counts with that statement where the report allows it (see [statements over several lines](#statements-over-several-lines)). A changed file that holds no executable code, such as type declarations or re-exports, is listed and needs no coverage. A configured report measures only the languages it lists. Without a recipe or adapter the gate is BLOCKED, never PASS. |
 | Complexity (`complexity`) | Cyclomatic complexity, cognitive complexity, nesting depth, and CRAP (`complexity² × (1 − coverage)³ + complexity`) for each function the change touches. | Long chains of conditions are hard to test and easy to break; CRAP ranks complex code that is also untested. | Pinned Lizard 1.26.0. | Covers the languages Lizard reads; other files (Elixir, Groovy) are listed as not analyzed. When they are all that changed, the gate is BLOCKED. `lizard forgive` comments are ignored, and CRAP needs coverage for the function. Nesting is the deepest level of the cognitive-complexity counter. Control structures, `catch`/`except`, ternaries, and lambdas add a level; a `try` body and a `with` block do not. For Ruby, Lua, Erlang, Fortran, PL/SQL, and Structured Text, nesting and cognitive increments come from the indentation of lines starting with a control keyword. |
 | Duplication (`duplication`) | Copies of at least 50 tokens and 5 lines where one side touches an added line, searched against all production code. Renamed variables, changed literals, and inserted blank lines or comments still match. | Agents often copy an existing function instead of reusing it, and copies drift apart. | Pinned Pygments 2.21.0 lexers. | Finds copy-and-rename clones, not rewritten logic with the same behavior. Import and include blocks are ignored. Files without a lexer are skipped. |
 | Dead code (`dead_code`) | Functions the change adds that nothing references, and functions whose last caller the change removed. | Agents leave helpers behind after a refactor or write code that is never wired in. | Pinned Lizard 1.26.0 (the function list complexity already built). | A name-based search over production files. A call from a test does not count, and a C or C++ declaration (a prototype in a header) does not count. A function that only tests call is reported as "only tests call it". Functions with decorators or attributes, methods, and exported or public names are listed for review; they do not fail. The same holds for names a framework calls, such as `pytest_*` hooks, PHP magic methods, and an Alembic `upgrade`. A new private function, or a new top-level Python or Ruby function, fails when it has zero references. |
@@ -155,20 +155,80 @@ its language, so tests and coverage come from the same execution:
 | Language | How coverage is collected | Needs |
 |---|---|---|
 | Python | `coverage run --branch` around the project's own command | Pinned coverage.py from the skill cache |
-| JavaScript / TypeScript | Jest `--coverage`, Vitest coverage when its provider is installed, otherwise Node's built-in V8 coverage converted by c8 | Pinned c8 10.1.3 in the skill cache for the V8 path |
+| JavaScript / TypeScript | Jest `--coverage`, Vitest `coverage-final.json` when its provider is installed, otherwise Node's built-in V8 coverage converted by c8 | Pinned c8 10.1.3 in the skill cache for the V8 path |
 | Go | `-coverprofile` added to `go test` | Nothing extra |
-| Rust | `cargo llvm-cov` replaces `cargo test` | cargo-llvm-cov in the skill cache |
+| Rust | `cargo llvm-cov` replaces `cargo test`, and `cargo llvm-cov nextest` replaces `cargo nextest run` | cargo-llvm-cov in the skill cache |
 | Java / Kotlin | JaCoCo agent attached to every JVM the build starts | Pinned, checksum-verified JaCoCo 0.8.12 jars in the skill cache |
-| .NET | `--collect:"XPlat Code Coverage"` | `coverlet.collector` in the test projects |
+| .NET | `--collect:"XPlat Code Coverage"` | `coverlet.collector` in the test projects; with Microsoft.Testing.Platform as the runner, configure an adapter |
 | Ruby | Ruby's built-in `Coverage` module, loaded through `RUBYOPT` | Nothing extra |
 | Swift | `--enable-code-coverage`, read with llvm-cov | Nothing extra |
-| PHP | PHPUnit `--coverage-cobertura` | The pcov or Xdebug PHP extension; otherwise BLOCKED |
+| PHP | PHPUnit or Pest with `--coverage-cobertura` | The pcov or Xdebug PHP extension; otherwise BLOCKED |
 | C / C++ (CMake, Meson) | `--coverage` build in a build directory of the run's own, read with gcov or `llvm-cov gcov` | CMake or Meson, a C/C++ compiler, and its gcov; otherwise BLOCKED |
 | Others | No built-in recipe | Configure `coverage.command`, `coverage.report`, and `coverage.format`; until then BLOCKED |
 
 A configured adapter always wins. Supported report formats are coverage.py
-JSON, LCOV, Cobertura, JaCoCo, Go cover profiles, llvm-cov JSON, Ruby
-coverage JSON, and gcov text.
+JSON, Istanbul JSON, LCOV, Cobertura, JaCoCo, Go cover profiles, llvm-cov JSON,
+Ruby coverage JSON, and gcov text.
+
+.NET 10 can run Microsoft.Testing.Platform instead of VSTest, which `global.json`
+selects. That runner rejects the collector. Add the
+`Microsoft.Testing.Extensions.CodeCoverage` package, then set `coverage.command`
+with `--coverage --coverage-output-format cobertura`.
+
+### Filters the output hides
+
+A filter leaves tests out. The gate sees it only when the runner prints it:
+
+| Runner | Shown, so the run fails | Never shown |
+|---|---|---|
+| Playwright | `--shard`, tests that did not run | `--grep`, `test.only`, `test.fail()` |
+| Pest | Tests left out by `--bail` | `--filter`, `->only()` |
+| cargo-nextest | Every filter and ignored test | None |
+| .NET | A filter that matches nothing in a test project | A filter that matches some tests |
+| Swift | A filter on a run that includes XCTest | A filter on Swift Testing alone |
+| Meson | None | Test names, `--suite`, `--slice` |
+
+Set `test.command` to the complete run. A test count drop still fails, and a new
+`test.only` in a JavaScript test is a shortcut finding.
+
+Some output has no count, so the gate is BLOCKED:
+
+- Playwright with only the `html` reporter. Add the `list` reporter, or the
+  `junit` reporter with `test.junit`.
+- `swift test --parallel` with XCTest tests, because it hides the skipped ones.
+- A run that found no test and prints only a message.
+
+### Statements over several lines
+
+Many reports name only the first line of a statement. A change to a later line
+counts with the hits of the statement around it:
+
+| Report | How the statement is found |
+|---|---|
+| coverage.py JSON | Python's own parser |
+| Istanbul JSON (`coverage-final.json`) | The statement's first and last line in the report |
+| LCOV from Rust, Jest, or c8; Go cover profiles; llvm-cov; Cobertura | The report lists the inner lines itself |
+| LCOV from Istanbul or Vitest, JaCoCo, gcov, Ruby | The `(` or `[` brackets around the line |
+
+Brackets do not cover every statement. Three kinds of inner line can stay unseen:
+
+- a value in a `{ }` literal;
+- a later line of a template string;
+- a continued operator line outside brackets.
+
+For JavaScript and TypeScript, prefer `istanbul-json` in a configured adapter; it
+has none of these gaps.
+
+Blank lines and full-line comments never need coverage. Neither do lone brackets
+and types in JavaScript, TypeScript, and Go. In other languages a lone brace counts
+when the report lists it. It can be the only evidence for an empty method.
+
+### Runs from a Git hook
+
+Git gives a hook variables such as `GIT_DIR` and `GIT_INDEX_FILE`. The project's
+test and check commands do not receive them. Otherwise a test that makes its own
+repository would write to your index and branch. During `git commit -a`, a test
+or check that reads the staged files sees the index from before the commit.
 
 ### Statuses
 

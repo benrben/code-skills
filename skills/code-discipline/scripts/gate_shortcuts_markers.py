@@ -322,6 +322,8 @@ MARKERS: tuple[Marker, ...] = (
         SWIFT,
     ),
     _marker("markTestSkipped(", TEST_SKIP, r"\bmarkTest(?:Skipped|Incomplete)\(", PHP),
+    # Pest's takes nothing. Laravel's ``$request->only('name')`` names fields.
+    _test_marker("->only()", TEST_FOCUS, r"->only\(\s*\)", PHP),
     _marker("@Skip", TEST_SKIP, r"^\s*@Skip\b", DART),
     _test_marker(
         "skip: true",

@@ -13,7 +13,8 @@ task or the chosen medium needs them.
 Match the reader's language, expertise, tone and requested length.
 Keep small replies small.
 
-- **Lead with the answer.** Many readers stop after the first lines.
+- **Lead with the answer.** Many readers stop after the first lines. Say in
+  the first two sentences how things stand now, and what the reader must do.
 - **Say what happened and what it means for the user.** Leave out how you
   did it, unless the user asks.
 - **Leave out file names, commands and tool names that the reader does not
@@ -35,7 +36,7 @@ content. Apply style rules to the surrounding prose.
 
 Read [text guidance](references/text.md) for a long reply, a document, a
 report of finished work, an error report, or when unsure. It adds examples
-by reply type, the full writing rules and a check before you send. Run the
+by reply type, the full writing rules and two checks before you send. Run the
 [style check](scripts/style_check.py) on long replies and documents.
 
 ## Choose the medium
