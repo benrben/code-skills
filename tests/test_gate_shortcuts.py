@@ -7,6 +7,7 @@ import textwrap
 import unittest
 import warnings
 from pathlib import Path
+from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[1]
 SCRIPTS = ROOT / "skills" / "code-discipline" / "scripts"
@@ -25,6 +26,18 @@ NO_COVER = "# pragma" + ": no cover"
 NO_BRANCH = "# pragma" + ": no branch"
 NO_COVER_UPPER = "# PRAGMA" + ": NO COVER"
 NO_BRANCH_MIXED = "#Pragma" + " No Branch"
+
+
+def locked(*names: str):
+    """Refuse to read these files. A chmod would not stop root."""
+    real = Path.read_text
+
+    def read_text(path: Path, *args, **kwargs) -> str:
+        if path.name in names:
+            raise PermissionError(13, "Permission denied", str(path))
+        return real(path, *args, **kwargs)
+
+    return mock.patch.object(Path, "read_text", read_text)
 
 
 def git(root: Path, *arguments: str) -> None:
@@ -1016,8 +1029,8 @@ class SilentHandlerScanTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             write(root, "src/locked.py", "VALUE = 1\n")
-            (root / "src" / "locked.py").chmod(0)
-            outcome = self.evaluate(root)
+            with locked("locked.py"):
+                outcome = self.evaluate(root)
             self.assertEqual(outcome.status, gate_types.BLOCKED)
             self.assertEqual(outcome.measurements["unreadable"], ["src/locked.py"])
 

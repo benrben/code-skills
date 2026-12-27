@@ -50,12 +50,19 @@ class InPlace(Repo):
             stdout=subprocess.DEVNULL,
             start_new_session=True,
         )
-        self.addCleanup(run.wait)
-        self.addCleanup(run.kill)
+
+        def end() -> None:
+            # The run first, so it starts no more tests. Its guard outlives it and
+            # may still be writing: the folder can be removed only after that.
+            run.kill()
+            run.wait()
+            if note.exists():
+                os.kill(int(note.read_text()), signal.SIGKILL)
+            self.wait_for(lambda: not (self.root / ".proof").exists(), "still broken")
+
+        self.addCleanup(end)
         self.wait_for(lambda: note.exists() and bool(note.read_text()), "no break")
-        tests = int(note.read_text())
-        self.addCleanup(os.kill, tests, signal.SIGKILL)
-        return run, tests
+        return run, int(note.read_text())
 
     def leave_a_break(self, holds: str = BROKEN) -> None:
         """What a run leaves when the power goes: the guard is gone too."""
