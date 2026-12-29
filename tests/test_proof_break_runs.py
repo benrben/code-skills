@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import os
 import signal
 import subprocess
@@ -13,7 +14,16 @@ from pathlib import Path
 from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from test_prove_it_break import FEE, STRONG, Repo, alive, break_it, runner, write
+from test_prove_it_break import (
+    FEE,
+    STRONG,
+    WEAK,
+    Repo,
+    alive,
+    break_it,
+    runner,
+    write,
+)
 
 SITE = ".venv/lib/python3.99/site-packages"
 USE_SITE = (
@@ -192,9 +202,132 @@ class Stops(Repo):
                 (self.root.parent / "pid").unlink()
 
     def test_the_copy_is_removed(self) -> None:
-        code, out, pid = self.stop_a_break(signal.SIGTERM)
+        code, out, pid = self.stop_a_break(signal.SIGTERM, "--workers", "1")
         self.assertEqual(code, 2, out)
         self.assertFalse(alive(pid))
+
+    def test_a_stop_ends_every_worker_and_removes_every_copy(self) -> None:
+        write(self.root, "fee.py", FEE)
+        temp, pids = self.root.parent / "temp", self.root.parent / "pids"
+        temp.mkdir()
+        pids.mkdir()
+        sleep_when_broken = (
+            "import os, pathlib, sys, time\n"
+            f"if pathlib.Path('fee.py').read_text() != {FEE!r}:\n"
+            "    pathlib.Path(sys.argv[1], str(os.getpid())).touch()\n"
+            "    time.sleep(60)\n"
+        )
+        process = subprocess.Popen(
+            [sys.executable, str(Path(break_it.__file__)), "--root", str(self.root)]
+            + ["--workers", "3", "--", sys.executable, "-c", sleep_when_broken]
+            + [str(pids)],
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+            text=True,
+            env={**os.environ, "TMPDIR": str(temp)},
+        )
+        self.addCleanup(process.kill)
+        deadline = time.monotonic() + 20
+        while len(list(pids.iterdir())) < 3:
+            self.assertLess(time.monotonic(), deadline, "three breaks never ran")
+            time.sleep(0.02)
+        process.send_signal(signal.SIGTERM)
+        out = process.communicate(timeout=20)[0]
+        self.assertEqual((process.returncode, list(temp.iterdir())), (2, []), out)
+        self.assertEqual([p.name for p in pids.iterdir() if alive(int(p.name))], [])
+
+
+# A loop whose "+" turned into "-" never ends.
+COUNT = "def count(n):\n    i = 0\n    while i < n:\n        i = i + 1\n    return i\n"
+COUNTED = (
+    "import unittest\nfrom count import count\n\n\nclass Count(unittest.TestCase):\n"
+    "    def test_counts_to_three(self):\n        self.assertEqual(count(3), 3)\n"
+)
+# Fails when another run holds the same folder, as tests with one fixed port do.
+ONE_AT_A_TIME = (
+    "import os, sys, time, unittest\nos.mkdir({lock!r})\ntime.sleep(0.3)\n"
+    "os.rmdir({lock!r})\nsys.argv = ['unittest', 'discover', '-s', 'tests']\n"
+    "unittest.main(module=None)\n"
+)
+
+
+class SideBySide(Repo):
+    def result(self, *args: str) -> dict:
+        _, out = self.run_cli("--json", *args)
+        return json.loads(out)
+
+    def weak_project(self) -> None:
+        write(self.root, "fee.py", FEE)
+        write(self.root, "tests/test_fee.py", WEAK)
+
+    def test_workers_give_the_result_of_one_worker_in_the_same_order(self) -> None:
+        self.weak_project()
+        folders = self.root.parent / "folders"
+        folders.mkdir()
+        record = (
+            "import os, pathlib, sys, time, unittest\n"
+            f"name = os.getcwd().replace(os.sep, '_')[-90:]\n"
+            f"pathlib.Path({str(folders)!r}, name).touch()\ntime.sleep(0.2)\n"
+            "sys.argv = ['unittest', 'discover', '-s', 'tests']\n"
+            "unittest.main(module=None)\n"
+        )
+        command = ["--", sys.executable, "-c", record]
+        one = self.result("--workers", "1", *command)
+        for folder in folders.iterdir():
+            folder.unlink()
+        four = self.result("--workers", "4", *command)
+        self.assertEqual(four, one)
+        self.assertGreater(len(one["missed"]), 1)
+        self.assertEqual(len(list(folders.iterdir())), 4)
+
+    def test_the_default_is_half_the_processors_at_most_four_and_one_in_place(
+        self,
+    ) -> None:
+        for cpus, workers in ((1, 1), (6, 3), (32, 4), (None, 1)):
+            with mock.patch("os.cpu_count", return_value=cpus):
+                self.assertEqual(break_it.parse_args(["--", "t"]).workers, workers)
+        self.assertEqual(break_it.worker_count(4, in_place=True, breaks=9), 1)
+        self.assertEqual(break_it.worker_count(4, in_place=False, breaks=2), 2)
+
+    def test_the_limit_is_five_unbroken_runs_at_least_thirty_seconds(self) -> None:
+        self.assertEqual(break_it.limit_for(20.5, 300), 103)
+        self.assertEqual(break_it.limit_for(1.0, 300), 30)
+        self.assertEqual(break_it.limit_for(100.0, 300), 300)
+        self.assertEqual(break_it.limit_for(1.0, 10), 10)
+
+    def test_a_break_over_the_limit_is_caught_counted_and_leaves_no_process(
+        self,
+    ) -> None:
+        write(self.root, "count.py", COUNT)
+        write(self.root, "tests/test_count.py", COUNTED)
+        pids = self.root.parent / "pids"
+        pids.mkdir()
+        leave = (
+            "import pathlib, subprocess, sys, unittest\n"
+            "child = subprocess.Popen([sys.executable, '-c', "
+            "'import time; time.sleep(60)'])\n"
+            f"pathlib.Path({str(pids)!r}, str(child.pid)).touch()\n"
+            "sys.argv = ['unittest', 'discover', '-s', 'tests']\n"
+            "unittest.main(module=None)\n"
+        )
+        with mock.patch.object(break_it, "LIMIT_FLOOR", 2):
+            _, out = self.run_cli("--workers", "2", "--", sys.executable, "-c", leave)
+        self.assertIn("tried=5 missed=1", out)  # only the other start value
+        self.assertRegex(out, r"[1-9] caught because the tests ran over the limit of")
+        for pid in pids.iterdir():
+            deadline = time.monotonic() + 5
+            while alive(int(pid.name)) and time.monotonic() < deadline:
+                time.sleep(0.05)
+            self.assertFalse(alive(int(pid.name)))
+
+    def test_tests_that_cannot_run_side_by_side_run_one_at_a_time(self) -> None:
+        self.weak_project()
+        command = ONE_AT_A_TIME.format(lock=str(self.root.parent / "lock"))
+        one = self.result("--workers", "1", "--", sys.executable, "-c", command)
+        four = self.result("--workers", "4", "--", sys.executable, "-c", command)
+        self.assertIn("one at a time", four.pop("note"))
+        one.pop("note", None)
+        self.assertEqual(four, one)
 
 
 if __name__ == "__main__":

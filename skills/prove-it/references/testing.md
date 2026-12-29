@@ -129,6 +129,13 @@ running dev server never sees a broken file. The copy holds the files git
 tracks plus new files, and it links `.venv`, `venv` and `node_modules`. Add
 `--link .env` for another ignored file the tests need.
 
+Breaks run side by side, each worker in its own copy: half the processors,
+at most 4, or `--workers N`. `--in-place` runs one at a time. So do tests
+that pass alone but fail side by side, such as tests with one fixed port.
+A break gets 5 times the unbroken run, at least 30 seconds and at most
+`--timeout`; one that runs longer counts as caught, and the report says how
+many did.
+
 The tests must import the copy, not your own folder. The script handles
 editable Python installs and npm workspace packages, and it keeps `uv run`
 from changing your environment. Check another setup by hand: when every

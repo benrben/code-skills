@@ -1,7 +1,10 @@
 """Break the changed code on purpose, one small change at a time, and report
 every break that the tests did not catch.
 
-Usage: break_it.py --root . [--base HEAD] -- <test command>
+Usage: break_it.py --root . [--base HEAD] [--workers N] -- <test command>
+
+Breaks are tried side by side, each worker in its own copy of the project.
+A break whose tests run far longer than the unbroken ones counts as caught.
 
 Exit codes: 0 every break was caught (or there was nothing to break),
 1 some breaks were missed, 2 blocked (the tests fail before any break,
@@ -14,14 +17,18 @@ import argparse
 import ast
 import contextlib
 import json
+import math
 import os
+import queue
 import re
 import shutil
 import sys
 import tempfile
+import time
+from concurrent import futures
 from dataclasses import asdict
 from pathlib import Path
-from typing import Any, Iterator, Mapping, Optional, Sequence
+from typing import Any, Callable, Iterator, Mapping, Optional, Sequence
 
 import changes
 import mutations
@@ -30,6 +37,14 @@ from in_place import guard
 
 DEFAULT_LINKS = (".venv", "venv", "node_modules")
 TAIL_LINES = 15
+# A break gets this many times the unbroken run, and never less than the floor.
+LIMIT_TIMES = 5
+LIMIT_FLOOR = 30
+MOST_WORKERS = 4
+ONE_AT_A_TIME = (
+    "The tests failed when run side by side and passed alone, so the breaks "
+    "ran one at a time."
+)
 # Where a package installed with "pip install -e" says its folders are.
 MAPPING = re.compile(r"^MAPPING[^=]*= *(\{.*\})\s*$", re.M)
 SITE_FOLDERS = ("lib/python*/site-packages", "Lib/site-packages")
@@ -53,7 +68,13 @@ def parse_args(argv: Optional[Sequence[str]]) -> argparse.Namespace:
         "--per-line", type=positive, default=2, help="most breaks per line"
     )
     parser.add_argument(
-        "--timeout", type=positive, default=300, help="seconds per test run"
+        "--timeout", type=positive, default=300, help="most seconds per test run"
+    )
+    parser.add_argument(
+        "--workers",
+        type=positive,
+        default=max(1, min(MOST_WORKERS, (os.cpu_count() or 1) // 2)),
+        help="breaks tried side by side; --in-place always uses 1",
     )
     parser.add_argument(
         "--only",
@@ -201,6 +222,19 @@ def workspace(
         yield work, copy_environment(work, paths)
 
 
+@contextlib.contextmanager
+def workspaces(
+    root: Path, args: argparse.Namespace, count: int
+) -> Iterator[list[tuple[Path, Mapping[str, str]]]]:
+    """One workspace for each worker."""
+    if count == 0:
+        yield []
+        return
+    with workspace(root, args.in_place, args.link) as first:
+        with workspaces(root, args, count - 1) as rest:
+            yield [first, *rest]
+
+
 def run_tests(
     command: Sequence[str],
     cwd: Path,
@@ -257,26 +291,107 @@ def plan(root: Path, args: argparse.Namespace) -> list[mutations.Mutant]:
     return found
 
 
+Slot = tuple[Path, Mapping[str, str]]
+
+
+def worker_count(workers: int, in_place: bool, breaks: int) -> int:
+    return 1 if in_place else max(1, min(workers, breaks))
+
+
+def limit_for(seconds: float, timeout: int) -> int:
+    """The seconds one break may take, from the time of an unbroken run."""
+    return min(timeout, max(LIMIT_FLOOR, math.ceil(LIMIT_TIMES * seconds)))
+
+
+def side_by_side(tasks: Sequence[Callable[[], Any]], workers: int) -> list[Any]:
+    """The results of the tasks, `workers` at a time, in the given order."""
+    if workers == 1:
+        return [task() for task in tasks]
+    with futures.ThreadPoolExecutor(max_workers=workers) as pool:
+        running = [pool.submit(task) for task in tasks]
+        waiting = set(running)
+        while waiting:
+            # A wait with an end lets the main thread handle a stop signal.
+            done, waiting = futures.wait(waiting, timeout=0.2)
+            if any(future.exception() for future in done):
+                for future in waiting:
+                    future.cancel()
+                break
+    for future in running:
+        if not future.cancelled() and future.exception():
+            future.result()
+    return [future.result() for future in running]
+
+
+def unbroken(slot: Slot, args: argparse.Namespace) -> tuple[str, str, float]:
+    """The outcome, last output and seconds of one run without a break."""
+    work, env = slot
+    began = time.monotonic()
+    outcome, output = run_tests(args.command, work, args.timeout, env)
+    return outcome, output, time.monotonic() - began
+
+
+def first_runs(
+    slots: Sequence[Slot], args: argparse.Namespace
+) -> tuple[list[Slot], float, str]:
+    """The slots to use, the seconds of the slowest unbroken run, and why the
+    tests cannot be run ("" when they can).
+
+    Every worker runs the tests at once, so the time includes their load, and
+    tests that disturb each other are found before they can look like catches.
+    """
+    runs = side_by_side(
+        [lambda slot=slot: unbroken(slot, args) for slot in slots], len(slots)
+    )
+    if len(slots) > 1 and any(outcome != "passed" for outcome, _, _ in runs):
+        slots, runs = slots[:1], [unbroken(slots[0], args)]
+    for outcome, output, _ in runs:
+        if outcome != "passed":
+            reason = f"the tests {outcome} before any break. Last output:\n{output}"
+            return list(slots), 0.0, reason
+    return list(slots), max(seconds for _, _, seconds in runs), ""
+
+
+def try_one(
+    free: "queue.Queue[Slot]",
+    mutant: mutations.Mutant,
+    args: argparse.Namespace,
+    limit: int,
+) -> str:
+    """The outcome of the tests with one break, in a copy no other run uses."""
+    work, env = free.get()
+    try:
+        with broken(work, mutant, args.in_place):
+            return run_tests(args.command, work, limit, env)[0]
+    finally:
+        free.put((work, env))
+
+
 def try_all(
-    work: Path,
+    slots: Sequence[Slot],
     found: list[mutations.Mutant],
     args: argparse.Namespace,
-    env: Mapping[str, str],
 ) -> dict[str, Any]:
-    outcome, output = run_tests(args.command, work, args.timeout, env)
-    if outcome != "passed":
-        reason = f"the tests {outcome} before any break. Last output:\n{output}"
+    used, seconds, reason = first_runs(slots, args)
+    if reason:
         return {"status": "BLOCKED", "reason": reason}
-    missed = []
-    for mutant in found:
-        with broken(work, mutant, args.in_place):
-            outcome, _ = run_tests(args.command, work, args.timeout, env)
-        if outcome == "passed":
-            missed.append(asdict(mutant))
+    limit = limit_for(seconds, args.timeout)
+    free: "queue.Queue[Slot]" = queue.Queue()
+    for slot in used:
+        free.put(slot)
+    outcomes = side_by_side(
+        [lambda m=mutant: try_one(free, m, args, limit) for mutant in found], len(used)
+    )
+    missed = [asdict(m) for m, how in zip(found, outcomes) if how == "passed"]
     status = "FAIL" if missed else "PASS"
     result: dict[str, Any] = {"status": status, "tried": len(found), "missed": missed}
+    if "timeout" in outcomes:
+        result.update(timed_out=outcomes.count("timeout"), limit=limit)
+    notes = [ONE_AT_A_TIME] if len(used) < len(slots) else []
     if len(missed) == len(found) and not args.in_place:
-        result["note"] = MISSED_ALL
+        notes.append(MISSED_ALL)
+    if notes:
+        result["note"] = "\n".join(notes)
     return result
 
 
@@ -307,8 +422,10 @@ def break_all(root: Path, args: argparse.Namespace) -> dict[str, Any]:
     found = plan(root, args)
     if not found:
         return {"status": "NONE", "tried": 0, "missed": []}
-    with workspace(root, args.in_place, args.link) as (work, env):
-        result = try_all(work, found[: args.max], args, env)
+    tried = found[: args.max]
+    count = worker_count(args.workers, args.in_place, len(tried))
+    with workspaces(root, args, count) as slots:
+        result = try_all(slots, tried, args)
     if "tried" in result and len(found) > args.max:
         result["skipped"] = len(found) - args.max
     return result
@@ -337,6 +454,11 @@ def describe(result: dict[str, Any]) -> str:
         lines.append(
             "Each missed break changed the code and every test still passed. "
             "Add a test that fails on it, or say why the change is harmless."
+        )
+    if "timed_out" in result:
+        lines.append(
+            f"{result['timed_out']} caught because the tests ran over the limit of "
+            f"{result['limit']} seconds."
         )
     if "note" in result:
         lines.append(result["note"])
