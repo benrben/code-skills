@@ -2,12 +2,12 @@ from __future__ import annotations
 
 import http.client
 import json
-import os
 import subprocess
 import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[1]
 SCRIPTS = ROOT / "skills" / "code-discipline" / "scripts"
@@ -24,6 +24,18 @@ from portable_vulnerabilities import (  # noqa: E402
 )
 
 REPOSITORY = diff_scope.repository_changes()
+
+
+def locked(*names: str):
+    """Refuse to read these files. A chmod would not stop root."""
+    real = Path.read_text
+
+    def read_text(path: Path, *args, **kwargs) -> str:
+        if path.name in names:
+            raise PermissionError(13, "Permission denied", str(path))
+        return real(path, *args, **kwargs)
+
+    return mock.patch.object(Path, "read_text", read_text)
 
 
 def package_lock(**versions: str) -> str:
@@ -295,13 +307,8 @@ class RepositoryScopeTests(unittest.TestCase):
         write(self.root, "package.json", '{"dependencies": {"a": "1"}}')
         write(self.root, "package-lock.json", package_lock(a="1.0.0"))
         write(self.root, "requirements.txt", "a==1\n")
-        for name in ("package.json", "package-lock.json", "requirements.txt"):
-            os.chmod(self.root / name, 0)
-        try:
+        with locked("package.json", "package-lock.json", "requirements.txt"):
             outcome = self.evaluate()
-        finally:
-            for name in ("package.json", "package-lock.json", "requirements.txt"):
-                os.chmod(self.root / name, 0o644)
         self.assertEqual(outcome.status, gate_types.BLOCKED)
         self.assertIn("could not be read", outcome.summary)
 
