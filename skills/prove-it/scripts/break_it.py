@@ -16,6 +16,7 @@ from __future__ import annotations
 import argparse
 import ast
 import contextlib
+import functools
 import json
 import math
 import os
@@ -309,18 +310,28 @@ def side_by_side(tasks: Sequence[Callable[[], Any]], workers: int) -> list[Any]:
         return [task() for task in tasks]
     with futures.ThreadPoolExecutor(max_workers=workers) as pool:
         running = [pool.submit(task) for task in tasks]
-        waiting = set(running)
-        while waiting:
-            # A wait with an end lets the main thread handle a stop signal.
-            done, waiting = futures.wait(waiting, timeout=0.2)
-            if any(future.exception() for future in done):
-                for future in waiting:
-                    future.cancel()
-                break
+        wait_until_one_fails(running)
+    raise_first_error(running)
+    return [future.result() for future in running]
+
+
+def wait_until_one_fails(running: Sequence["futures.Future[Any]"]) -> None:
+    """Wait for every task, or cancel the rest as soon as one raises."""
+    waiting = set(running)
+    while waiting:
+        # A wait with an end lets the main thread handle a stop signal.
+        done, waiting = futures.wait(waiting, timeout=0.2)
+        if any(future.exception() for future in done):
+            for future in waiting:
+                future.cancel()
+            return
+
+
+def raise_first_error(running: Sequence["futures.Future[Any]"]) -> None:
+    """Raise the error of the first task, in the given order, that has one."""
     for future in running:
         if not future.cancelled() and future.exception():
             future.result()
-    return [future.result() for future in running]
 
 
 def unbroken(slot: Slot, args: argparse.Namespace) -> tuple[str, str, float]:
@@ -341,7 +352,7 @@ def first_runs(
     tests that disturb each other are found before they can look like catches.
     """
     runs = side_by_side(
-        [lambda slot=slot: unbroken(slot, args) for slot in slots], len(slots)
+        [functools.partial(unbroken, slot, args) for slot in slots], len(slots)
     )
     if len(slots) > 1 and any(outcome != "passed" for outcome, _, _ in runs):
         slots, runs = slots[:1], [unbroken(slots[0], args)]
@@ -367,6 +378,40 @@ def try_one(
         free.put((work, env))
 
 
+def try_each(
+    slots: Sequence[Slot],
+    found: Sequence[mutations.Mutant],
+    args: argparse.Namespace,
+    limit: int,
+) -> list[str]:
+    """The outcome of every break, one worker for each slot."""
+    free: "queue.Queue[Slot]" = queue.Queue()
+    for slot in slots:
+        free.put(slot)
+    tasks = [functools.partial(try_one, free, m, args, limit) for m in found]
+    return side_by_side(tasks, len(slots))
+
+
+def notes_for(one_at_a_time: bool, all_missed: bool) -> list[str]:
+    """What the reader should know about how far to trust the result."""
+    notes = [ONE_AT_A_TIME] if one_at_a_time else []
+    if all_missed:
+        notes.append(MISSED_ALL)
+    return notes
+
+
+def summary(
+    found: Sequence[mutations.Mutant], outcomes: Sequence[str], limit: int
+) -> dict[str, Any]:
+    """The counts and missed breaks of the tried ones."""
+    missed = [asdict(m) for m, how in zip(found, outcomes) if how == "passed"]
+    status = "FAIL" if missed else "PASS"
+    result: dict[str, Any] = {"status": status, "tried": len(found), "missed": missed}
+    if "timeout" in outcomes:
+        result.update(timed_out=outcomes.count("timeout"), limit=limit)
+    return result
+
+
 def try_all(
     slots: Sequence[Slot],
     found: list[mutations.Mutant],
@@ -376,20 +421,9 @@ def try_all(
     if reason:
         return {"status": "BLOCKED", "reason": reason}
     limit = limit_for(seconds, args.timeout)
-    free: "queue.Queue[Slot]" = queue.Queue()
-    for slot in used:
-        free.put(slot)
-    outcomes = side_by_side(
-        [lambda m=mutant: try_one(free, m, args, limit) for mutant in found], len(used)
-    )
-    missed = [asdict(m) for m, how in zip(found, outcomes) if how == "passed"]
-    status = "FAIL" if missed else "PASS"
-    result: dict[str, Any] = {"status": status, "tried": len(found), "missed": missed}
-    if "timeout" in outcomes:
-        result.update(timed_out=outcomes.count("timeout"), limit=limit)
-    notes = [ONE_AT_A_TIME] if len(used) < len(slots) else []
-    if len(missed) == len(found) and not args.in_place:
-        notes.append(MISSED_ALL)
+    result = summary(found, try_each(used, found, args, limit), limit)
+    all_missed = len(result["missed"]) == len(found) and not args.in_place
+    notes = notes_for(len(used) < len(slots), all_missed)
     if notes:
         result["note"] = "\n".join(notes)
     return result
